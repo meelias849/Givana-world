@@ -1775,6 +1775,47 @@ async function bnApi(path,o={}){const u=FIN.url.replace(/\/$/,"");const r=await 
  if(o.raw){if(!r.ok)throw new Error("HTTP "+r.status);return r.blob()}
  const j=await r.json().catch(()=>({}));if(!r.ok){const e=new Error((j.error||"HTTP "+r.status)+(j.reasons?": "+j.reasons.join("; "):(j.message&&j.message!==j.error?": "+j.message:"")));e.code=j.error;throw e}return j}
 const bnFile=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]);r.onerror=no;r.readAsDataURL(f)});
+/* ===== 30% Mandatory Giving (member screen). Server-side only: this app never calculates or decides money. ===== */
+const GV={open:null,pv:null,key:null,msg:""};
+async function givingPanel(){
+ if(!FIN.url||!FIN.token||!$("app"))return;
+ let list;try{list=await bnApi("/me/giving/pending")}catch(e){return}
+ if(!Array.isArray(list)||!list.length||tab!=="wallet")return;
+ let box=$("givbox");if(!box){box=document.createElement("div");box.id="givbox";$("app").appendChild(box)}
+ const pend=list.filter(d=>d.status!=="CONFIRMED"),done=list.filter(d=>d.status==="CONFIRMED");
+ box.innerHTML=`<div class="card"><h2>Monthly reward: your decision</h2><p class="mu">When you carry a monthly A\u2013F reward forward, 30% of <b>that month's new reward only</b> goes to charitable support (paid to the recipient in ETB, 1 point = 1 ETB) and 70% stays yours. Earlier points are never touched. A pending reward waits for you with no deadline.</p>
+ ${pend.map(d=>`<div class="row"><div><b>${esc(d.period)}</b>: ${d.rewardPoints} points \u2022 giving ${d.givingPoints} \u2022 you keep ${d.retainedPoints}${d.status==="PARTIAL"?` \u2022 ${d.unassignedGivingPoints} still to assign`:""}</div><button class="btn pri" data-gv="${d.id}">Review and decide</button></div>`).join("")||'<p class="mu">Nothing is waiting for your decision.</p>'}
+ ${done.length?`<p class="mu">Completed: ${done.map(d=>esc(d.period)+" ("+d.givingPoints+" given)").join(", ")}</p>`:""}
+ <div id="givdet"></div></div>`;
+ box.querySelectorAll("[data-gv]").forEach(b=>b.onclick=()=>givOpen(+b.dataset.gv));
+ if(GV.open)givOpen(GV.open,true);
+}
+async function givOpen(id,keep){
+ GV.open=id;if(!keep){GV.key=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random()).replace(/[^\w-]/g,"");GV.msg=""}
+ const det=$("givdet");if(!det)return;
+ try{GV.pv=await bnApi(`/me/giving/${id}/preview`)}catch(e){det.innerHTML=`<p role="alert">${esc(e.message)}</p>`;return}
+ const p=GV.pv,left=p.unassignedGivingPoints;
+ det.innerHTML=`<hr><h3>${esc(p.period)}: review before you confirm</h3>
+ <table class="tbl"><tr><td>New monthly reward</td><td><b>${p.rewardPoints}</b></td></tr><tr><td>Your previous balance</td><td>${p.previousAccumulatedPoints}</td></tr><tr><td>Mandatory giving (30%, rounded down)</td><td><b>${p.givingPoints}</b>${p.alreadyAssignedPoints?` (${p.alreadyAssignedPoints} already assigned)`:""}</td></tr><tr><td>You keep (70%)</td><td><b>${p.retainedPoints}</b></td></tr><tr><td>Your balance after confirming</td><td><b>${p.newBalanceAfterConfirm}</b></td></tr></table>
+ ${left>0?`<h4>Choose who receives your ${left} points (as ETB support)</h4>${p.eligibleRecipients.length?p.eligibleRecipients.map(r=>`<div class="card"><b>${esc(r.name)}</b> <span class="mu">(${esc(r.kind)} \u2022 ${esc(r.source)} \u2022 ${esc(r.verification)})</span><div class="mu">${esc(r.purpose)}</div><div class="mu">Target ${(r.targetMinor/100).toLocaleString()} ETB \u2022 raised ${(r.raisedMinor/100).toLocaleString()} ETB \u2022 can still receive ${r.remainingPoints} points</div><label>Points <input type="number" min="0" max="${Math.min(left,r.remainingPoints)}" step="1" value="0" data-rc="${esc(r.id)}" aria-label="Points for ${esc(r.name)}"></label></div>`).join(""):'<p class="mu">No eligible recipients are available right now. Your reward stays pending.</p>'}
+ <p>Total chosen: <b id="gvtot">0</b> of ${left}</p><label><input type="checkbox" id="gvpart"> Leave the unassigned part pending (your 70% is released only when all ${p.givingPoints} points are assigned)</label>`:`<p class="mu">${p.givingPoints===0?"This reward is too small to include a giving amount.":"Your giving amount is fully assigned."}</p>`}
+ <details${p.bankRegistered?"":" open"}><summary>My bank account (for the self-giving safety check)${p.bankRegistered?" \u2713 saved":" \u2013 required before you can confirm"}</summary><p class="mu">Stored only as a one-way hash. Used to stop giving to yourself or a related account.</p><input id="gvbank" placeholder="Bank account number" autocomplete="off"> <button class="btn" id="gvbanksave">Save</button></details>
+ <p id="gvmsg" role="alert">${esc(GV.msg)}</p><button class="btn pri" id="gvgo">${left>0?"Confirm and carry forward":"Carry forward"}</button>`;
+ const inputs=[...det.querySelectorAll("[data-rc]")],tot=()=>inputs.reduce((s,i)=>s+(parseInt(i.value,10)||0),0);
+ inputs.forEach(i=>i.oninput=()=>{$("gvtot").textContent=tot()});
+ $("gvbanksave").onclick=async()=>{try{await bnApi("/me/giving/bank",{method:"POST",body:{bankAccount:$("gvbank").value}});$("gvbank").value="";GV.msg="Bank account saved.";givOpen(id,true)}catch(e){$("gvmsg").textContent=e.message}};
+ $("gvgo").onclick=async()=>{
+  const allocations=inputs.map(i=>({recipientId:i.dataset.rc,points:parseInt(i.value,10)||0})).filter(a=>a.points>0),part=!!($("gvpart")&&$("gvpart").checked);
+  if(left>0&&!allocations.length)return $("gvmsg").textContent="Select a recipient and enter the points to give.";
+  if(left>0&&!part&&tot()!==left)return $("gvmsg").textContent=`The total must be exactly ${left} points, or tick \u201cleave the rest pending\u201d.`;
+  $("gvgo").disabled=true;
+  try{const r=await bnApi(`/me/giving/${id}/confirm`,{method:"POST",body:{allocations,allowPartial:part,idemKey:GV.key}});
+   GV.open=r.status==="PARTIAL"?id:null;GV.key=null;toast(r.status==="CONFIRMED"?"Carried forward. Your balance is "+r.newBalance+".":r.cappedAtRemainingTarget?"Part given. A campaign reached its target; choose another recipient for the rest.":"Saved. The rest is still pending.");
+   if(r.status==="PARTIAL")GV.msg="Choose another recipient for the remaining points, or leave them pending.";givingPanel()}
+  catch(e){GV.msg=e.message;$("gvgo").disabled=false;$("gvmsg").textContent=e.message}};
+}
+{const _w=wallet;wallet=function(){_w();givingPanel()}}
+
 async function bnUpload(kind,file,owner){if(!file)throw new Error("evidence file required");if(file.size>5*1024*1024)throw new Error("file larger than 5 MB");return(await bnApi("/evidence",{method:"POST",body:{kind,ownerMember:owner,base64:await bnFile(file)}})).id}
 async function bnOpenEvidence(id){try{const b=await bnApi("/evidence/"+id,{raw:true});window.open(URL.createObjectURL(b),"_blank")}catch(e){toast(e.message)}}
 async function bnRefresh(){
