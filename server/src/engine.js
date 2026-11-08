@@ -12,7 +12,11 @@ const DEFAULTS = {
   donation_block_minor: 10000,  // 100 ETB block
   donation_points_per_block: 1, // 1 point per COMPLETED block only
   weights: { A: 6, B: 5, C: 4, D: 3, E: 2, F: 1 },
-  policy_approved_by: null
+  policy_approved_by: null,
+  // 30% Mandatory Giving rule. Everything is OFF until a SUPER_ADMIN switches it on; legacy A-F behaviour is untouched while off.
+  giving_rule_enabled: false,   // when true, NEW reveals create PENDING_DECISION rewards instead of spendable points
+  giving_rate_approved_by: null, // 1 point = 1 ETB (owner approved); the name of the person who recorded that approval
+  giving_payouts_enabled: false  // real ETB support payments stay blocked until this is true
 };
 const ROLE_RANK = { MEMBER: 1, SPONSOR: 1, CHARITY_PARTNER: 1, ADMIN: 2, SUPER_ADMIN: 3, SYSTEM: 4 };
 
@@ -34,6 +38,8 @@ function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbox' } =
     finally { depth--; }
   }
 
+  // Extension points used by the giving module (all inert unless attachGiving was called and the rule is enabled).
+  const sinks = { afReward: null, pendingAfPoints: () => 0, extraChecks: null };
   const hooks = [];   // modules (benefits) subscribe to verified payments; they run inside the same DB transaction
   // ---------- config ----------
   for (const [k, v] of Object.entries(DEFAULTS)) run('INSERT OR IGNORE INTO config(key,value) VALUES (?,?)', k, JSON.stringify(v));
@@ -55,6 +61,8 @@ function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbox' } =
     const bad = m => { throw err('BAD_CONFIG', m); };
     if (key.endsWith('_bps') && !(Number.isInteger(value) && value >= 0 && value <= 10000)) bad('bps must be an integer 0..10000');
     if (['reg_reward_points', 'donation_block_minor', 'donation_points_per_block'].includes(key) && !(Number.isInteger(value) && value >= 0)) bad('must be a non-negative integer');
+    if (['giving_rule_enabled', 'giving_payouts_enabled'].includes(key) && typeof value !== 'boolean') bad('must be true or false');
+    if (key === 'giving_rate_approved_by' && !(value === null || (typeof value === 'string' && value.trim()))) bad('must be a name or null');
     if (key === 'weights') { for (const [l] of M.LEVELS) if (!(Number.isInteger(value[l]) && value[l] >= 0)) bad('weights must be non-negative integers'); }
     const next = { monthly_af_bps: cfg('monthly_af_bps'), monthly_reserve_bps: cfg('monthly_reserve_bps'), [key]: value };
     if (next.monthly_af_bps + next.monthly_reserve_bps > 10000) bad('A-F + reserve share cannot exceed 100%');
@@ -209,7 +217,8 @@ function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbox' } =
       for (const m of q) {
         const pts = dist.perLevel[m.level];
         run('INSERT INTO period_results(period,member,pos,level,weight,points) VALUES (?,?,?,?,?,?)', period, m.member, m.pos, m.level, weights[m.level], pts);
-        if (pts > 0) run('INSERT INTO points(ts_ms,member,source,amount,type,ref,period,idem_key) VALUES (?,?,?,?,?,?,?,?)', clock(), m.member, 'AF', pts, 'AF_REWARD', 'period:' + period, period, `af:${period}:${m.member}`);
+        if (pts > 0 && sinks.afReward && cfg('giving_rule_enabled')) sinks.afReward({ period, member: m.member, points: pts, ts: clock() });   // PENDING_DECISION, not spendable
+        else if (pts > 0) run('INSERT INTO points(ts_ms,member,source,amount,type,ref,period,idem_key) VALUES (?,?,?,?,?,?,?,?)', clock(), m.member, 'AF', pts, 'AF_REWARD', 'period:' + period, period, `af:${period}:${m.member}`);
       }
       post('reveal:' + period, 'AF_DISTRIBUTION', [{ account: POOL.AF, amount: -dist.totalMinor }, { account: OBLIG.AF, amount: dist.totalMinor }], { period, actor, meta: { budget, weights, counts } });
       run('INSERT INTO periods(period,revealed_ms,budget_minor,distributed_minor,remainder_minor,members,total_weight) VALUES (?,?,?,?,?,?,?)', period, clock(), budget, dist.totalMinor, dist.remainderMinor, q.length, dist.totalWeight);
@@ -281,9 +290,9 @@ function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbox' } =
   // ---------- reporting & reconciliation ----------
   function balances(actor) {
     authorize(actor, 'ADMIN');
-    const accts = ['STANDARD', 'REWARD_AF_POOL', 'REWARD_RESERVE', 'OBLIG_AF', 'OBLIG_RESERVE', 'REDEEMED_AF', 'REDEEMED_RESERVE', 'HELP_REQUEST_FUNDS', 'EDIR_DISBURSED', 'EXTERNAL'];
+    const accts = ['STANDARD', 'REWARD_AF_POOL', 'REWARD_RESERVE', 'OBLIG_AF', 'OBLIG_RESERVE', 'REDEEMED_AF', 'REDEEMED_RESERVE', 'HELP_REQUEST_FUNDS', 'EDIR_DISBURSED', 'GIVING_PAYABLE', 'GIVING_PAID', 'EXTERNAL'];
     const b = Object.fromEntries(accts.map(a => [a, balance(a)]));
-    b.REWARD_ACCOUNT_TOTAL = b.REWARD_AF_POOL + b.REWARD_RESERVE + b.OBLIG_AF + b.OBLIG_RESERVE + b.REDEEMED_AF + b.REDEEMED_RESERVE;
+    b.REWARD_ACCOUNT_TOTAL = b.REWARD_AF_POOL + b.REWARD_RESERVE + b.OBLIG_AF + b.OBLIG_RESERVE + b.REDEEMED_AF + b.REDEEMED_RESERVE + b.GIVING_PAYABLE + b.GIVING_PAID;
     b.PENDING_REWARD_POINTS = get("SELECT COALESCE(SUM(points),0) s FROM pending_rewards WHERE status='PENDING'").s;
     return b;
   }
@@ -297,10 +306,11 @@ function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbox' } =
     chk('Money booked equals verified payments', inflow === verified, { inflow, verified });
     for (const s of ['AF', 'RESERVE']) {
       const outstanding = get('SELECT COALESCE(SUM(amount),0) s FROM points WHERE source=?', s).s;
-      chk(`Outstanding ${s} points x 100 equals ${OBLIG[s]} balance`, outstanding * 100 === balance(OBLIG[s]), { outstanding });
+      chk(`Outstanding ${s} points x 100 equals ${OBLIG[s]} balance`, (outstanding + (s === 'AF' ? sinks.pendingAfPoints() : 0)) * 100 === balance(OBLIG[s]), { outstanding, pendingDecision: s === 'AF' ? sinks.pendingAfPoints() : 0 });
     }
     for (const a of [POOL.AF, POOL.RESERVE, 'OBLIG_AF', 'OBLIG_RESERVE']) chk(`${a} is not negative`, balance(a) >= 0);
     chk('No negative member point balances', get('SELECT COUNT(*) c FROM (SELECT member FROM points GROUP BY member HAVING SUM(amount)<0)').c === 0);
+    if (sinks.extraChecks) sinks.extraChecks(chk);
     return { ok: checks.every(c => c.ok), checks };
   }
   const ledgerPage = (actor, limit = 100, offset = 0) => { authorize(actor, 'ADMIN'); return all('SELECT * FROM ledger ORDER BY id DESC LIMIT ? OFFSET ?', limit, offset); };
@@ -308,7 +318,7 @@ function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbox' } =
   const auditPage = (actor, limit = 100) => { authorize(actor, 'ADMIN'); return all('SELECT * FROM audit ORDER BY id DESC LIMIT ?', limit); };
 
   return {
-    db, env, clock, tx, cfg, getConfig, setConfig, approvePolicy, authorize,
+    db, env, clock, sinks, tx, cfg, getConfig, setConfig, approvePolicy, authorize,
     ingestPaymentEvent, reversePayment, requestReward, processPending, pointsBalance,
     queueFor, revealMonth, memberResult, upsertProduct, redeem, cancelRedemption, setFulfillment,
     adminGrant, balances, reconcile, ledgerPage, pendingRewards, auditPage, balance,

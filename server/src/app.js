@@ -4,10 +4,10 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ engine, benefits: B, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ engine, benefits: B, giving: G, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   const readRaw = (req, max = 8e6) => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > max) { no(Object.assign(new Error('too large'), { code: 'BODY_TOO_LARGE' })); req.destroy(); } }); req.on('end', () => ok(b)); req.on('error', no); });
-  const STATUS = { FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409 };
+  const STATUS = { FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 409, TARGET_REACHED: 409, RECIPIENT_NOT_ELIGIBLE: 422, FEATURE_DISABLED: 403, RATE_NOT_APPROVED: 409, ALREADY_CONFIRMED: 409, ALLOCATION_TOTAL_MISMATCH: 422, OVER_ALLOCATION: 422, RECIPIENT_REQUIRED: 422, BANK_REVIEW_REQUIRED: 409, PAYOUTS_DISABLED: 403, AMOUNT_MISMATCH: 422, ALLOCATION_ALREADY_PAID: 409 };
   return http.createServer(async (req, res) => {
     try {
       if (req.method === 'OPTIONS') return send(res, 204, {});
@@ -97,6 +97,22 @@ function buildServer({ engine, benefits: B, secret, env = 'sandbox', origin = ''
       // ---- system jobs (scheduler / auth service, role SYSTEM) ----
       if (p === '/system/close-due' && req.method === 'POST') return send(res, 200, { closed: B.closeAllDue(actor) });
       if (p === '/system/register-member' && req.method === 'POST') return send(res, 200, B.registerMember(body, actor));
+      // ---- 30% Mandatory Giving (member id always from the token; recipients, targets and amounts are decided on the server) ----
+      if (G) {
+        if (p === '/me/giving/pending' && req.method === 'GET') return send(res, 200, G.myDecisions(actor.id));
+        if (p === '/me/giving/allocations' && req.method === 'GET') return send(res, 200, G.myAllocations(actor.id));
+        if (p === '/me/giving/bank' && req.method === 'POST') return send(res, 200, G.registerBank(actor.id, body.bankAccount, actor));
+        if ((m = /^\/me\/giving\/(\d+)\/preview$/.exec(p)) && req.method === 'GET') return send(res, 200, G.preview(actor.id, +m[1]));
+        if ((m = /^\/me\/giving\/(\d+)\/confirm$/.exec(p)) && req.method === 'POST') return send(res, 200, G.confirm({ member: actor.id, decisionId: +m[1], allocations: body.allocations, allowPartial: body.allowPartial === true, idemKey: body.idemKey }));
+        if (p === '/giving/recipients' && req.method === 'GET') return send(res, 200, actor.role === 'MEMBER' ? G.eligibleFor(actor.id) : G.listRecipients(actor, q.get('status')));
+        if (p === '/giving/recipients' && req.method === 'POST') return send(res, 200, G.submitRecipient(body, actor));
+        if ((m = /^\/admin\/giving\/recipients\/([\w-]+)\/(approve|reject|suspend|close)$/.exec(p)) && req.method === 'POST') return send(res, 200, G.decideRecipient(m[1], m[2], body, actor));
+        if (p === '/admin/giving/allocations' && req.method === 'GET') return send(res, 200, G.listAllocations(actor, q.get('status')));
+        if ((m = /^\/admin\/giving\/allocations\/(\d+)\/pay$/.exec(p)) && req.method === 'POST') return send(res, 200, G.recordSupportPayment(+m[1], body, actor));
+        if (p === '/admin/giving/adjustments' && req.method === 'POST') return send(res, 200, G.proposeAdjustment(body, actor));
+        if ((m = /^\/admin\/giving\/adjustments\/(\d+)\/(approve|reject)$/.exec(p)) && req.method === 'POST') return send(res, 200, G.decideAdjustment(+m[1], m[2] === 'approve', actor));
+        if (p === '/admin/giving/approve-rate' && req.method === 'POST') return send(res, 200, G.approveRate(body.name, actor));
+      }
       send(res, 404, { error: 'NOT_FOUND' });
     } catch (e) {
       const status = e.code ? (STATUS[e.code] || 400) : 500;

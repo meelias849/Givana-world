@@ -6,6 +6,6 @@
   "engines": { "node": ">=22.5" },
   "scripts": {
     "start": "node --no-warnings src/server.js",
-    "test": "node --no-warnings --test test/finance.test.js test/benefits.test.js"
+    "test": "node --no-warnings --test test/finance.test.js test/benefits.test.js test/giving.test.js"
   }
 }

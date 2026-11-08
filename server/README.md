@@ -115,3 +115,32 @@ Policy: `GET/POST /admin/policies`, `POST /admin/policies/golden`, `/admin/famil
 - Move from SQLite to managed PostgreSQL, add object storage with malware scanning, rate limiting, monitoring and a tested restore drill.
 - Real payment providers still need merchant credentials and adapters (see the earlier section).
 - Golden Badge rule, the evidence checklist per claim type, the retention period for family/death records, and who may be a heir reporter are organizational policy decisions.
+
+---
+
+# 30% Mandatory Giving (added, OFF by default)
+
+Same server, same ledger (`src/giving.js`, `test/giving.test.js` 30 tests; `npm test` runs all 102). No second ledger.
+Nothing changes until a SUPER_ADMIN sets `giving_rule_enabled=true`, records `POST /admin/giving/approve-rate` (1 point = 1 ETB) and, separately, `giving_payouts_enabled=true`. Past months are never touched: only reveals made after enabling create pending rewards.
+
+## Flow
+1. Reveal (rule ON): pool -> `OBLIG_AF` as before, but the member's reward is a `PENDING_DECISION` row (`giving_decisions`). Not spendable, never expires, keeps billing month and reward ref (`af:<period>:<member>`).
+2. Member previews (`GET /me/giving/:id/preview`): reward, previous balance, `giving = floor(reward*30/100)`, retained = reward - giving, eligible recipients.
+3. Member confirms (`POST /me/giving/:id/confirm`, `idemKey`, `allocations:[{recipientId,points}]`, optional `allowPartial`): one DB transaction. Each allocation moves `OBLIG_AF -> GIVING_PAYABLE` (ETB support obligation, funded by the Reward Account) with a unique `GVA-...` reference. The 70% is released as spendable AF points once, only when the whole 30% is assigned. A recipient with less remaining target gets only the remainder; the rest stays pending for another recipient.
+4. Finance records the real payment (`POST /admin/giving/allocations/:id/pay`): `GIVING_PAYABLE -> GIVING_PAID`. Only FINANCE/ADMIN, never Super Admin, never whoever submitted or approved the recipient; method, unique reference, evidence, date and exact amount are required.
+5. Adjustments: `POST /admin/giving/adjustments` (Admin) then approve by a different Super Admin. Original rows are kept; a reversing ledger entry links to them. A paid allocation cannot be reversed this way. No refund feature exists.
+
+## Eligibility and fraud rules (server-side)
+Recipients (`giving_recipients`) come from Givana, Government or NGO and must be APPROVED by someone other than the submitter. Bank accounts are stored only as HMAC hashes. A recipient sharing a bank hash with any member is flagged and needs a documented review to approve. A member cannot allocate to their own request, to a recipient with their bank hash, or to one whose owner shares their bank hash. Members must register a bank account first (`POST /me/giving/bank`).
+
+## Configuration
+`giving_rule_enabled`, `giving_rate_approved_by`, `giving_payouts_enabled` (via `/admin/config`, Super Admin). Rate constant: `RATE_MINOR_PER_POINT = 100` in `src/giving.js` (1 point = 1 ETB); any other rate needs a new approval and a code change.
+
+## Reconciliation additions
+`/admin/reconcile` now also checks: pending decisions counted in `OBLIG_AF`, `GIVING_PAYABLE`/`GIVING_PAID` vs allocations, 30% floor, one-time 70% release, and no campaign funded beyond its verified target.
+
+## Not done / needs people
+- The web app still shows demo wallet screens; its confirm screen must call these endpoints (not built here).
+- Real payout channels, bank-letter verification process and a security review.
+- Adjustment of an already PAID allocation needs a recovery policy.
+- Run `/admin/reconcile` and a restore drill before turning `giving_payouts_enabled` on.
