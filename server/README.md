@@ -1,0 +1,117 @@
+# Givana finance server
+
+Authoritative, server-side accounting for Givana: allocations, the two accounts, the A–F pool,
+the Participation Reserve, the points ledger, redemptions, reversals and reconciliation.
+The browser app only *displays* what this server returns; it never decides money.
+
+Stack: Node 22.5+ (no npm dependencies), SQLite via `node:sqlite`, plain `http`.
+SQLite is fine for one instance with a persistent disk (e.g. Fly.io volume, Railway, Render disk).
+The schema is portable SQL; move to managed PostgreSQL before running several instances.
+
+## Run
+    npm test                                   # 25 tests
+    GIVANA_TOKEN_SECRET=... GIVANA_WEBHOOK_SECRET_SANDBOX=... npm start
+
+Env: GIVANA_TOKEN_SECRET (required), GIVANA_WEBHOOK_SECRET_<PROVIDER>, GIVANA_DB (path), GIVANA_ENV (`sandbox`|`production`),
+GIVANA_CORS_ORIGIN (the exact origin of the Givana web app), PORT.
+
+## Accounting model (double entry, integer cents, ETB)
+| Event | Standard | A–F pool | Reserve |
+|---|---|---|---|
+| Registration fee F | 90% | – | 10% |
+| Monthly contribution M | M − 25% − 5% (70%) | 25% of M | 5% of M |
+| Sponsor income / support | 100% | – | – |
+| Help-request donation | held in HELP_REQUEST_FUNDS (not Standard income) | – | – |
+
+Rounding: A–F and Reserve are floored; Standard takes the remainder, so no cent is created or lost.
+Ledger, points and audit tables are append-only (database triggers). Corrections are reversing entries.
+
+Points: 1 point = 1 ETB. Every point is funded when issued (money moves Pool → Obligation) and keeps its source (AF or RESERVE).
+Reserve rewards that cannot be funded wait as PENDING and are issued strictly first-in-first-out when funds arrive.
+
+A–F month: queue = first verified monthly payment per member, ordered by server verification time (ms).
+Levels A 1–10, B 11–110, C 111–1,110, D 1,111–11,110, E 11,111–111,110, F 111,111+. Weights 6/5/4/3/2/1.
+Reveal is refused before 00:00 UTC on the 1st of the next month. Budget = that month's 25% plus any carried-forward remainder.
+Each level's reward = floor(budget × weight ÷ total weight) in whole points; the remainder stays in the pool.
+
+## Decisions applied (from the product owner)
+1. Registration 10% goes entirely to the Participation Reserve.
+2. Registration reward is 10 points, once per member; pending if the Reserve is short; never unfunded.
+3. FIXED reward mode retired; only the 25% pool. Levels, boundaries, weights and monthly reveal kept.
+4. Members can still give points to help requests; verified money donations also earn 1 point per completed 100 ETB (250 ETB = 2), funded by the Reserve.
+5. A–F rounding remainder stays in the A–F pool and carries forward.
+
+## Needs approval / still open before production
+- Policy sign-off: in `production` mode the server refuses all payments until a SUPER_ADMIN calls `approvePolicy` with the approver's name.
+- Where donated money for help requests is booked (currently HELP_REQUEST_FUNDS, separate from Standard).
+- Redemption spend order across point sources (currently Reserve-funded points first, then A–F).
+- Multi-currency: only ETB payments are allocated; USD/USDT need an approved FX/conversion policy.
+- One queue place per member per month (the first verified monthly payment); extra payments count as money only.
+- Refunds after points were spent are refused if they would overspend a pool; resolve by an authorized adjustment.
+- Existing "Base points per ranked member" in the web app was not funded by any pool; its default is now 0.
+- Web app weights were A100/B20/C3/D1/E1/F1 before; defaults now 6/5/4/3/2/1 per the specification.
+
+## Not done yet (honest status)
+- Real payment providers: Chapa, Telebirr, Stripe, PayPal, USDT need merchant credentials and one adapter each in `src/server.js` / `src/auth.js` using the provider's official verification. Only a SANDBOX provider exists.
+- Authentication: this server verifies signed tokens; it does not issue them. Your sign-in service must mint them (role + member id).
+- The web app's wallet, campaigns, referrals, rewards marketplace and sponsor screens still use their simulated in-browser data. Only the Admin "Finance server" panel and the A–F settings are connected/changed.
+- Profile, campaign and referral rewards are not yet routed through `requestReward` (amounts must be read from the existing rules).
+- Backups, monitoring, rate limiting, TLS (terminate at the host) and a security review.
+
+---
+
+# Member Benefits, Edir and Honor Badges (added)
+
+Everything below lives in the same server and reuses the same verified `payments` and `ledger` tables. There is no second payment ledger.
+
+## Files
+- `src/benefits.js` contribution continuity, family registry, Edir claims, death records, account status, honor badges, roles/permissions, policies.
+- `src/privacy.js` field-level AES-256-GCM encryption and private evidence storage.
+- `src/app.js` HTTP layer (routes below). `src/server.js` starts it.
+- `tools/mint-token.js` sandbox helper to mint a signed access token for testing the web app.
+- `test/benefits.test.js` 47 tests; `test/finance.test.js` 25 tests. `npm test` runs all 72.
+
+## Contribution continuity (the single counter used by Edir and badges)
+- Billing period = calendar month in the configured offset (default UTC+3, Africa/Addis_Ababa). Server timestamps only.
+- The counter starts at the member's first verified monthly contribution, on that payment's own month.
+- A period closes at the end of day 10 of the following month. A payment in days 1-10 counts for the previous month if that month has no qualifying payment yet; otherwise for the current month.
+- At closing, a period with no qualifying payment is `MISSED`: counter -1, never below 0. A later payment never turns a missed period into a counted one; it counts for its own month. Late payments stay in the financial ledger.
+- One decision per member and period (idempotent); duplicate webhooks and second payments in a period never count twice.
+- Verified monthly contributions are non-refundable (`CONTRIBUTION_NON_REFUNDABLE`). Exceptions use an audited correction: an Admin proposes, a *different* Super Admin approves, history is appended.
+- Kept separate: current counter, lifetime verified contributions, membership start date, payment history.
+
+## Edir
+- Eligible when: registered at least 6 months, counter at least 6, family registry submitted and verified, deceased person is the member or a verified family member, death and relationship verified. Both the 6-month age and the 6-month counter are checked at the date of death.
+- Family limit 5 (Super Admin can change it; exceptions per member are audited). Pending requests count; deceased records do not. The limit is checked on the server at submission and at approval.
+- Claim steps and who does them: member submits (or the designated heir / an Admin for a member's death) -> **Edir Officer** verifies death evidence and relationship -> a **different Admin** approves or rejects -> `PAYMENT_PENDING` -> **Finance** confirms the real payment (reference + confirmation evidence) -> Admin closes (`MISSION_ACCOMPLISHED`). Statuses: SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, PAYMENT_PENDING, PAID, CLOSED.
+- Amounts (ETB 10,000 / 6,000 / 3,000) are versioned policy values. The approved claim stores the amount and policy version. Funding comes only from the Standard Account; a claim stays `PAYMENT_PENDING` when funds are short. One disbursement per claim (database constraint).
+- Beneficiary when the member dies: the designated, verified, living family member; otherwise a Super Admin must record a beneficiary decision. Wallet transfer of ETB is not enabled; payments are recorded as bank, cash or mobile money.
+- Deceased family records are locked and never deleted. A deceased member's account becomes `DEACTIVATED_DECEASED` (Admin only, after a verified death report). Inactivity (counter 0 for 36 months) can be deactivated by an Admin; reactivation is Admin-only with a reason. Both keep all records.
+
+## Honor badges
+- White 12, Red 36, Yellow 96, Green 180, Golden 300 months of continuity. Thresholds are necessary, never automatic: every badge needs an application and a reviewer other than the applicant. Evidence is required for achievements; achievements must be verified by a reviewer.
+- White/Red/Yellow: continuity AND any one listed achievement (blood donations counted in their window). Green keeps the stated OR: 180 months OR 28 verified blood donations in 15 years. Golden is `REQUIRES_POLICY_CONFIRMATION` until a Super Admin enters the organization's formally approved rule.
+- Awards are recognition only: no ledger entry, points or wallet credit is created.
+
+## Roles (token `role`)
+MEMBER, SPONSOR, EDIR_OFFICER, HONOR_REVIEWER, FINANCE, ADMIN, SUPER_ADMIN, SYSTEM. Super Admin cannot confirm payments. Separation of duties is enforced by user id on every step.
+
+## Endpoints (all authorized from the signed token)
+Member: `GET /me/benefits/overview`, `/me/continuity`, `/me/family`, `/me/claims`, `/me/achievements`, `/me/badges`; `POST /me/family/registry`, `/me/family/additions`, `/me/family/beneficiary`, `/me/death-reports`, `/me/claims`, `/me/achievements`, `/me/badges/apply`; `POST /evidence`, `GET /evidence/:id`.
+Staff: `/edir/queues`, `/edir/claims/:id/{verify,approve,reject,beneficiary-exception,pay,close}`, `/edir/funding/:id`, `/edir/family-records/:id/verify`, `/edir/family-additions/:id/decide`, `/edir/deaths/:id/verify`, `/edir/members/:id/{deactivate-deceased,deactivate-inactive,reactivate}`, `/honor/queues`, `/honor/achievements/:id/review`, `/honor/applications/:id/decide`.
+Policy: `GET/POST /admin/policies`, `POST /admin/policies/golden`, `/admin/family-exception`, `/admin/continuity-corrections`. Public: `GET /public/policy`. System: `POST /system/close-due` (run daily), `/system/register-member`.
+
+## Environment variables
+`GIVANA_TOKEN_SECRET` (required), `GIVANA_DATA_KEY` (32 bytes, base64; **required in production**; losing it makes encrypted records unreadable), `GIVANA_STORAGE_DIR` (private evidence folder or mounted volume), `GIVANA_DB`, `GIVANA_ENV`, `GIVANA_CORS_ORIGIN`, `GIVANA_WEBHOOK_SECRET_<PROVIDER>`, `PORT`.
+
+## Deploy, back up, roll back
+1. Create a data key: `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` and keep it in your host's secret store (not in the repo).
+2. Run with `GIVANA_ENV=production`; mount persistent storage for `GIVANA_DB` and `GIVANA_STORAGE_DIR`; terminate TLS at the host; set `GIVANA_CORS_ORIGIN` to the web app's exact origin.
+3. Schedule `POST /system/close-due` daily with a SYSTEM token. Your sign-in service must issue member/staff tokens and call `/system/register-member` at registration.
+4. Back up the database file and the evidence folder together, plus the data key separately. Restore = stop, restore both, start. Migrations are additive (`CREATE TABLE IF NOT EXISTS`); to roll back the feature, restore the pre-upgrade backup. Nothing existing is altered or deleted.
+
+## Still needs people and decisions before production
+- Legal review: whether Edir payouts fall under association or insurance rules, beneficiary and inheritance rules, and data-protection obligations. No compliance is claimed.
+- Move from SQLite to managed PostgreSQL, add object storage with malware scanning, rate limiting, monitoring and a tested restore drill.
+- Real payment providers still need merchant credentials and adapters (see the earlier section).
+- Golden Badge rule, the evidence checklist per claim type, the retention period for family/death records, and who may be a heir reporter are organizational policy decisions.

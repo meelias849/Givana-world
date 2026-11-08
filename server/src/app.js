@@ -1,0 +1,108 @@
+'use strict';
+const http = require('node:http');
+const { verifyToken, verifyWebhook } = require('./auth');
+const M = require('./money');
+
+// HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
+function buildServer({ engine, benefits: B, secret, env = 'sandbox', origin = '', adapters }) {
+  const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
+  const readRaw = (req, max = 8e6) => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > max) { no(Object.assign(new Error('too large'), { code: 'BODY_TOO_LARGE' })); req.destroy(); } }); req.on('end', () => ok(b)); req.on('error', no); });
+  const STATUS = { FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409 };
+  return http.createServer(async (req, res) => {
+    try {
+      if (req.method === 'OPTIONS') return send(res, 204, {});
+      const url = new URL(req.url, 'http://x'), p = url.pathname, q = url.searchParams;
+      const actor = verifyToken((req.headers.authorization || '').replace(/^Bearer /, ''), secret);
+      const raw = req.method === 'POST' ? await readRaw(req) : '';
+      let body = {}; try { body = raw ? JSON.parse(raw) : {}; } catch { return send(res, 400, { error: 'BAD_JSON' }); }
+      let m;
+      if (p === '/health') return send(res, 200, { ok: true, env });
+      if (p === '/public/policy' && req.method === 'GET') return send(res, 200, B.publicPolicy());   // non-sensitive: amounts, thresholds, limits
+      if (req.method === 'POST' && (m = /^\/webhooks\/(\w+)$/.exec(p))) {
+        const provider = m[1].toLowerCase(); if (!adapters[provider]) return send(res, 404, { error: 'UNKNOWN_PROVIDER' });
+        if (!verifyWebhook(provider, raw, req.headers['x-givana-signature'])) return send(res, 401, { error: 'BAD_SIGNATURE' });
+        return send(res, 200, engine.ingestPaymentEvent(adapters[provider](body)));
+      }
+      if (!actor) return send(res, 401, { error: 'UNAUTHENTICATED' });
+      // A deceased or deactivated member cannot use ordinary member actions.
+      if (actor.role === 'MEMBER') { const mm = B.getMember(actor.id); if (mm && mm.status !== 'ACTIVE' && !(req.method === 'GET' && p === '/me/claims')) return send(res, 403, { error: 'ACCOUNT_NOT_ACTIVE' }); }
+      const id = n => Number(m[n]);
+      const R = (method, re, fn) => { if (req.method !== method) return false; m = re.exec(p); if (!m) return false; return fn; };
+      // ---- existing finance routes ----
+      if (p === '/me/points' && req.method === 'GET') return send(res, 200, { total: engine.pointsBalance(actor.id), reserve: engine.pointsBalance(actor.id, 'RESERVE'), af: engine.pointsBalance(actor.id, 'AF') });
+      if ((m = /^\/me\/period\/(\d{4}-\d{2})$/.exec(p))) return send(res, 200, engine.memberResult(actor.id, m[1]));
+      if (p === '/me/redeem' && req.method === 'POST') return send(res, 200, engine.redeem({ member: actor.id, productId: body.productId, idemKey: body.idemKey }));
+      if (p === '/admin/balances') return send(res, 200, engine.balances(actor));
+      if (p === '/admin/reconcile') return send(res, 200, engine.reconcile(actor));
+      if (p === '/admin/ledger') return send(res, 200, engine.ledgerPage(actor, Math.min(+q.get('limit') || 100, 500), +q.get('offset') || 0));
+      if (p === '/admin/pending') return send(res, 200, engine.pendingRewards(actor));
+      if (p === '/admin/audit') return send(res, 200, engine.auditPage(actor));
+      if (p === '/admin/config' && req.method === 'GET') return send(res, 200, engine.getConfig(actor));
+      if (p === '/admin/config' && req.method === 'POST') return send(res, 200, { ok: engine.setConfig(body.key, body.value, actor) });
+      if (p === '/admin/approve-policy' && req.method === 'POST') return send(res, 200, engine.approvePolicy(body.name, actor) || { ok: true });
+      if ((m = /^\/admin\/reveal\/(\d{4}-\d{2})$/.exec(p)) && req.method === 'POST') return send(res, 200, engine.revealMonth(m[1], actor));
+      if ((m = /^\/admin\/reverse\/(\d+)$/.exec(p)) && req.method === 'POST') return send(res, 200, engine.reversePayment(+m[1], body.reason, actor));
+      if (p === '/admin/grant' && req.method === 'POST') return send(res, 200, engine.adminGrant(body, actor));
+      if (p === '/admin/product' && req.method === 'POST') return send(res, 200, (engine.upsertProduct(body, actor), { ok: true }));
+      if (p === '/sandbox/payment' && req.method === 'POST' && env !== 'production') { engine.authorize(actor, 'ADMIN'); return send(res, 200, engine.ingestPaymentEvent(adapters.sandbox({ ...body, status: body.status || 'SUCCEEDED' }))); }
+      // ---- Member Benefits: member side (the member id always comes from the token) ----
+      if (p === '/me/benefits/overview' && req.method === 'GET') return send(res, 200, B.overview(actor.id, actor));
+      if (p === '/me/continuity' && req.method === 'GET') return send(res, 200, B.continuitySummary(actor.id, actor));
+      if (p === '/me/family' && req.method === 'GET') return send(res, 200, B.getFamily(actor.id, actor));
+      if (p === '/me/family/registry' && req.method === 'POST') return send(res, 200, { ids: B.submitFamilyRegistry({ member: actor.id, records: body.records }, actor) });
+      if (p === '/me/family/additions' && req.method === 'POST') return send(res, 200, { id: B.requestFamilyAddition({ member: actor.id, person: body.person, reason: body.reason }, actor) });
+      if (p === '/me/family/beneficiary' && req.method === 'POST') return send(res, 200, { ok: B.designateBeneficiary({ member: actor.id, familyId: body.familyId }, actor) });
+      if ((m = /^\/me\/family\/(\d+)\/update$/.exec(p)) && req.method === 'POST') return send(res, 200, { ok: B.updateFamilyRecord(+m[1], body, actor) });
+      if (p === '/evidence' && req.method === 'POST') { const owner = actor.role === 'MEMBER' ? actor.id : body.ownerMember; return send(res, 200, { id: B.uploadEvidence({ ownerMember: owner, kind: body.kind, bytes: Buffer.from(String(body.base64 || ''), 'base64') }, actor) }); }
+      if ((m = /^\/evidence\/([0-9a-f]{32})$/.exec(p)) && req.method === 'GET') { const f = B.readEvidence(m[1], actor); res.writeHead(200, { 'content-type': f.mime, 'content-disposition': 'attachment', 'x-content-type-options': 'nosniff', 'cache-control': 'private, no-store' }); return res.end(f.bytes); }
+      if (p === '/me/death-reports' && req.method === 'POST') return send(res, 200, { id: B.reportDeath(body, actor) });
+      if (p === '/me/claims' && req.method === 'POST') return send(res, 200, B.submitClaim({ ...body }, actor));
+      if (p === '/me/claims' && req.method === 'GET') return send(res, 200, B.myClaims(actor));
+      if ((m = /^\/claims\/(\d+)$/.exec(p)) && req.method === 'GET') return send(res, 200, B.getClaim(+m[1], actor));
+      if (p === '/me/achievements' && req.method === 'POST') return send(res, 200, { id: B.submitAchievement({ ...body, member: actor.id }, actor) });
+      if (p === '/me/achievements' && req.method === 'GET') return send(res, 200, B.myAchievements(actor));
+      if (p === '/me/badges' && req.method === 'GET') return send(res, 200, B.myBadges(actor));
+      if (p === '/me/badges/apply' && req.method === 'POST') return send(res, 200, B.applyForBadge({ ...body, member: actor.id }, actor));
+      if ((m = /^\/me\/badges\/eligibility\/(\w+)$/.exec(p)) && req.method === 'GET') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); return send(res, 200, B.badgeEligibility(actor.id, m[1].toUpperCase())); }
+      // ---- staff: Edir Officer / Admin / Finance / Honor reviewer ----
+      if (p === '/edir/queues' && req.method === 'GET') return send(res, 200, B.listEdirQueues(actor));
+      if (p === '/honor/queues' && req.method === 'GET') return send(res, 200, B.listHonorQueues(actor));
+      if (p === '/edir/claims' && req.method === 'GET') return send(res, 200, B.listClaims(actor, q.get('status')));
+      if ((m = /^\/edir\/claims\/(\d+)\/(verify|approve|reject|beneficiary-exception|pay|close)$/.exec(p)) && req.method === 'POST') {
+        const cid = +m[1], a = m[2];
+        if (a === 'verify') return send(res, 200, { ok: B.verifyClaim(cid, body, actor) });
+        if (a === 'approve') return send(res, 200, B.approveClaim(cid, body, actor));
+        if (a === 'reject') return send(res, 200, { ok: B.rejectClaim(cid, body.reason, actor) });
+        if (a === 'beneficiary-exception') return send(res, 200, { ok: B.setBeneficiaryException(cid, body, actor) });
+        if (a === 'pay') return send(res, 200, B.confirmPayment(cid, body, actor));
+        return send(res, 200, { ok: B.closeClaim(cid, actor) });
+      }
+      if ((m = /^\/edir\/funding\/(\d+)$/.exec(p)) && req.method === 'GET') return send(res, 200, B.fundingStatus(+m[1], actor));
+      if ((m = /^\/edir\/family\/(.+)$/.exec(p)) && req.method === 'GET') return send(res, 200, B.getFamily(decodeURIComponent(m[1]), actor));
+      if ((m = /^\/edir\/family-records\/(\d+)\/verify$/.exec(p)) && req.method === 'POST') return send(res, 200, { ok: B.verifyFamilyRecord(+m[1], body.decision, body.reason, actor) });
+      if ((m = /^\/edir\/family-additions\/(\d+)\/decide$/.exec(p)) && req.method === 'POST') return send(res, 200, { familyId: B.decideFamilyAddition(+m[1], !!body.approve, body.reason, actor) });
+      if ((m = /^\/edir\/deaths\/(\d+)\/verify$/.exec(p)) && req.method === 'POST') return send(res, 200, { ok: B.verifyDeath(+m[1], body.decision, body.reason, actor) });
+      if ((m = /^\/edir\/members\/(.+)\/(deactivate-deceased|deactivate-inactive|reactivate)$/.exec(p)) && req.method === 'POST') { const mem = decodeURIComponent(m[1]); if (m[2] === 'deactivate-deceased') return send(res, 200, { ok: B.deactivateDeceasedMember(mem, body.deathReportId, actor) }); if (m[2] === 'deactivate-inactive') return send(res, 200, { ok: B.deactivateInactive(mem, body.reason, actor) }); return send(res, 200, { ok: B.reactivateMember(mem, body.reason, actor) }); }
+      if (p === '/edir/inactivity-candidates' && req.method === 'GET') return send(res, 200, B.inactivityCandidates(actor));
+      if ((m = /^\/honor\/achievements\/(\d+)\/review$/.exec(p)) && req.method === 'POST') return send(res, 200, { ok: B.reviewAchievement(+m[1], body.decision, body.reason, actor) });
+      if (p === '/honor/applications' && req.method === 'GET') return send(res, 200, B.listBadgeApplications(actor, q.get('status')));
+      if ((m = /^\/honor\/applications\/(\d+)\/decide$/.exec(p)) && req.method === 'POST') return send(res, 200, B.decideBadge(+m[1], !!body.approve, body.reason, actor));
+      // ---- policy & corrections ----
+      if (p === '/admin/policies' && req.method === 'GET') return send(res, 200, B.getPolicies(actor));
+      if (p === '/admin/policies' && req.method === 'POST') return send(res, 200, { id: B.setPolicy(body.kind, body.data, body.effectiveMs, body.reason, actor) });
+      if (p === '/admin/policies/golden' && req.method === 'POST') return send(res, 200, { id: B.confirmGoldenPolicy(body.rule, body.reason, actor) });
+      if (p === '/admin/family-exception' && req.method === 'POST') return send(res, 200, { ok: B.grantFamilyException(body, actor) });
+      if (p === '/admin/continuity-corrections' && req.method === 'POST') return send(res, 200, { id: B.proposeContinuityCorrection(body, actor) });
+      if ((m = /^\/admin\/continuity-corrections\/(\d+)\/approve$/.exec(p)) && req.method === 'POST') return send(res, 200, { ok: B.approveContinuityCorrection(+m[1], actor) });
+      // ---- system jobs (scheduler / auth service, role SYSTEM) ----
+      if (p === '/system/close-due' && req.method === 'POST') return send(res, 200, { closed: B.closeAllDue(actor) });
+      if (p === '/system/register-member' && req.method === 'POST') return send(res, 200, B.registerMember(body, actor));
+      send(res, 404, { error: 'NOT_FOUND' });
+    } catch (e) {
+      const status = e.code ? (STATUS[e.code] || 400) : 500;
+      send(res, status, { error: e.code || 'INTERNAL', message: e.code ? e.message : 'internal error', ...(e.reasons ? { reasons: e.reasons } : {}) });
+      if (!e.code) console.error(e);
+    }
+  });
+}
+module.exports = { buildServer };

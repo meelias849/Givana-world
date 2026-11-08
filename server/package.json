@@ -1,0 +1,11 @@
+{
+  "name": "givana-finance",
+  "version": "0.1.0",
+  "description": "Authoritative server-side ledger for Givana: allocations, A-F pool, Participation Reserve, points, redemptions.",
+  "private": true,
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "start": "node --no-warnings src/server.js",
+    "test": "node --no-warnings --test test/finance.test.js test/benefits.test.js"
+  }
+}

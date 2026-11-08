@@ -1,0 +1,251 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createEngine } = require('../src/engine');
+const M = require('../src/money');
+const { signToken, verifyToken, verifyWebhook } = require('../src/auth');
+
+const SUPER = { role: 'SUPER_ADMIN', id: 'root' }, ADMIN = { role: 'ADMIN', id: 'adm' }, MEMBER = { role: 'MEMBER', id: 'm1' };
+const ETB = n => n * 100;
+const JAN = Date.UTC(2026, 0, 10);
+// Deterministic server clock: every call advances 1 ms so verification order is exact.
+function make(start = JAN, opts = {}) {
+  let t = start; const e = createEngine({ clock: () => t++, ...opts });
+  e.set = ms => { t = ms; };
+  return e;
+}
+let seq = 0;
+const pay = (e, kind, member, amountEtb, extra = {}) => e.ingestPaymentEvent({ provider: 'SANDBOX', providerRef: 'r' + (++seq), status: 'SUCCEEDED', kind, member, amountMinor: ETB(amountEtb), currency: 'ETB', sandbox: true, ...extra });
+const rejectsWith = (fn, code) => assert.throws(fn, e => e.code === code, 'expected ' + code);
+
+// ---------- 1, 2, 3: allocation ----------
+test('1. registration 100 ETB -> 90 Standard / 10 Reward (Reserve)', () => {
+  const e = make(); e.upsertProduct; const r = pay(e, 'REGISTRATION', 'a', 100);
+  assert.equal(r.alloc.standard, ETB(90)); assert.equal(r.alloc.reserve, ETB(10));
+  const b = e.balances(ADMIN); assert.equal(b.STANDARD, ETB(90));
+});
+test('2. monthly 100 ETB -> 70 Standard / 25 A-F / 5 Reserve (percent of the original amount)', () => {
+  const e = make(); const r = pay(e, 'MONTHLY', 'a', 100);
+  assert.deepEqual(r.alloc, { standard: ETB(70), af: ETB(25), reserve: ETB(5) });
+  const b = e.balances(ADMIN); assert.equal(b.REWARD_AF_POOL, ETB(25)); assert.equal(b.REWARD_RESERVE, ETB(5));
+});
+test('3. every allocation reconciles to the original amount (incl. odd cents)', () => {
+  for (const a of [1, 3, 7, 99, 101, 12345, 99999, 1000001]) {
+    const r = M.allocateRegistration(a, { reserveBps: 1000 }); assert.equal(r.standard + r.reserve, a);
+    const m = M.allocateMonthly(a, { afBps: 2500, reserveBps: 500 }); assert.equal(m.standard + m.af + m.reserve, a);
+  }
+  assert.equal(M.toMinor('100.5'), 10050); rejectsWith(() => M.toMinor('1e3'), 'BAD_AMOUNT'); rejectsWith(() => M.toMinor(1.5), 'BAD_AMOUNT');
+});
+
+// ---------- 4, 5, 6: verification & duplicates ----------
+test('4. a repeated webhook does not allocate twice', () => {
+  const e = make(); const ev = { provider: 'CHAPA', providerRef: 'X1', status: 'SUCCEEDED', kind: 'MONTHLY', member: 'a', amountMinor: ETB(100), currency: 'ETB' };
+  assert.equal(e.ingestPaymentEvent(ev).allocated, true);
+  assert.equal(e.ingestPaymentEvent(ev).duplicate, true); assert.equal(e.ingestPaymentEvent(ev).duplicate, true);
+  assert.equal(e.balances(ADMIN).STANDARD, ETB(70));
+});
+test('5. failed or unverified payments allocate nothing and issue no points', () => {
+  const e = make();
+  for (const status of ['FAILED', 'PENDING', 'CANCELLED', 'REVERSED', undefined]) {
+    const r = e.ingestPaymentEvent({ provider: 'P', providerRef: 'f' + status, status, kind: 'REGISTRATION', member: 'a', amountMinor: ETB(100), currency: 'ETB' });
+    assert.equal(r.allocated, false);
+  }
+  const b = e.balances(ADMIN); assert.equal(b.STANDARD, 0); assert.equal(b.REWARD_RESERVE, 0); assert.equal(e.pointsBalance('a'), 0);
+  assert.equal(e.ingestPaymentEvent({ provider: 'P', providerRef: 'usd', status: 'SUCCEEDED', kind: 'MONTHLY', member: 'a', amountMinor: 100, currency: 'USD' }).reason, 'CURRENCY_NOT_SUPPORTED_FOR_ALLOCATION');
+});
+test('6. registration points are issued once, even with repeat payments or webhooks', () => {
+  const e = make(); const r = pay(e, 'REGISTRATION', 'a', 100);
+  assert.equal(r.rewards[0].status, 'ISSUED'); assert.equal(e.pointsBalance('a'), 10);
+  pay(e, 'REGISTRATION', 'a', 100);                                  // second payment, different reference
+  assert.equal(e.pointsBalance('a'), 10);
+  assert.equal(e.requestReward({ member: 'a', type: 'REGISTRATION_REWARD', points: 10, key: 'reg:a' }).status, 'DUPLICATE');
+  assert.equal(pay(e, 'REGISTRATION', 'b', 100, { registrationComplete: false }).rewards.length, 0);
+});
+
+// ---------- 7: reserve is never overspent ----------
+test('7. participation rewards can never exceed the reserve; extra rewards wait (FIFO) until funded', () => {
+  const e = make(); e.setConfig('reg_reward_points', 50, SUPER);     // 50-pt reward costs 50 ETB but a registration funds only 10
+  for (let i = 1; i <= 10; i++) pay(e, 'REGISTRATION', 'u' + i, 100);
+  const issued = [...Array(10)].filter((_, i) => e.pointsBalance('u' + (i + 1)) > 0).length;
+  assert.equal(issued, 2);                                            // 100 ETB of reserve funds exactly 2 x 50
+  assert.equal(e.balances(ADMIN).REWARD_RESERVE, 0);
+  assert.equal(e.pendingRewards(ADMIN).length, 8);
+  assert.ok(e.pointsBalance('u1') && e.pointsBalance('u2') && !e.pointsBalance('u3'));   // strict FIFO
+  for (let i = 1; i <= 5; i++) pay(e, 'MONTHLY', 'u' + i, 1000);      // 50 ETB reserve per payment -> one more reward each
+  assert.ok(e.pointsBalance('u3') === 50);
+  assert.ok(e.balance('REWARD_RESERVE') >= 0); assert.equal(e.reconcile(ADMIN).ok, true);
+});
+
+// ---------- 8, 9, 10: A-F ----------
+test('8. A-F rewards can never exceed the pool', () => {
+  const e = make(); for (let i = 0; i < 37; i++) pay(e, 'MONTHLY', 'm' + i, 100 + (i % 7));
+  const pool = e.balance('REWARD_AF_POOL'); e.set(Date.UTC(2026, 1, 1));
+  const r = e.revealMonth('2026-01', ADMIN);
+  assert.ok(r.distributed <= pool); assert.equal(r.distributed + r.remainder, pool);
+  assert.ok(e.balance('REWARD_AF_POOL') >= 0 && e.balance('REWARD_AF_POOL') === r.remainder);
+});
+test('9. Level A gets exactly six times Level F before rounding', () => {
+  const B = 2500000, counts = { A: 10, B: 100, C: 890, D: 3, E: 2, F: 5 }, w = { A: 6, B: 5, C: 4, D: 3, E: 2, F: 1 };
+  let W = 0; for (const l of 'ABCDEF') W += counts[l] * w[l];
+  const a = M.weightedShare(B, W, w.A), f = M.weightedShare(B, W, w.F);
+  assert.equal(a.num * f.den, 6n * f.num * a.den);
+});
+test('10. queue boundaries', () => {
+  const at = { 1: 'A', 10: 'A', 11: 'B', 110: 'B', 111: 'C', 1110: 'C', 1111: 'D', 11110: 'D', 11111: 'E', 111110: 'E', 111111: 'F', 5000000: 'F' };
+  for (const [pos, lvl] of Object.entries(at)) assert.equal(M.levelOf(+pos), lvl, 'position ' + pos);
+});
+test('10b. queue order is by server verification time and levels follow it', () => {
+  const e = make(); for (let i = 1; i <= 12; i++) pay(e, 'MONTHLY', 'm' + i, 100);
+  const q = e.queueFor('2026-01'); assert.equal(q[0].member, 'm1'); assert.equal(q[9].level, 'A'); assert.equal(q[10].level, 'B'); assert.equal(q[11].member, 'm12');
+});
+test('spec example: 25,000 ETB with 10 A / 100 B / 890 C (total weight 4,120)', () => {
+  const d = M.computeDistribution(ETB(25000), { A: 10, B: 100, C: 890 }, { A: 6, B: 5, C: 4, D: 3, E: 2, F: 1 });
+  assert.equal(d.totalWeight, 4120);
+  assert.deepEqual([d.perLevel.A, d.perLevel.B, d.perLevel.C], [36, 30, 24]);   // floor(25000/4120 x weight)
+  assert.equal(d.totalMinor, ETB(10 * 36 + 100 * 30 + 890 * 24)); assert.ok(d.totalMinor <= ETB(25000));
+  assert.equal(d.remainderMinor, ETB(25000) - d.totalMinor);
+});
+
+// ---------- 11: hidden until reveal ----------
+test('11. results stay hidden until the authorized reveal', () => {
+  const e = make(); pay(e, 'MONTHLY', 'a', 100);
+  assert.deepEqual(e.memberResult('a', '2026-01'), { status: 'HIDDEN' });
+  rejectsWith(() => e.revealMonth('2026-01', ADMIN), 'REVEAL_NOT_AUTHORIZED');       // still January
+  assert.deepEqual(e.memberResult('a', '2026-01'), { status: 'HIDDEN' });
+  e.set(Date.UTC(2026, 1, 1)); e.revealMonth('2026-01', ADMIN);
+  const r = e.memberResult('a', '2026-01'); assert.equal(r.status, 'REVEALED'); assert.equal(r.level, 'A'); assert.equal(r.rank, 1);
+  rejectsWith(() => e.revealMonth('2026-01', ADMIN), 'ALREADY_REVEALED');
+  rejectsWith(() => e.revealMonth('2026-01', MEMBER), 'FORBIDDEN');
+});
+
+// ---------- 12, 13 & decision 5: rounding / empty / carry-forward ----------
+test('12 + decision 5. rounding remainder stays in the A-F pool and carries to the next month', () => {
+  const e = make(); for (let i = 1; i <= 3; i++) pay(e, 'MONTHLY', 'm' + i, 100.33 > 0 ? 100 : 0);
+  pay(e, 'MONTHLY', 'm4', 33);                                         // odd split
+  e.set(Date.UTC(2026, 1, 1)); const jan = e.revealMonth('2026-01', ADMIN);
+  assert.ok(jan.remainder >= 0 && jan.remainder < jan.budget);
+  assert.equal(e.balance('REWARD_AF_POOL'), jan.remainder);
+  e.set(Date.UTC(2026, 1, 5)); pay(e, 'MONTHLY', 'm1', 100);
+  e.set(Date.UTC(2026, 2, 1)); const feb = e.revealMonth('2026-02', ADMIN);
+  assert.equal(feb.budget, jan.remainder + ETB(25));                  // carried forward, not discarded, not moved to Reserve
+  assert.equal(e.balance('REWARD_RESERVE') > 0, true);
+  assert.equal(e.reconcile(ADMIN).ok, true);
+});
+test('13. no eligible members -> no invented recipients; the pool carries forward', () => {
+  const e = make(); pay(e, 'REGISTRATION', 'a', 100); pay(e, 'SPONSOR', null, 500);   // no monthly payers
+  e.set(Date.UTC(2026, 1, 1)); const r = e.revealMonth('2026-01', ADMIN);
+  assert.equal(r.members, 0); assert.equal(r.distributed, 0);
+  assert.equal(e.db.prepare("SELECT COUNT(*) c FROM points WHERE type='AF_REWARD'").get().c, 0);
+  e.set(Date.UTC(2026, 1, 3)); pay(e, 'MONTHLY', 'z', 100);
+  e.set(Date.UTC(2026, 2, 1)); assert.equal(e.revealMonth('2026-02', ADMIN).budget, ETB(25));
+});
+
+// ---------- 14, 15: redemption ----------
+test('14. points cannot be redeemed twice', () => {
+  const e = make(); pay(e, 'REGISTRATION', 'a', 100); e.upsertProduct({ id: 'p1', name: 'Pen', pricePoints: 10, stock: 5 }, ADMIN);
+  const r1 = e.redeem({ member: 'a', productId: 'p1', idemKey: 'k1' }); assert.equal(r1.status, 'CONFIRMED');
+  assert.equal(e.redeem({ member: 'a', productId: 'p1', idemKey: 'k1' }).duplicate, true);   // same request replayed
+  assert.equal(e.pointsBalance('a'), 0);
+  rejectsWith(() => e.redeem({ member: 'a', productId: 'p1', idemKey: 'k2' }), 'INSUFFICIENT_POINTS');
+  assert.equal(e.db.prepare('SELECT stock s FROM products WHERE id=?').get('p1').s, 4);
+  assert.equal(e.reconcile(ADMIN).ok, true); assert.equal(e.balances(ADMIN).REDEEMED_RESERVE, ETB(10));
+});
+test('15. inventory cannot be oversold', () => {
+  const e = make(); pay(e, 'REGISTRATION', 'a', 100); pay(e, 'REGISTRATION', 'b', 100); e.upsertProduct({ id: 'p', name: 'Last one', pricePoints: 10, stock: 1 }, ADMIN);
+  e.redeem({ member: 'a', productId: 'p', idemKey: 'a1' });
+  rejectsWith(() => e.redeem({ member: 'b', productId: 'p', idemKey: 'b1' }), 'OUT_OF_STOCK');
+  assert.equal(e.pointsBalance('b'), 10);                              // failed redemption took nothing
+  const c = e.cancelRedemption(1, 'test', ADMIN); assert.equal(c.cancelled, true);     // cancel returns points + stock
+  assert.equal(e.pointsBalance('a'), 10); assert.equal(e.db.prepare("SELECT stock s FROM products WHERE id='p'").get().s, 1);
+  assert.equal(e.reconcile(ADMIN).ok, true);
+});
+
+// ---------- 16: reversals ----------
+test('16. refunds produce traceable reversing entries and claw back funded points', () => {
+  const e = make(); const r = pay(e, 'REGISTRATION', 'a', 100); assert.equal(e.pointsBalance('a'), 10);
+  const before = e.db.prepare('SELECT COUNT(*) c FROM ledger').get().c;
+  const out = e.reversePayment(r.paymentId, 'customer refund', ADMIN);
+  assert.equal(out.reversed, true); assert.equal(out.pointsShortfall, 0); assert.equal(e.pointsBalance('a'), 0);
+  assert.ok(e.db.prepare('SELECT COUNT(*) c FROM ledger').get().c > before);                      // new rows, nothing edited
+  assert.ok(e.db.prepare("SELECT COUNT(*) c FROM ledger WHERE type='REVERSAL' AND payment_id=?").get(r.paymentId).c >= 2);
+  const b = e.balances(ADMIN); assert.equal(b.STANDARD, 0); assert.equal(b.REWARD_RESERVE, 0); assert.equal(e.reconcile(ADMIN).ok, true);
+  rejectsWith(() => e.reversePayment(r.paymentId, 'again', ADMIN), 'ALREADY_REVERSED');
+  assert.ok(e.auditPage(ADMIN).some(a => a.action === 'PAYMENT_REVERSED'));
+  // points already spent cannot be clawed back. A refund that would overspend the Reserve is refused and rolled back ...
+  const r2 = pay(e, 'REGISTRATION', 'b', 100); e.upsertProduct({ id: 'g', name: 'Gift', pricePoints: 10, stock: 1 }, ADMIN); e.redeem({ member: 'b', productId: 'g', idemKey: 'g1' });
+  const snap = e.db.prepare('SELECT COUNT(*) c FROM ledger').get().c;
+  rejectsWith(() => e.reversePayment(r2.paymentId, 'refund after spend', ADMIN), 'REVERSAL_EXCEEDS_BALANCE');
+  assert.equal(e.db.prepare('SELECT COUNT(*) c FROM ledger').get().c, snap); assert.equal(e.db.prepare('SELECT status FROM payments WHERE id=?').get(r2.paymentId).status, 'VERIFIED');
+  // ... but once other Reserve funds exist, the refund goes through and the unrecoverable points are recorded as a shortfall (not hidden)
+  pay(e, 'MONTHLY', 'c', 1000);
+  assert.equal(e.reversePayment(r2.paymentId, 'refund after spend', ADMIN).pointsShortfall, 10);
+  assert.equal(e.reconcile(ADMIN).ok, true);
+});
+test('ledger, points and audit are append-only at the database level', () => {
+  const e = make(); pay(e, 'MONTHLY', 'a', 100); pay(e, 'REGISTRATION', 'b', 100); e.setConfig('reg_reward_points', 10, SUPER);
+  for (const sql of ['UPDATE ledger SET amount_minor=1', 'DELETE FROM ledger', 'UPDATE points SET amount=1', 'DELETE FROM audit']) assert.throws(() => e.db.exec(sql), /append-only/);
+});
+
+// ---------- 17: authorization ----------
+test('17. unauthorized users cannot change balances, policies, or grant themselves points', () => {
+  const e = make(); pay(e, 'MONTHLY', 'a', 100);
+  for (const bad of [MEMBER, { role: 'SPONSOR', id: 's' }, ADMIN, undefined]) {
+    rejectsWith(() => e.setConfig('monthly_af_bps', 9000, bad), 'FORBIDDEN');
+    rejectsWith(() => e.adminGrant({ member: 'm1', points: 100, reason: 'x', key: 'k' }, bad), 'FORBIDDEN');
+    rejectsWith(() => e.approvePolicy('me', bad), 'FORBIDDEN');
+  }
+  for (const bad of [MEMBER, undefined]) { rejectsWith(() => e.balances(bad), 'FORBIDDEN'); rejectsWith(() => e.ledgerPage(bad), 'FORBIDDEN'); rejectsWith(() => e.reversePayment(1, 'x', bad), 'FORBIDDEN'); rejectsWith(() => e.revealMonth('2026-01', bad), 'FORBIDDEN'); rejectsWith(() => e.upsertProduct({ id: 'x', name: 'x', pricePoints: 1, stock: 1 }, bad), 'FORBIDDEN'); }
+  rejectsWith(() => e.setConfig('monthly_af_bps', 9900, SUPER), 'BAD_CONFIG');                     // 99% + 5% > 100%
+  assert.equal(e.pointsBalance('m1'), 0);
+  // even a SUPER_ADMIN grant is funded: with an empty reserve it stays pending, never unfunded
+  const g = e.adminGrant({ member: 'm1', points: 1000, reason: 'goodwill', key: 'g1' }, SUPER); assert.equal(g.status, 'PENDING'); assert.equal(e.pointsBalance('m1'), 0);
+  assert.ok(e.auditPage(ADMIN).some(a => a.action === 'ADMIN_GRANT_REQUESTED'));
+});
+test('tokens and webhook signatures', () => {
+  const tok = signToken({ role: 'MEMBER', sub: 'm1' }, 's3cret'); assert.deepEqual(verifyToken(tok, 's3cret'), { role: 'MEMBER', id: 'm1' });
+  assert.equal(verifyToken(tok, 'wrong'), null); assert.equal(verifyToken(tok.replace('.', 'x.'), 's3cret'), null);
+  assert.equal(verifyToken(signToken({ role: 'MEMBER', sub: 'm1', ttlSec: -5 }, 's3cret'), 's3cret'), null);
+  const crypto = require('node:crypto'), body = '{"a":1}', env = { GIVANA_WEBHOOK_SECRET_SANDBOX: 'wh' };
+  const sig = crypto.createHmac('sha256', 'wh').update(body).digest('hex');
+  assert.equal(verifyWebhook('sandbox', body, sig, env), true); assert.equal(verifyWebhook('sandbox', body + ' ', sig, env), false); assert.equal(verifyWebhook('chapa', body, sig, env), false);
+});
+test('production refuses to allocate until the accounting policy is approved', () => {
+  const e = make(JAN, { env: 'production' });
+  rejectsWith(() => pay(e, 'MONTHLY', 'a', 100), 'POLICY_NOT_APPROVED');
+  e.approvePolicy('Finance Director', SUPER); assert.equal(pay(e, 'MONTHLY', 'a', 100).allocated, true);
+});
+
+// ---------- help-request donations ----------
+test('help-request donations: 1 point per COMPLETED 100 ETB, verified only, funded by the Reserve', () => {
+  const e = make(); pay(e, 'MONTHLY', 'seed1', 1000); pay(e, 'MONTHLY', 'seed2', 1000);                    // 5% of 2,000 ETB = 100 ETB of reserve funding
+  const cases = [[100, 1], [200, 2], [250, 2], [300, 3], [99, 0]];
+  cases.forEach(([etb, pts], i) => { const m = 'd' + i; pay(e, 'HELP_DONATION', m, etb, { caseId: 'c1' }); assert.equal(e.pointsBalance(m), pts, etb + ' ETB'); });
+  e.ingestPaymentEvent({ provider: 'P', providerRef: 'fd', status: 'FAILED', kind: 'HELP_DONATION', member: 'dz', amountMinor: ETB(500), currency: 'ETB' });
+  assert.equal(e.pointsBalance('dz'), 0);
+  assert.equal(e.balances(ADMIN).HELP_REQUEST_FUNDS, ETB(100 + 200 + 250 + 300 + 99));           // donated money is held for the case, not Standard income
+  const e2 = make(); pay(e2, 'HELP_DONATION', 'x', 1000); assert.equal(e2.pointsBalance('x'), 0); assert.equal(e2.pendingRewards(ADMIN)[0].points, 10);   // empty reserve -> pending
+  pay(e2, 'MONTHLY', 'y', 1000); pay(e2, 'MONTHLY', 'y2', 1000);                                   // reserve funded by monthly payments
+  assert.equal(e2.pointsBalance('x'), 10); assert.equal(e2.reconcile(ADMIN).ok, true);
+});
+test('sponsor income and support go to Standard and are not member contributions', () => {
+  const e = make(); pay(e, 'SPONSOR', null, 5000); pay(e, 'SUPPORT', null, 700);
+  const b = e.balances(ADMIN); assert.equal(b.STANDARD, ETB(5700)); assert.equal(b.REWARD_AF_POOL, 0); assert.equal(e.queueFor('2026-01').length, 0);
+});
+
+// ---------- spec section 13 example ----------
+test('13. example: 1,000 members x (100 ETB registration + 100 ETB monthly)', () => {
+  const e = make(); e.setConfig('reg_reward_points', 0, SUPER);                                      // measure raw funding before any reward is paid
+  for (let i = 1; i <= 1000; i++) pay(e, 'REGISTRATION', 'u' + i, 100);
+  for (let i = 1; i <= 1000; i++) pay(e, 'MONTHLY', 'u' + i, 100);
+  const alloc = t => e.db.prepare("SELECT account, SUM(amount_minor) s FROM ledger WHERE type='ALLOCATION' AND account<>'EXTERNAL' GROUP BY account").all().reduce((o, r) => (o[r.account] = r.s, o), {});
+  const a = alloc();
+  assert.equal(a.STANDARD, ETB(160000)); assert.equal(a.REWARD_AF_POOL, ETB(25000)); assert.equal(a.REWARD_RESERVE, ETB(15000));
+  assert.equal(a.REWARD_AF_POOL + a.REWARD_RESERVE, ETB(40000)); assert.equal(a.STANDARD + a.REWARD_AF_POOL + a.REWARD_RESERVE, ETB(200000));
+  assert.equal(e.reconcile(ADMIN).ok, true);
+  // with the approved 10-point reward all 1,000 registration rewards are fully funded (10,000 ETB) ...
+  const e2 = make(); for (let i = 1; i <= 1000; i++) pay(e2, 'REGISTRATION', 'u' + i, 100);
+  assert.equal(e2.pendingRewards(ADMIN).length, 0); assert.equal(e2.balances(ADMIN).OBLIG_RESERVE, ETB(10000)); assert.equal(e2.balances(ADMIN).REWARD_RESERVE, 0);
+  // ... while the earlier 50-point policy would not have been (50,000 ETB owed vs 10,000 ETB funded)
+  const e3 = make(); e3.setConfig('reg_reward_points', 50, SUPER); for (let i = 1; i <= 1000; i++) pay(e3, 'REGISTRATION', 'u' + i, 100);
+  assert.equal(e3.pendingRewards(ADMIN).length, 800); assert.equal(e3.balances(ADMIN).OBLIG_RESERVE, ETB(10000));
+});
