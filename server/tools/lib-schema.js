@@ -3,9 +3,9 @@
 const { createEngine } = require('../src/engine');
 const { attachBenefits } = require('../src/benefits');
 const { attachGiving } = require('../src/giving');
-function liveSchema(path = ':memory:') {
-  const e = createEngine({ path });
-  attachBenefits(e, {}); attachGiving(e, { hashKey: 'schema-only' });
-  return { e, rows: e.all("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL ORDER BY rowid") };
+async function liveSchema(path = ':memory:') {
+  const e = await createEngine({ path });
+  await attachBenefits(e, {}); attachGiving(e, { hashKey: 'schema-only' });
+  return { e, rows: await e.all("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL ORDER BY rowid") };
 }
 module.exports = { liveSchema };

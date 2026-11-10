@@ -10,13 +10,14 @@ The ledger design is unchanged: same tables, same accounts, same append-only rul
 | Data export (INSERTs, identity-sequence reset, manifest, verify queries). Read-only on the source. | `server/tools/export-sqlite.js` | SQLite round-trip test: counts, per-account ledger sums, reconcile and special characters/Amharic text all match. |
 | Acceptance tests | `server/test/*.test.js` (105 tests) | Pass on SQLite. They must pass on PostgreSQL before cut-over. |
 
+## Done in `async-adapter-v1`
+The engine, benefits, giving and HTTP layers are now `async/await` and talk to the database only through `server/src/db.js` (`get/all/run/tx`). The SQLite adapter serialises transactions (one connection) and nested `tx()` calls join the outer one. Sequential array helpers are in `server/src/aseq.js`. 112 tests pass on SQLite, including adapter and concurrent-payment tests (`db.test.js`, `concurrency.test.js`).
+
 ## What is NOT done (the real work)
-The engine is synchronous (`node:sqlite`). PostgreSQL drivers are asynchronous, so the port is a mechanical but wide change:
-1. Add a database adapter (`pg` pool) with `get/all/run` returning promises, `?` placeholders converted to `$1..`, and `tx()` using one client with `BEGIN/COMMIT`.
-2. Make `engine.js`, `benefits.js`, `giving.js` and the route handlers in `app.js` `async/await`.
-3. Replace SQLite-specific code: 13 `lastInsertRowid` uses become `RETURNING id`; 2 `INSERT OR IGNORE/REPLACE` become `ON CONFLICT`; 1 `BEGIN IMMEDIATE` becomes row locks (`SELECT ... FOR UPDATE`) or SERIALIZABLE with retry; `PRAGMA foreign_keys` is removed.
-4. Re-point the 105 tests at PostgreSQL (container or managed dev database). All must pass, including the concurrency and rollback tests.
-Do this only where a PostgreSQL test database exists (a CI service container or a managed development database).
+1. Write the PostgreSQL adapter (`pg` pool) with the same `get/all/run/tx` contract: convert `?` to `$1..`, run `tx()` on one client with `BEGIN/COMMIT`, and make nested calls use that client (AsyncLocalStorage, as the SQLite adapter does).
+2. Replace SQLite-specific code: the `lastInsertRowid` uses (13) become `RETURNING id`, with the adapter mapping it back to `lastInsertRowid`; `INSERT OR IGNORE/REPLACE` (2) become `ON CONFLICT`; `BEGIN IMMEDIATE` becomes row locks (`SELECT ... FOR UPDATE`) or SERIALIZABLE with retry; `PRAGMA foreign_keys` is removed; `db.exec(SCHEMA)` is replaced by the generated `db/postgres/001_schema.sql`.
+3. Re-point the 112 tests at PostgreSQL (container or managed dev database). All must pass, including the concurrency and rollback tests.
+Do this only where a PostgreSQL test database exists (a CI service container or a managed development database). Not yet run against PostgreSQL.
 
 ## Cut-over runbook (use only after the port passes all tests on PostgreSQL)
 1. Freeze writes; take a SQLite backup and record its SHA-256 (`backups/` is protected, add a new file).
