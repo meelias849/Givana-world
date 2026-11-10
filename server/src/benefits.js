@@ -183,7 +183,7 @@ async function attachBenefits(engine, opts = {}) {
   // ---------- members ----------
   async function ensureMember(member, registeredMs) {
     let m = await get('SELECT * FROM members WHERE member=?', member);
-    if (!m) { await run('INSERT INTO members(member,registered_ms,status) VALUES (?,?,?)', member, registeredMs, 'ACTIVE'); m = await get('SELECT * FROM members WHERE member=?', member); }
+    if (!m) { await run('INSERT INTO members(member,registered_ms,status) VALUES (?,?,?)', member, registeredMs, 'ACTIVE'); for (const h of engine.memberHooks) await h(member); m = await get('SELECT * FROM members WHERE member=?', member); }
     return m;
   }
   async function registerMember({ member, registeredMs }, actor) {

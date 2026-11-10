@@ -4,15 +4,19 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ engine, benefits: B, giving: G, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ engine, benefits: B, giving: G, accounts: ACC, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
+  // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
+  const hits = new Map();
+  const limit = (key, max, windowMs) => { const now = Date.now(), a = (hits.get(key) || []).filter(t => now - t < windowMs); if (a.length >= max) throw Object.assign(new Error('too many requests'), { code: 'RATE_LIMITED' }); a.push(now); hits.set(key, a); if (hits.size > 5000) for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] > windowMs) hits.delete(k); };
   const readRaw = (req, max = 8e6) => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > max) { no(Object.assign(new Error('too large'), { code: 'BODY_TOO_LARGE' })); req.destroy(); } }); req.on('end', async () => await ok(b)); req.on('error', no); });
-  const STATUS = { FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 409, TARGET_REACHED: 409, RECIPIENT_NOT_ELIGIBLE: 422, FEATURE_DISABLED: 403, RATE_NOT_APPROVED: 409, ALREADY_CONFIRMED: 409, ALLOCATION_TOTAL_MISMATCH: 422, OVER_ALLOCATION: 422, RECIPIENT_REQUIRED: 422, BANK_REVIEW_REQUIRED: 409, PAYOUTS_DISABLED: 403, AMOUNT_MISMATCH: 422, ALLOCATION_ALREADY_PAID: 409 };
+  const STATUS = { INVALID_CREDENTIALS: 401, TOO_MANY_ATTEMPTS: 429, RATE_LIMITED: 429, EMAIL_NOT_VERIFIED: 403, INVALID_TOKEN: 400, WEAK_PASSWORD: 422, BAD_EMAIL: 422, PASSWORD_INVALID: 403, ACCOUNT_DISABLED: 403, EMAIL_TAKEN: 409, BAD_MEMBER_NO: 422, SELF_LOOKUP: 422, FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 409, TARGET_REACHED: 409, RECIPIENT_NOT_ELIGIBLE: 422, FEATURE_DISABLED: 403, RATE_NOT_APPROVED: 409, ALREADY_CONFIRMED: 409, ALLOCATION_TOTAL_MISMATCH: 422, OVER_ALLOCATION: 422, RECIPIENT_REQUIRED: 422, BANK_REVIEW_REQUIRED: 409, PAYOUTS_DISABLED: 403, AMOUNT_MISMATCH: 422, ALLOCATION_ALREADY_PAID: 409 };
   return http.createServer(async (req, res) => {
     try {
       if (req.method === 'OPTIONS') return send(res, 204, {});
       const url = new URL(req.url, 'http://x'), p = url.pathname, q = url.searchParams;
-      const actor = verifyToken((req.headers.authorization || '').replace(/^Bearer /, ''), secret);
+      const bearer = (req.headers.authorization || '').replace(/^Bearer /, '');
+      const actor = verifyToken(bearer, secret) || (ACC ? await ACC.sessionActor(bearer) : null);
       const raw = req.method === 'POST' ? await readRaw(req) : '';
       let body = {}; try { body = raw ? JSON.parse(raw) : {}; } catch { return send(res, 400, { error: 'BAD_JSON' }); }
       let m;
@@ -22,6 +26,15 @@ function buildServer({ engine, benefits: B, giving: G, secret, env = 'sandbox', 
         const provider = m[1].toLowerCase(); if (!adapters[provider]) return send(res, 404, { error: 'UNKNOWN_PROVIDER' });
         if (!verifyWebhook(provider, raw, req.headers['x-givana-signature'])) return send(res, 401, { error: 'BAD_SIGNATURE' });
         return send(res, 200, await engine.ingestPaymentEvent(adapters[provider](body)));
+      }
+      if (ACC && req.method === 'POST' && (m = /^\/auth\/(register|verify-email|login|logout|forgot-password|reset-password)$/.exec(p))) {
+        const ip = req.socket.remoteAddress || '?'; limit('auth:' + ip, 30, 60e3);
+        if (m[1] === 'login') { limit('login:' + String(body.email || '').toLowerCase(), 10, 10 * 60e3); return send(res, 200, await ACC.login(body)); }
+        if (m[1] === 'register') { limit('reg:' + ip, 10, 3600e3); return send(res, 200, await ACC.register(body)); }
+        if (m[1] === 'forgot-password') { limit('fp:' + String(body.email || '').toLowerCase(), 5, 3600e3); return send(res, 200, await ACC.forgotPassword(body)); }
+        if (m[1] === 'verify-email') return send(res, 200, await ACC.verifyEmail(body.token));
+        if (m[1] === 'reset-password') return send(res, 200, await ACC.resetPassword(body));
+        return send(res, 200, await ACC.logout(bearer));
       }
       if (!actor) return send(res, 401, { error: 'UNAUTHENTICATED' });
       // A deceased or deactivated member cannot use ordinary member actions.
@@ -97,6 +110,12 @@ function buildServer({ engine, benefits: B, giving: G, secret, env = 'sandbox', 
       // ---- system jobs (scheduler / auth service, role SYSTEM) ----
       if (p === '/system/close-due' && req.method === 'POST') return send(res, 200, { closed: await B.closeAllDue(actor) });
       if (p === '/system/register-member' && req.method === 'POST') return send(res, 200, await B.registerMember(body, actor));
+      if (ACC) {
+        if (p === '/me/member-id' && req.method === 'GET') return send(res, 200, await ACC.myMemberNo(actor));
+        if (p === '/members/lookup' && req.method === 'POST') { limit('lookup:' + actor.id, 20, 60e3); return send(res, 200, await ACC.lookupMemberNo(actor, body.memberNo)); }
+        if (p === '/system/backfill-member-ids' && req.method === 'POST') return send(res, 200, await ACC.backfillMemberNos(actor));
+        if (p === '/admin/staff' && req.method === 'POST') return send(res, 200, await ACC.createStaff(body, actor));
+      }
       // ---- 30% Mandatory Giving (member id always from the token; recipients, targets and amounts are decided on the server) ----
       if (G) {
         if (p === '/me/giving/pending' && req.method === 'GET') return send(res, 200, await G.myDecisions(actor.id));

@@ -38,7 +38,7 @@ async function generate() {
   return { sql, tables: tables.map(t => t.name), triggers: trg.length, indexes: idx.length };
 }
 if (require.main === module) {
-  const r = generate(); const f = path.join(__dirname, '..', 'db', 'postgres', '001_schema.sql'); fs.writeFileSync(f, r.sql);
-  console.log(`wrote ${f}: ${r.tables.length} tables, ${r.indexes} indexes, ${r.triggers} triggers`);
+  generate().then(r => { const f = path.join(__dirname, '..', 'db', 'postgres', '001_schema.sql'); fs.writeFileSync(f, r.sql);
+    console.log(`wrote ${f}: ${r.tables.length} tables, ${r.indexes} indexes, ${r.triggers} triggers`); }).catch(e => { console.error(e); process.exit(1); });
 }
 module.exports = { generate, q };

@@ -144,3 +144,23 @@ Recipients (`giving_recipients`) come from Givana, Government or NGO and must be
 - Real payout channels, bank-letter verification process and a security review.
 - Adjustment of an already PAID allocation needs a recovery policy.
 - Run `/admin/reconcile` and a restore drill before turning `giving_payouts_enabled` on.
+
+## Accounts and Member ID (`accounts-v1`)
+Real sign-in is built in (`src/accounts.js`): email + password (scrypt), email verification, sessions, password reset, lockout (5 failed attempts = 15 minutes), password re-confirmation for sensitive actions, and a unique 8-digit Member ID. The older signed-token path still works for sandbox tools; session tokens are accepted alongside it.
+
+| Endpoint | Who | Notes |
+|---|---|---|
+| `POST /auth/register` `{email,password}` | public | always answers the same, so emails cannot be enumerated |
+| `POST /auth/verify-email` `{token}` | public | link valid 24 h, single use |
+| `POST /auth/login` `{email,password}` | public | returns `{token,expiresMs,role,member}`; session 12 h |
+| `POST /auth/logout` | signed in | revokes the session |
+| `POST /auth/forgot-password`, `POST /auth/reset-password` | public | link valid 1 h, single use; reset signs out every device |
+| `GET /me/member-id` | member | own 8-digit ID |
+| `POST /members/lookup` `{memberNo}` | member | masked identity only; never yourself; 20/min |
+| `POST /system/backfill-member-ids` | Super Admin | assigns IDs to members created earlier; safe to repeat |
+| `POST /admin/staff` `{email,password,role}` | Super Admin | never creates a Super Admin |
+
+First Super Admin: `GIVANA_BOOTSTRAP_EMAIL=... GIVANA_BOOTSTRAP_PASSWORD=... node tools/create-super-admin.js` (refuses if one exists).
+Environment: `GIVANA_PW_PEPPER` (optional server secret mixed into password hashing; changing it later invalidates all passwords), plus the existing `GIVANA_TOKEN_SECRET`, `GIVANA_DATA_KEY`.
+**Email delivery is not connected.** In `sandbox` the verification and reset tokens are returned in the response (`devToken`) so you can test. In `production` the server refuses to start until a mailer is supplied (`attachAccounts(..., { mailer })`, a function that sends the email through your provider).
+Limits to know: the rate limiter is in memory (per process); the Member ID's digits-only rule is enforced by the generator and an 8-character CHECK, not by a digits CHECK (kept portable between SQLite and PostgreSQL).
