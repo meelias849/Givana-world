@@ -4,13 +4,13 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ engine, benefits: B, giving: G, accounts: ACC, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   const hits = new Map();
   const limit = (key, max, windowMs) => { const now = Date.now(), a = (hits.get(key) || []).filter(t => now - t < windowMs); if (a.length >= max) throw Object.assign(new Error('too many requests'), { code: 'RATE_LIMITED' }); a.push(now); hits.set(key, a); if (hits.size > 5000) for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] > windowMs) hits.delete(k); };
   const readRaw = (req, max = 8e6) => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > max) { no(Object.assign(new Error('too large'), { code: 'BODY_TOO_LARGE' })); req.destroy(); } }); req.on('end', async () => await ok(b)); req.on('error', no); });
-  const STATUS = { INVALID_CREDENTIALS: 401, TOO_MANY_ATTEMPTS: 429, RATE_LIMITED: 429, EMAIL_NOT_VERIFIED: 403, INVALID_TOKEN: 400, WEAK_PASSWORD: 422, BAD_EMAIL: 422, PASSWORD_INVALID: 403, ACCOUNT_DISABLED: 403, EMAIL_TAKEN: 409, BAD_MEMBER_NO: 422, SELF_LOOKUP: 422, FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 409, TARGET_REACHED: 409, RECIPIENT_NOT_ELIGIBLE: 422, FEATURE_DISABLED: 403, RATE_NOT_APPROVED: 409, ALREADY_CONFIRMED: 409, ALLOCATION_TOTAL_MISMATCH: 422, OVER_ALLOCATION: 422, RECIPIENT_REQUIRED: 422, BANK_REVIEW_REQUIRED: 409, PAYOUTS_DISABLED: 403, AMOUNT_MISMATCH: 422, ALLOCATION_ALREADY_PAID: 409 };
+  const STATUS = { BAD_POLICY: 422, SELF_APPROVAL: 403, BAD_STATE: 409, BAD_AMOUNT: 422, UNKNOWN_CATEGORY: 422, INVALID_CREDENTIALS: 401, TOO_MANY_ATTEMPTS: 429, RATE_LIMITED: 429, EMAIL_NOT_VERIFIED: 403, INVALID_TOKEN: 400, WEAK_PASSWORD: 422, BAD_EMAIL: 422, PASSWORD_INVALID: 403, ACCOUNT_DISABLED: 403, EMAIL_TAKEN: 409, BAD_MEMBER_NO: 422, SELF_LOOKUP: 422, FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 409, TARGET_REACHED: 409, RECIPIENT_NOT_ELIGIBLE: 422, FEATURE_DISABLED: 403, RATE_NOT_APPROVED: 409, ALREADY_CONFIRMED: 409, ALLOCATION_TOTAL_MISMATCH: 422, OVER_ALLOCATION: 422, RECIPIENT_REQUIRED: 422, BANK_REVIEW_REQUIRED: 409, PAYOUTS_DISABLED: 403, AMOUNT_MISMATCH: 422, ALLOCATION_ALREADY_PAID: 409 };
   return http.createServer(async (req, res) => {
     try {
       if (req.method === 'OPTIONS') return send(res, 204, {});
@@ -115,6 +115,14 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, secret, en
         if (p === '/members/lookup' && req.method === 'POST') { limit('lookup:' + actor.id, 20, 60e3); return send(res, 200, await ACC.lookupMemberNo(actor, body.memberNo)); }
         if (p === '/system/backfill-member-ids' && req.method === 'POST') return send(res, 200, await ACC.backfillMemberNos(actor));
         if (p === '/admin/staff' && req.method === 'POST') return send(res, 200, await ACC.createStaff(body, actor));
+      }
+      if (RF) {
+        if (p === '/me/referral' && req.method === 'GET') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); return send(res, 200, await RF.myReferral(actor.id)); }
+        if (p === '/admin/referrals/report' && req.method === 'GET') return send(res, 200, await RF.adminReport(actor));
+        if (p === '/admin/referrals/policies' && req.method === 'GET') return send(res, 200, await RF.listPolicies(actor));
+        if (p === '/admin/referrals/policies' && req.method === 'POST') return send(res, 200, await RF.proposePolicy(body, actor));
+        if ((m = /^\/admin\/referrals\/policies\/(\d+)\/(approve|reject)$/.exec(p)) && req.method === 'POST') return send(res, 200, m[2] === 'approve' ? await RF.approvePolicy(+m[1], actor) : await RF.rejectPolicy(+m[1], actor));
+        if (p === '/admin/referrals/disable' && req.method === 'POST') return send(res, 200, await RF.deactivatePolicy(actor));
       }
       // ---- 30% Mandatory Giving (member id always from the token; recipients, targets and amounts are decided on the server) ----
       if (G) {

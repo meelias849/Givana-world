@@ -1,0 +1,47 @@
+'use strict';
+// Point wallet ledger: append-only, one row per movement, tagged with a CATEGORY. Categories are data (not a CHECK list), so later features
+// (purchased points, transfers, gifts) add rows instead of rebuilding the table. Wallet points are NOT cash: cash_redeemable is locked to 0.
+// The older reward `points` table (AF / RESERVE, backed by money obligations) is separate and unchanged; nothing here posts to the money ledger.
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS point_categories (
+  code TEXT PRIMARY KEY, label TEXT NOT NULL,
+  transferable INTEGER NOT NULL DEFAULT 0, spendable INTEGER NOT NULL DEFAULT 0,
+  cash_redeemable INTEGER NOT NULL DEFAULT 0 CHECK (cash_redeemable = 0)
+);
+CREATE TABLE IF NOT EXISTS wallet_ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts_ms INTEGER NOT NULL,
+  member TEXT NOT NULL REFERENCES members(member),
+  category TEXT NOT NULL REFERENCES point_categories(code),
+  amount INTEGER NOT NULL CHECK (amount <> 0), type TEXT NOT NULL, ref TEXT,
+  idem_key TEXT NOT NULL UNIQUE
+);
+CREATE INDEX IF NOT EXISTS ix_wallet_member ON wallet_ledger(member, category);
+CREATE TRIGGER IF NOT EXISTS wallet_no_update BEFORE UPDATE ON wallet_ledger BEGIN SELECT RAISE(ABORT,'wallet ledger is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS wallet_no_delete BEFORE DELETE ON wallet_ledger BEGIN SELECT RAISE(ABORT,'wallet ledger is append-only'); END;
+`;
+function attachWallet(engine) {
+  const { db, get, all, run, err, clock } = engine;
+  db.exec(SCHEMA);
+  async function registerCategory({ code, label, transferable = 0, spendable = 0 }) {
+    const have = await get('SELECT * FROM point_categories WHERE code=?', code);
+    if (have) return have;
+    await run('INSERT INTO point_categories(code,label,transferable,spendable,cash_redeemable) VALUES (?,?,?,?,0)', code, label, transferable ? 1 : 0, spendable ? 1 : 0);
+    return await get('SELECT * FROM point_categories WHERE code=?', code);
+  }
+  // Credit is idempotent on idemKey: repeating the same key returns the original entry and never credits twice.
+  async function credit({ member, category, amount, type, ref = null, idemKey }) {
+    if (!Number.isInteger(amount) || amount <= 0) throw err('BAD_AMOUNT', 'amount must be a positive whole number of points');
+    if (!idemKey) throw err('BAD_REQUEST', 'idemKey required');
+    if (!(await get('SELECT 1 x FROM point_categories WHERE code=?', category))) throw err('UNKNOWN_CATEGORY', 'unknown point category');
+    const dup = await get('SELECT * FROM wallet_ledger WHERE idem_key=?', idemKey);
+    if (dup) return { entryId: dup.id, duplicate: true };
+    const r = await run('INSERT INTO wallet_ledger(ts_ms,member,category,amount,type,ref,idem_key) VALUES (?,?,?,?,?,?,?)', clock(), member, category, amount, type, ref, idemKey);
+    return { entryId: Number(r.lastInsertRowid), duplicate: false };
+  }
+  const balance = async (member, category) => category
+    ? (await get('SELECT COALESCE(SUM(amount),0) s FROM wallet_ledger WHERE member=? AND category=?', member, category)).s
+    : (await get('SELECT COALESCE(SUM(amount),0) s FROM wallet_ledger WHERE member=?', member)).s;
+  const balances = async member => await all('SELECT category, SUM(amount) points FROM wallet_ledger WHERE member=? GROUP BY category ORDER BY category', member);
+  return { registerCategory, credit, balance, balances };
+}
+module.exports = { attachWallet, SCHEMA };

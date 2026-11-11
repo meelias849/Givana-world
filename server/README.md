@@ -164,3 +164,15 @@ First Super Admin: `GIVANA_BOOTSTRAP_EMAIL=... GIVANA_BOOTSTRAP_PASSWORD=... nod
 Environment: `GIVANA_PW_PEPPER` (optional server secret mixed into password hashing; changing it later invalidates all passwords), plus the existing `GIVANA_TOKEN_SECRET`, `GIVANA_DATA_KEY`.
 **Email delivery is not connected.** In `sandbox` the verification and reset tokens are returned in the response (`devToken`) so you can test. In `production` the server refuses to start until a mailer is supplied (`attachAccounts(..., { mailer })`, a function that sends the email through your provider).
 Limits to know: the rate limiter is in memory (per process); the Member ID's digits-only rule is enforced by the generator and an 8-character CHECK, not by a digits CHECK (kept portable between SQLite and PostgreSQL).
+
+## Referrals and the point wallet (`referrals-v1`)
+Every member gets a random referral code and link (`/register?ref=CODE`, set `GIVANA_PUBLIC_URL`). Registering through a link records the referrer (one referrer per member, forever, enforced by the database). **Bonuses are off**: with no active policy nothing is ever awarded; tracking still works.
+
+Policy workflow: an Admin proposes (`POST /admin/referrals/policies`), a *different* Super Admin approves (`POST /admin/referrals/policies/:id/approve`) or rejects; the proposer cannot approve. A Super Admin can disable bonuses at any time (`POST /admin/referrals/disable`). Policy fields: `bonusPoints` (required, no default), `requiredContributions` (default 1, as in the master prompt), optional `maxQualifiedPerReferrer`, `maxRegistrationsPerReferrerPerDay`, `qualifyWithinDays`. Only contributions made while the policy is active count (no retroactive bonuses).
+
+Award rule: referred member's email verified + the required verified MONTHLY contribution(s) + referrer active and verified + caps not exceeded. Credited once (unique per referral and idempotent key), same transaction as the payment, with the qualifying payment recorded as evidence and an audit entry.
+
+Endpoints: `GET /me/referral` (dashboard), `GET /admin/referrals/report`, `GET|POST /admin/referrals/policies`.
+
+**Point wallet** (`src/wallet.js`): an append-only, category-tagged ledger (`wallet_ledger`, `point_categories`). Referral bonus points are category `REFERRAL_BONUS`: not transferable, **not yet spendable** (no feature spends them), never cash (`cash_redeemable` is locked to 0 by a CHECK). It posts nothing to the money ledger. The older reward points (AF / Reserve) are unchanged and separate.
+Known limits: duplicate accounts by one person cannot be detected technically (the qualifying payment must be a real verified contribution; use the caps); if a qualifying payment is reversed after the bonus was awarded, nothing is clawed back automatically (an Admin decision is needed).

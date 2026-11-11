@@ -131,7 +131,7 @@ function attachAccounts(engine, benefits, opts = {}) {
     await run('INSERT INTO email_tokens(user_id,kind,token_hash,expires_ms,created_ms) VALUES (?,?,?,?,?)', userId, kind, sha(t), clock() + ttl, clock());
     return t;
   }
-  async function register({ email, password }) {
+  async function register({ email, password, referralCode }) {
     const e = cleanEmail(email); checkPolicy(password);
     const pw = await hashPassword(password);
     const out = await tx(async () => {
@@ -139,6 +139,7 @@ function attachAccounts(engine, benefits, opts = {}) {
       const member = 'mbr_' + crypto.randomBytes(9).toString('hex');
       await benefits.registerMember({ member }, SYS);                                         // creates the member (and its Member ID through the hook)
       const id = Number((await run("INSERT INTO users(email,member,role,pw_hash,created_ms) VALUES (?,?, 'MEMBER', ?, ?)", e, member, pw, clock())).lastInsertRowid);
+      for (const h of engine.registrationHooks) await h({ member, referralCode });   // e.g. referral attribution, in the same transaction
       const token = await issueToken(id, 'VERIFY', LIMITS.verifyTtlMs);
       await audit(SYS, 'ACCOUNT_REGISTERED', String(id), { member });
       return { token };
@@ -156,7 +157,10 @@ function attachAccounts(engine, benefits, opts = {}) {
       const t = await useToken(token, 'VERIFY');
       await run('UPDATE email_tokens SET used_ms=? WHERE id=?', clock(), t.id);
       await run('UPDATE users SET email_verified_ms=COALESCE(email_verified_ms,?) WHERE id=?', clock(), t.user_id);
-      await audit(SYS, 'EMAIL_VERIFIED', String(t.user_id)); return { status: 'VERIFIED' };
+      await audit(SYS, 'EMAIL_VERIFIED', String(t.user_id));
+      const um = await get('SELECT member FROM users WHERE id=?', t.user_id);
+      if (um && um.member) for (const h of engine.verifiedHooks) await h({ member: um.member });
+      return { status: 'VERIFIED' };
     });
   }
 

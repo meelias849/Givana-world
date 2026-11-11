@@ -27,6 +27,7 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
 
   // Extension points used by the giving module (all inert unless attachGiving was called and the rule is enabled).
   const sinks = { afReward: null, pendingAfPoints: () => 0, extraChecks: null };
+  const registrationHooks = [], verifiedHooks = [];   // account events: { member, referralCode } at registration; { member } when an email is verified
   const memberHooks = [];   // run when a NEW member row is created (e.g. Member ID assignment)
   const hooks = [];   // modules (benefits) subscribe to verified payments; they run inside the same DB transaction
   // ---------- config ----------
@@ -310,7 +311,7 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
     ingestPaymentEvent, reversePayment, requestReward, processPending, pointsBalance,
     queueFor, revealMonth, memberResult, upsertProduct, redeem, cancelRedemption, setFulfillment,
     adminGrant, balances, reconcile, ledgerPage, pendingRewards, auditPage, balance,
-    hooks, memberHooks, post, audit, get, all, run, err, actorId
+    hooks, memberHooks, registrationHooks, verifiedHooks, post, audit, get, all, run, err, actorId
   };
 }
 module.exports = { createEngine, DEFAULTS };
