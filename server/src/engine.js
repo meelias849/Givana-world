@@ -26,7 +26,7 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
   db.exec(SCHEMA);
 
   // Extension points used by the giving module (all inert unless attachGiving was called and the rule is enabled).
-  const sinks = { afReward: null, pendingAfPoints: () => 0, extraChecks: null };
+  const sinks = { afReward: null, pendingAfPoints: () => 0, extraChecks: null, extraInflow: null };   // extraInflow: verified money that enters the books outside the payments table (point purchases)
   const registrationHooks = [], verifiedHooks = [];   // account events: { member, referralCode } at registration; { member } when an email is verified
   const memberHooks = [];   // run when a NEW member row is created (e.g. Member ID assignment)
   const hooks = [];   // modules (benefits) subscribe to verified payments; they run inside the same DB transaction
@@ -291,7 +291,7 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
     const chk = (name, ok, detail) => checks.push({ name, ok: !!ok, detail });
     chk('Double entry: all ledger entries sum to zero', (await get('SELECT COALESCE(SUM(amount_minor),0) s FROM ledger')).s === 0);
     const inflow = -await balance('EXTERNAL');
-    const verified = (await get("SELECT COALESCE(SUM(amount_minor),0) s FROM payments WHERE status='VERIFIED'")).s;
+    const verified = (await get("SELECT COALESCE(SUM(amount_minor),0) s FROM payments WHERE status='VERIFIED'")).s + (sinks.extraInflow ? await sinks.extraInflow() : 0);
     chk('Money booked equals verified payments', inflow === verified, { inflow, verified });
     for (const s of ['AF', 'RESERVE']) {
       const outstanding = (await get('SELECT COALESCE(SUM(amount),0) s FROM points WHERE source=?', s)).s;

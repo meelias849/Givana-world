@@ -176,3 +176,6 @@ Endpoints: `GET /me/referral` (dashboard), `GET /admin/referrals/report`, `GET|P
 
 **Point wallet** (`src/wallet.js`): an append-only, category-tagged ledger (`wallet_ledger`, `point_categories`). Referral bonus points are category `REFERRAL_BONUS`: not transferable, **not yet spendable** (no feature spends them), never cash (`cash_redeemable` is locked to 0 by a CHECK). It posts nothing to the money ledger. The older reward points (AF / Reserve) are unchanged and separate.
 Known limits: duplicate accounts by one person cannot be detected technically (the qualifying payment must be a real verified contribution; use the caps); if a qualifying payment is reversed after the bonus was awarded, nothing is clawed back automatically (an Admin decision is needed).
+
+## Point purchases (off by default)
+`POST /me/points/purchase-intents {amount, idemKey}` creates a server-side intent (`PP-...`). Points are credited only when the signature-checked webhook (or `/sandbox/payment` outside production) delivers a SUCCEEDED, ETB, matching-amount event with `kind: "POINT_PURCHASE"` and `intentRef`. Super Admin switches it on with `POST /admin/purchases/settings {enabled, feeBps}`. Quote: `GET /points/purchase-quote?amount=100`. Wallet: `GET /me/wallet`. Report: `GET /admin/purchases/report`.

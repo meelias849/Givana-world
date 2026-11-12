@@ -42,6 +42,7 @@ function attachWallet(engine) {
     ? (await get('SELECT COALESCE(SUM(amount),0) s FROM wallet_ledger WHERE member=? AND category=?', member, category)).s
     : (await get('SELECT COALESCE(SUM(amount),0) s FROM wallet_ledger WHERE member=?', member)).s;
   const balances = async member => await all('SELECT category, SUM(amount) points FROM wallet_ledger WHERE member=? GROUP BY category ORDER BY category', member);
-  return { registerCategory, credit, balance, balances };
+  const categoryTotal = async category => (await get('SELECT COALESCE(SUM(amount),0) s FROM wallet_ledger WHERE category=?', category)).s;
+  return { registerCategory, credit, balance, balances, categoryTotal };
 }
 module.exports = { attachWallet, SCHEMA };

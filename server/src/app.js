@@ -4,13 +4,13 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, wallet: W, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   const hits = new Map();
   const limit = (key, max, windowMs) => { const now = Date.now(), a = (hits.get(key) || []).filter(t => now - t < windowMs); if (a.length >= max) throw Object.assign(new Error('too many requests'), { code: 'RATE_LIMITED' }); a.push(now); hits.set(key, a); if (hits.size > 5000) for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] > windowMs) hits.delete(k); };
   const readRaw = (req, max = 8e6) => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > max) { no(Object.assign(new Error('too large'), { code: 'BODY_TOO_LARGE' })); req.destroy(); } }); req.on('end', async () => await ok(b)); req.on('error', no); });
-  const STATUS = { BAD_POLICY: 422, SELF_APPROVAL: 403, BAD_STATE: 409, BAD_AMOUNT: 422, UNKNOWN_CATEGORY: 422, INVALID_CREDENTIALS: 401, TOO_MANY_ATTEMPTS: 429, RATE_LIMITED: 429, EMAIL_NOT_VERIFIED: 403, INVALID_TOKEN: 400, WEAK_PASSWORD: 422, BAD_EMAIL: 422, PASSWORD_INVALID: 403, ACCOUNT_DISABLED: 403, EMAIL_TAKEN: 409, BAD_MEMBER_NO: 422, SELF_LOOKUP: 422, FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 409, TARGET_REACHED: 409, RECIPIENT_NOT_ELIGIBLE: 422, FEATURE_DISABLED: 403, RATE_NOT_APPROVED: 409, ALREADY_CONFIRMED: 409, ALLOCATION_TOTAL_MISMATCH: 422, OVER_ALLOCATION: 422, RECIPIENT_REQUIRED: 422, BANK_REVIEW_REQUIRED: 409, PAYOUTS_DISABLED: 403, AMOUNT_MISMATCH: 422, ALLOCATION_ALREADY_PAID: 409 };
+  const STATUS = { BAD_POLICY: 422, SELF_APPROVAL: 403, BAD_STATE: 409, BAD_AMOUNT: 422, UNKNOWN_CATEGORY: 422, INVALID_CREDENTIALS: 401, TOO_MANY_ATTEMPTS: 429, RATE_LIMITED: 429, EMAIL_NOT_VERIFIED: 403, INVALID_TOKEN: 400, WEAK_PASSWORD: 422, BAD_EMAIL: 422, PASSWORD_INVALID: 403, ACCOUNT_DISABLED: 403, EMAIL_TAKEN: 409, BAD_MEMBER_NO: 422, SELF_LOOKUP: 422, FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 409, TARGET_REACHED: 409, RECIPIENT_NOT_ELIGIBLE: 422, FEATURE_DISABLED: 403, RATE_NOT_APPROVED: 409, ALREADY_CONFIRMED: 409, ALLOCATION_TOTAL_MISMATCH: 422, OVER_ALLOCATION: 422, RECIPIENT_REQUIRED: 422, BANK_REVIEW_REQUIRED: 409, PAYOUTS_DISABLED: 403, AMOUNT_MISMATCH: 422, ALLOCATION_ALREADY_PAID: 409, IDEMPOTENCY_CONFLICT: 409, BAD_REQUEST: 400, BAD_CONFIG: 422 };
   return http.createServer(async (req, res) => {
     try {
       if (req.method === 'OPTIONS') return send(res, 204, {});
@@ -25,7 +25,9 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       if (req.method === 'POST' && (m = /^\/webhooks\/(\w+)$/.exec(p))) {
         const provider = m[1].toLowerCase(); if (!adapters[provider]) return send(res, 404, { error: 'UNKNOWN_PROVIDER' });
         if (!verifyWebhook(provider, raw, req.headers['x-givana-signature'])) return send(res, 401, { error: 'BAD_SIGNATURE' });
-        return send(res, 200, await engine.ingestPaymentEvent(adapters[provider](body)));
+        const ev = adapters[provider](body);
+        if (ev.kind === 'POINT_PURCHASE') return PU ? send(res, 200, await PU.ingest(ev)) : send(res, 404, { error: 'NOT_FOUND' });
+        return send(res, 200, await engine.ingestPaymentEvent(ev));
       }
       if (ACC && req.method === 'POST' && (m = /^\/auth\/(register|verify-email|login|logout|forgot-password|reset-password)$/.exec(p))) {
         const ip = req.socket.remoteAddress || '?'; limit('auth:' + ip, 30, 60e3);
@@ -57,7 +59,7 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       if ((m = /^\/admin\/reverse\/(\d+)$/.exec(p)) && req.method === 'POST') return send(res, 200, await engine.reversePayment(+m[1], body.reason, actor));
       if (p === '/admin/grant' && req.method === 'POST') return send(res, 200, await engine.adminGrant(body, actor));
       if (p === '/admin/product' && req.method === 'POST') return send(res, 200, ((await engine.upsertProduct(body, actor)), { ok: true }));
-      if (p === '/sandbox/payment' && req.method === 'POST' && env !== 'production') { engine.authorize(actor, 'ADMIN'); return send(res, 200, await engine.ingestPaymentEvent(adapters.sandbox({ ...body, status: body.status || 'SUCCEEDED' }))); }
+      if (p === '/sandbox/payment' && req.method === 'POST' && env !== 'production') { engine.authorize(actor, 'ADMIN'); const ev = adapters.sandbox({ ...body, status: body.status || 'SUCCEEDED' }); return send(res, 200, ev.kind === 'POINT_PURCHASE' && PU ? await PU.ingest(ev) : await engine.ingestPaymentEvent(ev)); }
       // ---- Member Benefits: member side (the member id always comes from the token) ----
       if (p === '/me/benefits/overview' && req.method === 'GET') return send(res, 200, await B.overview(actor.id, actor));
       if (p === '/me/continuity' && req.method === 'GET') return send(res, 200, await B.continuitySummary(actor.id, actor));
@@ -123,6 +125,15 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         if (p === '/admin/referrals/policies' && req.method === 'POST') return send(res, 200, await RF.proposePolicy(body, actor));
         if ((m = /^\/admin\/referrals\/policies\/(\d+)\/(approve|reject)$/.exec(p)) && req.method === 'POST') return send(res, 200, m[2] === 'approve' ? await RF.approvePolicy(+m[1], actor) : await RF.rejectPolicy(+m[1], actor));
         if (p === '/admin/referrals/disable' && req.method === 'POST') return send(res, 200, await RF.deactivatePolicy(actor));
+      }
+      if (W && p === '/me/wallet' && req.method === 'GET') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); return send(res, 200, { balances: await W.balances(actor.id) }); }
+      if (PU) {
+        if (p === '/points/purchase-quote' && req.method === 'GET') return send(res, 200, await PU.quote(q.get('amount')));
+        if (p === '/me/points/purchases' && req.method === 'GET') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); return send(res, 200, await PU.myPurchases(actor.id)); }
+        if (p === '/me/points/purchase-intents' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('pi:' + actor.id, 20, 3600e3); return send(res, 200, await PU.createIntent({ member: actor.id, amount: body.amount, idemKey: body.idemKey })); }
+        if (p === '/admin/purchases/report' && req.method === 'GET') return send(res, 200, await PU.adminReport(actor));
+        if (p === '/admin/purchases/settings' && req.method === 'GET') return send(res, 200, await PU.settings(actor));
+        if (p === '/admin/purchases/settings' && req.method === 'POST') return send(res, 200, await PU.configure(body, actor));
       }
       // ---- 30% Mandatory Giving (member id always from the token; recipients, targets and amounts are decided on the server) ----
       if (G) {

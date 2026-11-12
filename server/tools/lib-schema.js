@@ -6,9 +6,10 @@ const { attachGiving } = require('../src/giving');
 const { attachAccounts } = require('../src/accounts');
 const { attachWallet } = require('../src/wallet');
 const { attachReferrals } = require('../src/referrals');
+const { attachPurchases } = require('../src/purchases');
 async function liveSchema(path = ':memory:') {
   const e = await createEngine({ path });
-  await attachBenefits(e, {}); attachGiving(e, { hashKey: 'schema-only' }); attachAccounts(e, null, {}); await attachReferrals(e, attachWallet(e), {});
+  await attachBenefits(e, {}); attachGiving(e, { hashKey: 'schema-only' }); attachAccounts(e, null, {}); { const w = attachWallet(e); await attachReferrals(e, w, {}); await attachPurchases(e, w); }
   return { e, rows: await e.all("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL ORDER BY rowid") };
 }
 module.exports = { liveSchema };
