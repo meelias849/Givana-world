@@ -6,17 +6,17 @@ The ledger design is unchanged: same tables, same accounts, same append-only rul
 ## What exists and is tested
 | Item | Where | Tested how |
 |---|---|---|
-| PostgreSQL schema generated from the live SQLite schema (38 tables, 8 indexes, 23 append-only triggers as plpgsql, plus TRUNCATE blocks on ledger/points/audit/giving tables) | `server/db/postgres/001_schema.sql`, `server/tools/gen-postgres-schema.js` | Generator checks coverage and rejects SQLite-only syntax and reserved-word columns. **SQL itself not executed on PostgreSQL.** |
+| PostgreSQL schema generated from the live SQLite schema (58 tables, 14 indexes, 47 triggers as plpgsql, plus TRUNCATE blocks on ledger/points/audit/giving tables) | `server/db/postgres/001_schema.sql`, `server/tools/gen-postgres-schema.js` | Generator checks coverage and rejects SQLite-only syntax and reserved-word columns. **SQL itself not executed on PostgreSQL.** |
 | Data export (INSERTs, identity-sequence reset, manifest, verify queries). Read-only on the source. | `server/tools/export-sqlite.js` | SQLite round-trip test: counts, per-account ledger sums, reconcile and special characters/Amharic text all match. |
-| Acceptance tests | `server/test/*.test.js` (105 tests) | Pass on SQLite. They must pass on PostgreSQL before cut-over. |
+| Acceptance tests | `server/test/*.test.js` (163 tests) | Pass on SQLite. They must pass on PostgreSQL before cut-over. |
 
 ## Done in `async-adapter-v1`
-The engine, benefits, giving and HTTP layers are now `async/await` and talk to the database only through `server/src/db.js` (`get/all/run/tx`). The SQLite adapter serialises transactions (one connection) and nested `tx()` calls join the outer one. Sequential array helpers are in `server/src/aseq.js`. 112 tests pass on SQLite, including adapter and concurrent-payment tests (`db.test.js`, `concurrency.test.js`).
+The engine, benefits, giving and HTTP layers are now `async/await` and talk to the database only through `server/src/db.js` (`get/all/run/tx`). The SQLite adapter serialises transactions (one connection) and nested `tx()` calls join the outer one. Sequential array helpers are in `server/src/aseq.js`. 163 tests pass on SQLite, including adapter and concurrent-payment tests (`db.test.js`, `concurrency.test.js`).
 
 ## What is NOT done (the real work)
 1. Write the PostgreSQL adapter (`pg` pool) with the same `get/all/run/tx` contract: convert `?` to `$1..`, run `tx()` on one client with `BEGIN/COMMIT`, and make nested calls use that client (AsyncLocalStorage, as the SQLite adapter does).
 2. Replace SQLite-specific code: the `lastInsertRowid` uses (13) become `RETURNING id`, with the adapter mapping it back to `lastInsertRowid`; `INSERT OR IGNORE/REPLACE` (2) become `ON CONFLICT`; `BEGIN IMMEDIATE` becomes row locks (`SELECT ... FOR UPDATE`) or SERIALIZABLE with retry; `PRAGMA foreign_keys` is removed; `db.exec(SCHEMA)` is replaced by the generated `db/postgres/001_schema.sql`.
-3. Re-point the 112 tests at PostgreSQL (container or managed dev database). All must pass, including the concurrency and rollback tests.
+3. Re-point the 163 tests at PostgreSQL (container or managed dev database). All must pass, including the concurrency and rollback tests.
 Do this only where a PostgreSQL test database exists (a CI service container or a managed development database). Not yet run against PostgreSQL.
 
 ## Cut-over runbook (use only after the port passes all tests on PostgreSQL)
@@ -30,3 +30,8 @@ Before writes resume on PostgreSQL: point the server back to the frozen SQLite f
 
 ## Hosting choice: not made
 Criteria to verify before choosing: PostgreSQL version/extension support, automated backups and point-in-time recovery, region and latency from Ethiopia, billing methods available to an Ethiopian account, free-tier limits, connection limits, encryption at rest. None verified yet.
+
+## Status as of Phase A (15 Nov 2026)
+- **Not executed on PostgreSQL.** This development environment has no PostgreSQL server, no `pg` driver and no network, so the PostgreSQL adapter (step S3) is **blocked on an external dependency**. Needed: a PostgreSQL 15+ instance (container or managed), the `pg` package, a database role per `docs` security plan.
+- Locking design for the adapter is in the audit document, section 9.6: lock `ledger_balances` rows in alphabetical order before every check, insert-first idempotency, retry on deadlock. The new `ledger_balances` table already exists so those row locks have something to lock.
+- Known SQLite-only statements still to replace in the adapter: `lastInsertRowid` (about 20 uses), `INSERT OR IGNORE`, `PRAGMA`, `?` placeholders.

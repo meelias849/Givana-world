@@ -40,6 +40,7 @@ async function attachPurchases(engine, wallet) {
   // ---- settings (Super Admin only; every change is audited) ----
   async function configure(d, actor) {
     authorize(actor, 'SUPER_ADMIN');
+    if (d.enabled === true) await engine.foundation.requireGate('PURCHASED_POINTS', engine.env);   // production: only after the written release checklist
     if (d.enabled !== undefined && typeof d.enabled !== 'boolean') throw err('BAD_CONFIG', 'enabled must be true or false');
     if (d.feeBps !== undefined && !(Number.isInteger(d.feeBps) && d.feeBps >= 0 && d.feeBps < 10000)) throw err('BAD_CONFIG', 'feeBps must be a whole number from 0 to 9999');
     return await tx(async () => {

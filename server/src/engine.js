@@ -1,6 +1,7 @@
 'use strict';
 const { openSqlite } = require('./db');
 const { SCHEMA } = require('./schema');
+const { makeFoundation, SCHEMA: FOUNDATION_SCHEMA } = require('./foundation');
 const M = require('./money');
 const { mapA, filterA } = require('./aseq');
 const { err } = M;
@@ -14,6 +15,7 @@ const DEFAULTS = {
   donation_points_per_block: 1, // 1 point per COMPLETED block only
   weights: { A: 6, B: 5, C: 4, D: 3, E: 2, F: 1 },
   policy_approved_by: null,
+  rule_second_approver_required: false,   // when true a different Super Admin must approve every rate rule
   // 30% Mandatory Giving rule. Everything is OFF until a SUPER_ADMIN switches it on; legacy A-F behaviour is untouched while off.
   giving_rule_enabled: false,   // when true, NEW reveals create PENDING_DECISION rewards instead of spendable points
   giving_rate_approved_by: null, // 1 point = 1 ETB (owner approved); the name of the person who recorded that approval
@@ -44,15 +46,19 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
   const audit = async (actor, action, ref, meta) =>
     await run('INSERT INTO audit(ts_ms,actor,action,ref,meta) VALUES (?,?,?,?,?)', clock(), actorId(actor), action, ref == null ? null : String(ref), meta ? JSON.stringify(meta) : null);
 
+  db.exec(FOUNDATION_SCHEMA);
+  const F = await makeFoundation({ get, all, run, tx, err, clock, audit, authorize, actorId, cfg });
+
   async function setConfig(key, value, actor) {
     authorize(actor, 'SUPER_ADMIN');
     if (!(key in DEFAULTS)) throw err('UNKNOWN_CONFIG');
     const bad = m => { throw err('BAD_CONFIG', m); };
     if (key.endsWith('_bps') && !(Number.isInteger(value) && value >= 0 && value <= 10000)) bad('bps must be an integer 0..10000');
     if (['reg_reward_points', 'donation_block_minor', 'donation_points_per_block'].includes(key) && !(Number.isInteger(value) && value >= 0)) bad('must be a non-negative integer');
-    if (['giving_rule_enabled', 'giving_payouts_enabled'].includes(key) && typeof value !== 'boolean') bad('must be true or false');
+    if (['giving_rule_enabled', 'giving_payouts_enabled', 'rule_second_approver_required'].includes(key) && typeof value !== 'boolean') bad('must be true or false');
     if (key === 'giving_rate_approved_by' && !(value === null || (typeof value === 'string' && value.trim()))) bad('must be a name or null');
     if (key === 'weights') { for (const [l] of M.LEVELS) if (!(Number.isInteger(value[l]) && value[l] >= 0)) bad('weights must be non-negative integers'); }
+    if (key === 'giving_payouts_enabled' && value === true) await F.requireGate('GIVING_PAYOUTS', env);
     const next = { monthly_af_bps: await cfg('monthly_af_bps'), monthly_reserve_bps: await cfg('monthly_reserve_bps'), [key]: value };
     if (next.monthly_af_bps + next.monthly_reserve_bps > 10000) bad('A-F + reserve share cannot exceed 100%');
     return await tx(async () => { const old = await cfg(key); await run('UPDATE config SET value=? WHERE key=?', JSON.stringify(value), key); await audit(actor, 'CONFIG_CHANGED', key, { old, value }); return true; });
@@ -66,11 +72,16 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
     : (await get('SELECT COALESCE(SUM(amount_minor),0) s FROM ledger WHERE account=?', account)).s;
   async function post(event, type, entries, ctx = {}) {
     if (entries.reduce((a, e) => a + e.amount, 0) !== 0) throw err('UNBALANCED_EVENT', event);
-    for (const e of entries) {
-      if (e.amount === 0) continue;
-      await run('INSERT INTO ledger(ts_ms,event,type,account,amount_minor,member,payment_id,period,actor,meta) VALUES (?,?,?,?,?,?,?,?,?,?)',
-        ctx.ts || clock(), event, type, e.account, e.amount, ctx.member || null, ctx.paymentId || null, ctx.period || null, actorId(ctx.actor), ctx.meta ? JSON.stringify(ctx.meta) : null);
-    }
+    const ts = ctx.ts || clock(), actor = actorId(ctx.actor);
+    return await tx(async () => {
+      const delta = await F.plan(event, entries);   // refuses unknown accounts and overdrafts before any row is written
+      for (const e of entries) {
+        if (e.amount === 0) continue;
+        await run('INSERT INTO ledger(ts_ms,event,type,account,amount_minor,member,payment_id,period,actor,meta) VALUES (?,?,?,?,?,?,?,?,?,?)',
+          ts, event, type, e.account, e.amount, ctx.member || null, ctx.paymentId || null, ctx.period || null, actor, ctx.meta ? JSON.stringify(ctx.meta) : null);
+      }
+      await F.commit(delta, event, type, entries, ctx, ts, actor);
+    });
   }
 
   // ---------- points ----------
@@ -176,7 +187,8 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
       await run("UPDATE pending_rewards SET status='CANCELLED' WHERE payment_id=? AND status='PENDING'", paymentId);
       // 2) mirror every allocation entry with an explicit reversing entry
       const orig = await all("SELECT * FROM ledger WHERE payment_id=? AND type='ALLOCATION'", paymentId);
-      await post('reverse:' + paymentId, 'REVERSAL', orig.map(o => ({ account: o.account, amount: -o.amount_minor })), { member: p.member, paymentId, period: p.period, actor, meta: { reason } });
+      try { await post('reverse:' + paymentId, 'REVERSAL', orig.map(o => ({ account: o.account, amount: -o.amount_minor })), { member: p.member, paymentId, period: p.period, actor, reverses: 'pay:' + paymentId, meta: { reason } }); }
+      catch (e) { if (e.code === 'INSUFFICIENT_FUNDS') throw err('REVERSAL_EXCEEDS_BALANCE', e.message + '; resolve with an authorized adjustment'); throw e; }
       // 3) never let a pool go negative: a refund that would overspend it needs a manual adjustment decision
       for (const a of [POOL.AF, POOL.RESERVE]) if ((await balance(a)) < 0) throw err('REVERSAL_EXCEEDS_BALANCE', a + ' would go negative; resolve with an authorized adjustment');
       await run("UPDATE payments SET status='REVERSED' WHERE id=?", paymentId);
@@ -299,6 +311,7 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
     }
     for (const a of [POOL.AF, POOL.RESERVE, 'OBLIG_AF', 'OBLIG_RESERVE']) chk(`${a} is not negative`, (await balance(a)) >= 0);
     chk('No negative member point balances', (await get('SELECT COUNT(*) c FROM (SELECT member FROM points GROUP BY member HAVING SUM(amount)<0)')).c === 0);
+    await F.reconcileChecks(chk);
     if (sinks.extraChecks) await sinks.extraChecks(chk);
     return { ok: checks.every(c => c.ok), checks };
   }
@@ -311,7 +324,7 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
     ingestPaymentEvent, reversePayment, requestReward, processPending, pointsBalance,
     queueFor, revealMonth, memberResult, upsertProduct, redeem, cancelRedemption, setFulfillment,
     adminGrant, balances, reconcile, ledgerPage, pendingRewards, auditPage, balance,
-    hooks, memberHooks, registrationHooks, verifiedHooks, post, audit, get, all, run, err, actorId
+    hooks, memberHooks, registrationHooks, verifiedHooks, post, audit, get, all, run, err, actorId, foundation: F
   };
 }
 module.exports = { createEngine, DEFAULTS };

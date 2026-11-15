@@ -10,7 +10,7 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
   const hits = new Map();
   const limit = (key, max, windowMs) => { const now = Date.now(), a = (hits.get(key) || []).filter(t => now - t < windowMs); if (a.length >= max) throw Object.assign(new Error('too many requests'), { code: 'RATE_LIMITED' }); a.push(now); hits.set(key, a); if (hits.size > 5000) for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] > windowMs) hits.delete(k); };
   const readRaw = (req, max = 8e6) => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > max) { no(Object.assign(new Error('too large'), { code: 'BODY_TOO_LARGE' })); req.destroy(); } }); req.on('end', async () => await ok(b)); req.on('error', no); });
-  const STATUS = { BAD_POLICY: 422, SELF_APPROVAL: 403, BAD_STATE: 409, BAD_AMOUNT: 422, UNKNOWN_CATEGORY: 422, INVALID_CREDENTIALS: 401, TOO_MANY_ATTEMPTS: 429, RATE_LIMITED: 429, EMAIL_NOT_VERIFIED: 403, INVALID_TOKEN: 400, WEAK_PASSWORD: 422, BAD_EMAIL: 422, PASSWORD_INVALID: 403, ACCOUNT_DISABLED: 403, EMAIL_TAKEN: 409, BAD_MEMBER_NO: 422, SELF_LOOKUP: 422, FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 409, TARGET_REACHED: 409, RECIPIENT_NOT_ELIGIBLE: 422, FEATURE_DISABLED: 403, RATE_NOT_APPROVED: 409, ALREADY_CONFIRMED: 409, ALLOCATION_TOTAL_MISMATCH: 422, OVER_ALLOCATION: 422, RECIPIENT_REQUIRED: 422, BANK_REVIEW_REQUIRED: 409, PAYOUTS_DISABLED: 403, AMOUNT_MISMATCH: 422, ALLOCATION_ALREADY_PAID: 409, IDEMPOTENCY_CONFLICT: 409, BAD_REQUEST: 400, BAD_CONFIG: 422 };
+  const STATUS = { BAD_POLICY: 422, SELF_APPROVAL: 403, BAD_STATE: 409, BAD_AMOUNT: 422, UNKNOWN_CATEGORY: 422, INVALID_CREDENTIALS: 401, TOO_MANY_ATTEMPTS: 429, RATE_LIMITED: 429, EMAIL_NOT_VERIFIED: 403, INVALID_TOKEN: 400, WEAK_PASSWORD: 422, BAD_EMAIL: 422, PASSWORD_INVALID: 403, ACCOUNT_DISABLED: 403, EMAIL_TAKEN: 409, BAD_MEMBER_NO: 422, SELF_LOOKUP: 422, FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 409, TARGET_REACHED: 409, RECIPIENT_NOT_ELIGIBLE: 422, FEATURE_DISABLED: 403, RATE_NOT_APPROVED: 409, ALREADY_CONFIRMED: 409, ALLOCATION_TOTAL_MISMATCH: 422, OVER_ALLOCATION: 422, RECIPIENT_REQUIRED: 422, BANK_REVIEW_REQUIRED: 409, PAYOUTS_DISABLED: 403, AMOUNT_MISMATCH: 422, ALLOCATION_ALREADY_PAID: 409, IDEMPOTENCY_CONFLICT: 409, BAD_REQUEST: 400, BAD_CONFIG: 422, BAD_RULE: 422, UNKNOWN_ACCOUNT: 500, SECOND_APPROVER_REQUIRED: 403, CHECKLIST_INCOMPLETE: 422, RELEASE_GATE_NOT_APPROVED: 403, ALREADY_APPROVED: 409 };
   return http.createServer(async (req, res) => {
     try {
       if (req.method === 'OPTIONS') return send(res, 204, {});
@@ -127,6 +127,18 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         if (p === '/admin/referrals/disable' && req.method === 'POST') return send(res, 200, await RF.deactivatePolicy(actor));
       }
       if (W && p === '/me/wallet' && req.method === 'GET') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); return send(res, 200, { balances: await W.balances(actor.id) }); }
+      {   // ---- finance foundation: accounts, bank accounts, versioned rates, release gates (role checks live in the functions) ----
+        const FN = engine.foundation;
+        if (p === '/admin/finance/accounts' && req.method === 'GET') return send(res, 200, await FN.accountsOverview(actor));
+        if (p === '/admin/finance/bank-accounts' && req.method === 'GET') return send(res, 200, await FN.bankAccounts(actor));
+        if (p === '/admin/finance/bank-accounts' && req.method === 'POST') return send(res, 200, await FN.createBankAccount(body, actor));
+        if (p === '/admin/finance/account-home' && req.method === 'POST') return send(res, 200, { ok: await FN.setAccountHome(body.account, body.bank, actor) });
+        if (p === '/admin/rules' && req.method === 'GET') return send(res, 200, await FN.rulesHistory(actor, q.get('type') || undefined));
+        if (p === '/admin/rules/propose' && req.method === 'POST') return send(res, 200, await FN.proposeRule(body, actor));
+        if (p === '/admin/rules/approve' && req.method === 'POST') return send(res, 200, await FN.approveRule(body.ruleId, actor));
+        if (p === '/admin/release-gates' && req.method === 'GET') return send(res, 200, await FN.releaseGates(actor));
+        if (p === '/admin/release-gates/approve' && req.method === 'POST') return send(res, 200, await FN.approveReleaseGate(body.name, body.checklist, body.note, actor));
+      }
       if (PU) {
         if (p === '/points/purchase-quote' && req.method === 'GET') return send(res, 200, await PU.quote(q.get('amount')));
         if (p === '/me/points/purchases' && req.method === 'GET') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); return send(res, 200, await PU.myPurchases(actor.id)); }
