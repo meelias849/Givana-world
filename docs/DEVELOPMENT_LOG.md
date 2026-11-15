@@ -11,7 +11,7 @@
 **Database changes (additive only):** bank_accounts, ledger_accounts, ledger_balances, finance_transactions, allocation_rules, rule_approvals, rate_change_log, release_gates, index ix_ledger_event. No existing table altered; no posted row touched. Existing ledger rows are backfilled into headers and balances on start (tested).
 
 **Known issues and limits**
-- Registration still posts the legacy 90/10 split and the 10-point reward until S4. The new rule infrastructure exists but the engine does not read it yet.
+- (Resolved in S4, below.) Registration now follows the versioned rule.
 - Purchased Points module is the earlier version (fee to Standard); it stays disabled and is rebuilt in S11.
 - PostgreSQL adapter (S3) blocked: no PostgreSQL server or driver available here.
 - No real payment provider integrated; only the sandbox adapter.
@@ -19,3 +19,18 @@
 **External dependencies:** PostgreSQL 15+ instance and `pg` driver; payment-provider merchant accounts and credentials (Chapa, Telebirr, PayPal, cards); bank accounts and statements for reconciliation; email provider.
 
 **Next:** S4 (registration and monthly corrections reading the rule versions), S5 provider fees, S6 FX, then S7 referral funding.
+
+## Step S4: registration and monthly corrections (15 Nov 2026)
+
+**Completed and verified (166 tests pass on SQLite)**
+- The engine reads the **versioned rule in force at verification time**: registration 100% Standard with no points and no reserve share; monthly 70% Standard, 25% A-F pool, 5% Referral Reserve. Registration and monthly payments are separate payments with separate finance transaction types (`REGISTRATION_FEE`, `MONTHLY_CONTRIBUTION`; also `SPONSOR_FEE`, `SUPPORT_PAYMENT`, `HELP_DONATION`).
+- Legacy registration rule (90/10, 10 points) kept as history (version 1); the owner rule is version 2, effective after any earlier registration payment in an older database.
+- Retired config keys: `reg_reserve_bps`, `monthly_af_bps`, `monthly_reserve_bps`, `reg_reward_points` (changing them now fails with UNKNOWN_CONFIG; the only way is an approved rule version).
+
+**Tests replaced, not patched:** the tests that encoded the retired registration rule (1, 6, 7, 13, 14, 15, 16, append-only, 17 in finance; R1 in benefits) were rewritten to the new rules. Tests that need spendable points now fund the reserve through a monthly payment and a funded admin grant. Three new tests (S4a to S4c) cover separate payments and types, effective-dated rules, and retired keys.
+
+**Files changed:** `src/engine.js`, `src/foundation.js`, `test/finance.test.js`, `test/benefits.test.js`, `test/foundation.test.js`, `server/README.md`, `web/givana.html` (one explanatory sentence).
+
+**Behaviour changes to know about:** the refund of a registration payment now reverses a pure Standard allocation (refused if Standard has been spent, with the existing REVERSAL_EXCEEDS_BALANCE code). The odd-cent rule of the monthly split is unchanged (Standard takes the remainder, A-F and reserve are rounded down); the owner has not specified it (open question Q24).
+
+**Not done in S4 (needs later steps):** the registration-month monthly payment is a normal monthly payment; linking the two payments into one checkout and activation rule (Q1, Q2) is decided when the frontend checkout is built, defaulting to: registration fee completes registration; the monthly payment for that month may be paid at once and counts for that month's queue.

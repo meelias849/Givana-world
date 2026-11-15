@@ -436,8 +436,8 @@ test('S7. HTTP: the continuity counter is read from the server for the signed-in
     const r2 = await fetch(base + '/me/benefits/overview', { headers: { authorization: 'Bearer ' + signToken({ role: 'MEMBER', sub: 'nobody' }, 'sec') } }); await assert.ok([200, 404].includes(r2.status)); }
   finally { srv.close(); }
 });
-test('R1. the earlier finance rules are unchanged: allocations, ledger reconciliation and refunds of registration payments', async () => {
-  const { e } = await make(); const r = await pay(e, 'z', MS(2026, 1, 12), 'REGISTRATION', 100); assert.deepEqual(r.alloc, { standard: ETB(90), reserve: ETB(10) });
+test('R1. finance rules after the owner decisions: registration 100% Standard, monthly 70/25/5, reconciliation and refunds of registration payments', async () => {
+  const { e } = await make(); const r = await pay(e, 'z', MS(2026, 1, 12), 'REGISTRATION', 100); assert.deepEqual(r.alloc, { standard: ETB(100), reserve: 0 });
   const m = await pay(e, 'z', MS(2026, 1, 13), 'MONTHLY', 100); assert.deepEqual(m.alloc, { standard: ETB(70), af: ETB(25), reserve: ETB(5) }); assert.equal((await e.reconcile(ADM)).ok, true);
   assert.equal((await e.reversePayment(r.paymentId, 'registration error', ADM)).reversed, true);
 });

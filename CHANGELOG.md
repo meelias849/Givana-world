@@ -12,3 +12,4 @@
 
 ## 2026-11-15
 - `phaseA-foundation-v1`: account registry, locked balances, finance transaction headers, bank accounts, versioned rate rules, release gates (S1 and S2). 163 tests pass on SQLite. See docs/DEVELOPMENT_LOG.md and docs/DECISIONS.md.
+- `phaseB-s4-v1`: registration 100% Standard with no points, monthly 70/25/5, both read from versioned rules; separate transaction types; old config keys retired; affected tests replaced. 166 tests pass on SQLite.

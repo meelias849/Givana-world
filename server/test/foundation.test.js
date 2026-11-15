@@ -9,7 +9,7 @@ const pay = (e, kind, ref, amt) => e.ingestPaymentEvent({ provider: 'SANDBOX', p
 
 test('F1. every posting gets one immutable header with type, source, destination and amount; balances match the ledger', async () => {
   const { e } = await make(); await pay(e, 'MONTHLY', 'a', 10000);
-  const h = await e.get("SELECT * FROM finance_transactions WHERE type='ALLOCATION'");
+  const h = await e.get("SELECT * FROM finance_transactions WHERE type='MONTHLY_CONTRIBUTION'");
   assert.equal(h.primary_source, 'EXTERNAL'); assert.equal(h.primary_destination, 'STANDARD'); assert.equal(h.total_minor, 10000); assert.equal(h.line_count, 4);
   assert.equal(await e.get('SELECT balance_minor b FROM ledger_balances WHERE account=?', 'STANDARD').then(r => r.b), 7000);
   assert.equal((await e.reconcile(ADM)).ok, true);
@@ -90,7 +90,7 @@ test('F9. legacy ledger rows written before the foundation are backfilled withou
   await e.run('DROP TRIGGER fintx_no_delete'); await e.run('DELETE FROM finance_transactions'); await e.run('DELETE FROM ledger_balances');
   await F.backfill();
   assert.equal(JSON.stringify(await e.all('SELECT * FROM ledger ORDER BY id')), before);
-  assert.equal((await e.reconcile(ADM)).ok, true); assert.equal((await e.get("SELECT total_minor t FROM finance_transactions WHERE type='ALLOCATION'")).t, 10000);
+  assert.equal((await e.reconcile(ADM)).ok, true); assert.equal((await e.get("SELECT total_minor t FROM finance_transactions WHERE type IN ('ALLOCATION','MONTHLY_CONTRIBUTION')")).t, 10000);
 });
 test('F10. release gates: production refuses to switch on purchases or giving payouts until the written checklist is approved; sandbox is not blocked', async () => {
   const prod = await createEngine({ env: 'production', clock: () => T0 });
@@ -126,4 +126,26 @@ test('F11. HTTP: finance foundation routes enforce roles; a member sees none of 
     assert.equal((await call('GET', '/admin/rules?type=CAMPAIGN_FEE', null, ta)).j.length, 1);
     assert.equal((await call('GET', '/admin/release-gates', null, ta)).j.PURCHASED_POINTS.approved, false);
   } finally { srv.close(); }
+});
+
+test('S4a. registration fee and monthly contribution are two separate payments and transaction types: 100% Standard, then 70 / 25 / 5; registration gives no points and no queue place', async () => {
+  const { e } = await make(); const R = await pay(e, 'REGISTRATION', 'r1', 10000), M = await pay(e, 'MONTHLY', 'm1', 10000);   // same member in a real signup; separate payments
+  assert.deepEqual(R.alloc, { standard: 10000, reserve: 0 }); assert.deepEqual(M.alloc, { standard: 7000, af: 2500, reserve: 500 });
+  const types = (await e.all('SELECT type, primary_destination d, total_minor t FROM finance_transactions ORDER BY id')).map(r => r.type);
+  assert.deepEqual(types, ['REGISTRATION_FEE', 'MONTHLY_CONTRIBUTION']);
+  assert.equal(await e.balance('STANDARD'), 17000); assert.equal(await e.balance('REWARD_AF_POOL'), 2500); assert.equal(await e.balance('REWARD_RESERVE'), 500);
+  assert.equal(await e.pointsBalance('r1'), 0); assert.equal((await e.queueFor('2026-01')).length, 1);   // only the monthly payment is in the reward queue
+  assert.equal((await e.reconcile(ADM)).ok, true);
+});
+test('S4b. rate rules apply by verification time: a payment before the effective time keeps the old split, after it the new one; nothing is recalculated', async () => {
+  const { e, F, adv } = await make(); const r = await F.proposeRule({ type: 'MONTHLY', params: { standard_bps: 6000, af_bps: 3000, reserve_bps: 1000 }, reason: 'approved test change', effectiveFromMs: T0 + 3600000 }, SUP); await F.approveRule(r.id, SUP);
+  const a = await pay(e, 'MONTHLY', 'a', 10000); assert.deepEqual(a.alloc, { standard: 7000, af: 2500, reserve: 500 });
+  adv(3600000); const b = await pay(e, 'MONTHLY', 'b', 10000); assert.deepEqual(b.alloc, { standard: 6000, af: 3000, reserve: 1000 });
+  assert.equal(await e.balance('STANDARD'), 13000); assert.equal((await e.reconcile(ADM)).ok, true);
+  const hist = await F.rulesHistory(ADM, 'REGISTRATION'); assert.equal(hist.length, 2);
+  assert.equal(hist[0].legacy, 1); assert.equal((await F.activeRule('REGISTRATION', 0)).version, 1); assert.equal((await F.activeRule('REGISTRATION', T0)).version, 2);   // legacy kept as history only
+});
+test('S4c. retired config keys are gone: the split cannot be changed except through an approved rule version', async () => {
+  const { e } = await make();
+  for (const k of ['reg_reserve_bps', 'monthly_af_bps', 'monthly_reserve_bps', 'reg_reward_points']) await assert.rejects(e.setConfig(k, 1, SUP), code('UNKNOWN_CONFIG'));
 });

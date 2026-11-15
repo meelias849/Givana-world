@@ -6,11 +6,8 @@ const M = require('./money');
 const { mapA, filterA } = require('./aseq');
 const { err } = M;
 
+// Registration, monthly split, commission, referral and point value are versioned rules in foundation.js (allocation_rules), not config keys.
 const DEFAULTS = {
-  reg_reserve_bps: 1000,        // 10% of registration fee -> Participation Reserve (approved)
-  monthly_af_bps: 2500,         // 25% of monthly contribution -> A-F pool
-  monthly_reserve_bps: 500,     // 5% of monthly contribution -> Participation Reserve
-  reg_reward_points: 10,        // one-time registration reward (approved: 10, was 50)
   donation_block_minor: 10000,  // 100 ETB block
   donation_points_per_block: 1, // 1 point per COMPLETED block only
   weights: { A: 6, B: 5, C: 4, D: 3, E: 2, F: 1 },
@@ -53,14 +50,11 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
     authorize(actor, 'SUPER_ADMIN');
     if (!(key in DEFAULTS)) throw err('UNKNOWN_CONFIG');
     const bad = m => { throw err('BAD_CONFIG', m); };
-    if (key.endsWith('_bps') && !(Number.isInteger(value) && value >= 0 && value <= 10000)) bad('bps must be an integer 0..10000');
-    if (['reg_reward_points', 'donation_block_minor', 'donation_points_per_block'].includes(key) && !(Number.isInteger(value) && value >= 0)) bad('must be a non-negative integer');
+    if (['donation_block_minor', 'donation_points_per_block'].includes(key) && !(Number.isInteger(value) && value >= 0)) bad('must be a non-negative integer');
     if (['giving_rule_enabled', 'giving_payouts_enabled', 'rule_second_approver_required'].includes(key) && typeof value !== 'boolean') bad('must be true or false');
     if (key === 'giving_rate_approved_by' && !(value === null || (typeof value === 'string' && value.trim()))) bad('must be a name or null');
     if (key === 'weights') { for (const [l] of M.LEVELS) if (!(Number.isInteger(value[l]) && value[l] >= 0)) bad('weights must be non-negative integers'); }
     if (key === 'giving_payouts_enabled' && value === true) await F.requireGate('GIVING_PAYOUTS', env);
-    const next = { monthly_af_bps: await cfg('monthly_af_bps'), monthly_reserve_bps: await cfg('monthly_reserve_bps'), [key]: value };
-    if (next.monthly_af_bps + next.monthly_reserve_bps > 10000) bad('A-F + reserve share cannot exceed 100%');
     return await tx(async () => { const old = await cfg(key); await run('UPDATE config SET value=? WHERE key=?', JSON.stringify(value), key); await audit(actor, 'CONFIG_CHANGED', key, { old, value }); return true; });
   }
   const getConfig = async actor => { authorize(actor, 'ADMIN'); return Object.fromEntries(await mapA(Object.keys(DEFAULTS), async k => [k, await cfg(k)])); };
@@ -139,15 +133,18 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
       const ts = clock(), period = await M.periodOf(ts), amt = e.amountMinor;
       const pid = Number((await run('INSERT INTO payments(provider,provider_ref,kind,member,case_id,amount_minor,currency,status,sandbox,verified_ms,period) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
         e.provider, e.providerRef, e.kind, e.member || null, e.caseId || null, amt, 'ETB', 'VERIFIED', e.sandbox ? 1 : 0, ts, period)).lastInsertRowid);
-      const ctx = { member: e.member, paymentId: pid, period, ts, meta: { provider: e.provider, ref: e.providerRef, kind: e.kind } };
+      const TXN = { REGISTRATION: 'REGISTRATION_FEE', MONTHLY: 'MONTHLY_CONTRIBUTION', SPONSOR: 'SPONSOR_FEE', SUPPORT: 'SUPPORT_PAYMENT', HELP_DONATION: 'HELP_DONATION' };   // separate transaction types in the finance headers
+      const ctx = { member: e.member, paymentId: pid, period, ts, txnType: TXN[e.kind], meta: { provider: e.provider, ref: e.providerRef, kind: e.kind } };
       let alloc, rewards = [];
       if (e.kind === 'REGISTRATION') {
-        alloc = M.allocateRegistration(amt, { reserveBps: await cfg('reg_reserve_bps') });
+        const rr = (await F.activeRule('REGISTRATION', ts)).params;   // versioned rule in force at the verification time (owner: 100% Standard, no points)
+        alloc = M.allocateRegistration(amt, { reserveBps: rr.reserve_bps });
         await post('pay:' + pid, 'ALLOCATION', [{ account: 'EXTERNAL', amount: -amt }, { account: 'STANDARD', amount: alloc.standard }, { account: POOL.RESERVE, amount: alloc.reserve }], ctx);
-        const pts = await cfg('reg_reward_points');
+        const pts = rr.reward_points;
         if (pts > 0 && e.registrationComplete !== false) rewards.push(await requestReward({ member: e.member, type: 'REGISTRATION_REWARD', points: pts, key: 'reg:' + e.member, paymentId: pid }));
       } else if (e.kind === 'MONTHLY') {
-        alloc = M.allocateMonthly(amt, { afBps: await cfg('monthly_af_bps'), reserveBps: await cfg('monthly_reserve_bps') });
+        const mr = (await F.activeRule('MONTHLY', ts)).params;
+        alloc = M.allocateMonthly(amt, { afBps: mr.af_bps, reserveBps: mr.reserve_bps });
         await post('pay:' + pid, 'ALLOCATION', [{ account: 'EXTERNAL', amount: -amt }, { account: 'STANDARD', amount: alloc.standard }, { account: POOL.AF, amount: alloc.af }, { account: POOL.RESERVE, amount: alloc.reserve }], ctx);
         await processPending();
       } else if (e.kind === 'HELP_DONATION') {

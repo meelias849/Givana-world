@@ -18,8 +18,8 @@ GIVANA_CORS_ORIGIN (the exact origin of the Givana web app), PORT.
 ## Accounting model (double entry, integer cents, ETB)
 | Event | Standard | A–F pool | Reserve |
 |---|---|---|---|
-| Registration fee F | 90% | – | 10% |
-| Monthly contribution M | M − 25% − 5% (70%) | 25% of M | 5% of M |
+| Registration fee F (one-time, no points) | 100% | – | – |
+| Monthly contribution M (separate payment, incl. the registration month) | M − 25% − 5% (70%) | 25% of M | 5% of M (Referral Reserve) |
 | Sponsor income / support | 100% | – | – |
 | Help-request donation | held in HELP_REQUEST_FUNDS (not Standard income) | – | – |
 
@@ -35,8 +35,8 @@ Reveal is refused before 00:00 UTC on the 1st of the next month. Budget = that m
 Each level's reward = floor(budget × weight ÷ total weight) in whole points; the remainder stays in the pool.
 
 ## Decisions applied (from the product owner)
-1. Registration 10% goes entirely to the Participation Reserve.
-2. Registration reward is 10 points, once per member; pending if the Reserve is short; never unfunded.
+1. (Changed 14 Nov 2026) Registration is 100% Standard and gives no points; it is recorded separately from the monthly contribution. The earlier 90/10 split and 10-point reward are retired and kept only as legacy rule history.
+2. The 5% reserve is the Referral Reserve Fund; reserve-funded points are still never unfunded (they wait if the reserve is short).
 3. FIXED reward mode retired; only the 25% pool. Levels, boundaries, weights and monthly reveal kept.
 4. Members can still give points to help requests; verified money donations also earn 1 point per completed 100 ETB (250 ETB = 2), funded by the Reserve.
 5. A–F rounding remainder stays in the A–F pool and carries forward.
@@ -179,3 +179,6 @@ Known limits: duplicate accounts by one person cannot be detected technically (t
 
 ## Point purchases (off by default)
 `POST /me/points/purchase-intents {amount, idemKey}` creates a server-side intent (`PP-...`). Points are credited only when the signature-checked webhook (or `/sandbox/payment` outside production) delivers a SUCCEEDED, ETB, matching-amount event with `kind: "POINT_PURCHASE"` and `intentRef`. Super Admin switches it on with `POST /admin/purchases/settings {enabled, feeBps}`. Quote: `GET /points/purchase-quote?amount=100`. Wallet: `GET /me/wallet`. Report: `GET /admin/purchases/report`.
+
+## Versioned rules and finance foundation (Phase A)
+Registration, monthly split, commission, referral and point value are **versioned rules** (`allocation_rules`), proposed and approved by a Super Admin with a reason, effective from a future time, never edited in place. Each payment uses the rule in force when it was verified. Routes: `GET /admin/rules`, `POST /admin/rules/propose`, `POST /admin/rules/approve`, `GET /admin/finance/accounts`, `GET|POST /admin/finance/bank-accounts`, `GET /admin/release-gates`. Every ledger account is registered, non-negative accounts cannot be overdrawn, every posting has an immutable header, and production refuses to enable purchased points or giving payouts until a release checklist is approved.

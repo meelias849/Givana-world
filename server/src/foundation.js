@@ -141,7 +141,7 @@ async function makeFoundation({ get, all, run, tx, err, clock, audit, authorize,
     const lines = entries.filter(e => e.amount !== 0), neg = lines.filter(e => e.amount < 0), pos = lines.filter(e => e.amount > 0);
     const top = arr => arr.slice().sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount))[0];
     await run('INSERT INTO finance_transactions(event,type,primary_source,primary_destination,total_minor,line_count,member,period,actor,reverses_event,ts_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-      event, type, neg.length ? top(neg).account : null, pos.length ? top(pos).account : null, pos.reduce((a, e) => a + e.amount, 0), lines.length,
+      event, ctx.txnType || type, neg.length ? top(neg).account : null, pos.length ? top(pos).account : null, pos.reduce((a, e) => a + e.amount, 0), lines.length,
       ctx.member || null, ctx.period || null, actor, ctx.reverses || null, ts);
   }
   // One-time catch-up for ledger rows written before the foundation existed (posted rows are never touched).
@@ -226,6 +226,16 @@ async function makeFoundation({ get, all, run, tx, err, clock, audit, authorize,
     validateRule(type, params, { legacy: !!legacy });
     const r = await run('INSERT INTO allocation_rules(rule_type,version,params,effective_from_ms,proposed_by,reason,created_ms,legacy) VALUES (?,?,?,?,?,?,?,?)', type, 1, JSON.stringify(params), 0, 'SYSTEM:', reason, now(), legacy);
     await run('INSERT INTO rule_approvals(rule_id,approved_by,approved_ms,effective_ms,self_approved) VALUES (?,?,?,?,0)', Number(r.lastInsertRowid), 'SYSTEM:', now(), 0);
+  }
+  // Owner decision 14 Nov 2026: registration is 100% Standard and gives no points. Recorded as version 2; any earlier registration payment
+  // (older databases) stays explained by legacy version 1 because version 2 only takes effect after the last one.
+  if ((await get("SELECT COUNT(*) c FROM allocation_rules WHERE rule_type='REGISTRATION'")).c === 1) {
+    const last = (await get("SELECT COALESCE(MAX(verified_ms),0) m FROM payments WHERE kind='REGISTRATION'")).m, eff = last ? last + 1 : 1;
+    const v1 = await get("SELECT * FROM allocation_rules WHERE rule_type='REGISTRATION' AND version=1"), p2 = { standard_bps: 10000, reserve_bps: 0, reward_points: 0 };
+    validateRule('REGISTRATION', p2);
+    const r = await run('INSERT INTO allocation_rules(rule_type,version,params,effective_from_ms,proposed_by,reason,created_ms) VALUES (?,?,?,?,?,?,?)', 'REGISTRATION', 2, JSON.stringify(p2), eff, 'SYSTEM:', 'Owner decision 14 Nov 2026: registration fee is 100% Standard and generates no points', now());
+    await run('INSERT INTO rule_approvals(rule_id,approved_by,approved_ms,effective_ms,self_approved) VALUES (?,?,?,?,0)', Number(r.lastInsertRowid), 'OWNER:decision-2026-11-14', now(), eff);
+    await run('INSERT INTO rate_change_log(ts_ms,rule_type,rule_id,old_params,new_params,actor,reason,effective_ms) VALUES (?,?,?,?,?,?,?,?)', now(), 'REGISTRATION', Number(r.lastInsertRowid), v1.params, JSON.stringify(p2), 'OWNER:decision-2026-11-14', 'registration 100% Standard, no points', eff);
   }
   async function approveReleaseGate(name, checklist, note, actor) {
     authorize(actor, 'SUPER_ADMIN');
