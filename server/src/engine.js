@@ -2,6 +2,7 @@
 const { openSqlite } = require('./db');
 const { SCHEMA } = require('./schema');
 const { makeFoundation, SCHEMA: FOUNDATION_SCHEMA } = require('./foundation');
+const FX = require('./fx');
 const M = require('./money');
 const { mapA, filterA } = require('./aseq');
 const { err } = M;
@@ -44,6 +45,9 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
     await run('INSERT INTO audit(ts_ms,actor,action,ref,meta) VALUES (?,?,?,?,?)', clock(), actorId(actor), action, ref == null ? null : String(ref), meta ? JSON.stringify(meta) : null);
 
   db.exec(FOUNDATION_SCHEMA);
+  db.exec(FX.SCHEMA);
+  // Payments recorded before settlement capture existed get a legacy settlement row (fee unknown = 0); posted payments are never touched.
+  await run("INSERT INTO payment_settlements(payment_id,provider,provider_ref,currency,gross_paid_minor,provider_fee_minor,fee_currency,net_settlement_minor,settled_ms,recon_status,created_ms) SELECT id,provider,provider_ref,'ETB',amount_minor,0,NULL,amount_minor,verified_ms,'MATCHED',verified_ms FROM payments WHERE id NOT IN (SELECT payment_id FROM payment_settlements)");
   const F = await makeFoundation({ get, all, run, tx, err, clock, audit, authorize, actorId, cfg });
 
   async function setConfig(key, value, actor) {
@@ -123,18 +127,28 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
   async function ingestPaymentEvent(e) {
     if (!e || !e.provider || !e.providerRef) throw err('BAD_EVENT');
     if (e.status !== 'SUCCEEDED') return await rejectEvent(e, 'NOT_SUCCEEDED');
-    if (e.currency !== 'ETB') return await rejectEvent(e, 'CURRENCY_NOT_SUPPORTED_FOR_ALLOCATION');
     if (!['REGISTRATION', 'MONTHLY', 'SPONSOR', 'SUPPORT', 'HELP_DONATION'].includes(e.kind)) return await rejectEvent(e, 'BAD_KIND');
     if (!(Number.isInteger(e.amountMinor) && e.amountMinor > 0)) return await rejectEvent(e, 'BAD_AMOUNT');
     if (['REGISTRATION', 'MONTHLY', 'HELP_DONATION'].includes(e.kind) && !e.member) return await rejectEvent(e, 'MEMBER_REQUIRED');
+    const res = FX.resolve(e);   // approved currencies only; the booked ETB amount comes from the provider's own rate or settlement, never from an assumption
+    if (res.reject) return await rejectEvent(e, res.reject);
     if (env === 'production' && !await cfg('policy_approved_by')) throw err('POLICY_NOT_APPROVED', 'an authorized administrator must approve the accounting policy first');
     return await tx(async () => {
       if ((await hasEvent(e))) return { allocated: false, duplicate: true, paymentId: (await hasEvent(e)).id };
-      const ts = clock(), period = await M.periodOf(ts), amt = e.amountMinor;
+      if (res.hold) {   // missing or inconsistent provider data: book nothing, keep the evidence, and ask Finance
+        await run('INSERT OR IGNORE INTO reconciliation_cases(provider,provider_ref,reason,detail,payload,status,created_ms) VALUES (?,?,?,?,?,?,?)', e.provider, e.providerRef, res.hold, res.detail ? JSON.stringify(res.detail) : null, JSON.stringify(e), 'OPEN', clock());
+        await audit(null, 'RECONCILIATION_REQUIRED', e.providerRef, { provider: e.provider, reason: res.hold });
+        return { allocated: false, reason: 'RECONCILIATION_REQUIRED', hold: res.hold, caseId: (await get('SELECT id FROM reconciliation_cases WHERE provider=? AND provider_ref=?', e.provider, e.providerRef)).id };
+      }
+      const ts = clock(), period = await M.periodOf(ts), amt = res.bookedMinor;
       const pid = Number((await run('INSERT INTO payments(provider,provider_ref,kind,member,case_id,amount_minor,currency,status,sandbox,verified_ms,period) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
         e.provider, e.providerRef, e.kind, e.member || null, e.caseId || null, amt, 'ETB', 'VERIFIED', e.sandbox ? 1 : 0, ts, period)).lastInsertRowid);
       const TXN = { REGISTRATION: 'REGISTRATION_FEE', MONTHLY: 'MONTHLY_CONTRIBUTION', SPONSOR: 'SPONSOR_FEE', SUPPORT: 'SUPPORT_PAYMENT', HELP_DONATION: 'HELP_DONATION' };   // separate transaction types in the finance headers
-      const ctx = { member: e.member, paymentId: pid, period, ts, txnType: TXN[e.kind], meta: { provider: e.provider, ref: e.providerRef, kind: e.kind } };
+      await run('INSERT INTO payment_settlements(payment_id,provider,provider_ref,currency,gross_paid_minor,provider_fee_minor,fee_currency,net_settlement_minor,settled_ms,recon_status,created_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        pid, e.provider, e.providerRef, e.currency, res.grossPaid, res.fee, res.feeCurrency, res.settlement, ts, 'MATCHED', ts);
+      if (res.fx) await run('INSERT INTO fx_exchange_records(payment_id,provider,provider_ref,original_currency,original_amount_minor,provider_rate,rate_ts_ms,etb_equivalent_minor,provider_settlement_etb_minor,booked_etb_minor,provider_fee_minor,fee_currency,tx_ts_ms,recon_status,created_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        pid, e.provider, e.providerRef, res.fx.currency, res.fx.original, res.fx.rate, res.fx.rateTsMs, res.fx.computed, res.fx.settlementEtb, amt, res.fee, res.feeCurrency, ts, 'MATCHED', ts);
+      const ctx = { member: e.member, paymentId: pid, period, ts, txnType: TXN[e.kind], meta: { provider: e.provider, ref: e.providerRef, kind: e.kind, ...(res.fx ? { originalCurrency: res.fx.currency, originalMinor: res.fx.original } : {}) } };
       let alloc, rewards = [];
       if (e.kind === 'REGISTRATION') {
         const rr = (await F.activeRule('REGISTRATION', ts)).params;   // versioned rule in force at the verification time (owner: 100% Standard, no points)
@@ -309,8 +323,23 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
     for (const a of [POOL.AF, POOL.RESERVE, 'OBLIG_AF', 'OBLIG_RESERVE']) chk(`${a} is not negative`, (await balance(a)) >= 0);
     chk('No negative member point balances', (await get('SELECT COUNT(*) c FROM (SELECT member FROM points GROUP BY member HAVING SUM(amount)<0)')).c === 0);
     await F.reconcileChecks(chk);
+    chk('Every verified payment has a settlement record', (await get('SELECT COUNT(*) c FROM payments WHERE id NOT IN (SELECT payment_id FROM payment_settlements)')).c === 0);
+    chk('Booked amount equals the provider settlement for every payment', (await get('SELECT COUNT(*) c FROM payments p JOIN payment_settlements s ON s.payment_id=p.id WHERE s.net_settlement_minor <> p.amount_minor')).c === 0);
+    chk('No payment is waiting for reconciliation', (await get("SELECT COUNT(*) c FROM reconciliation_cases WHERE status='OPEN'")).c === 0, { open: (await get("SELECT COUNT(*) c FROM reconciliation_cases WHERE status='OPEN'")).c });
     if (sinks.extraChecks) await sinks.extraChecks(chk);
     return { ok: checks.every(c => c.ok), checks };
+  }
+  const reconciliationCases = async (actor, status) => { authorize(actor, 'ADMIN'); return (await all('SELECT * FROM reconciliation_cases' + (status ? ' WHERE status=?' : '') + ' ORDER BY id DESC LIMIT 200', ...(status ? [status] : []))).map(c => ({ ...c, payload: JSON.parse(c.payload), detail: c.detail ? JSON.parse(c.detail) : null })); };
+  const fxRecords = async actor => { authorize(actor, 'ADMIN'); return await all('SELECT * FROM fx_exchange_records ORDER BY id DESC LIMIT 200'); };
+  const paymentSettlements = async actor => { authorize(actor, 'ADMIN'); return await all('SELECT * FROM payment_settlements ORDER BY id DESC LIMIT 200'); };
+  // Resolving a case only records Finance's documented decision. Booking the money is a separate, explicit step (corrected event or adjustment), never automatic.
+  async function resolveReconciliationCase(id, note, actor) {
+    authorize(actor, 'ADMIN'); if (!note || String(note).trim().length < 10) throw err('REASON_REQUIRED', 'a documented resolution of at least 10 characters is required');
+    return await tx(async () => {
+      const c = await get('SELECT * FROM reconciliation_cases WHERE id=?', id); if (!c) throw err('NOT_FOUND'); if (c.status !== 'OPEN') throw err('ALREADY_RESOLVED');
+      await run("UPDATE reconciliation_cases SET status='RESOLVED', resolved_by=?, resolved_ms=?, resolution_note=? WHERE id=?", actorId(actor), clock(), note, id);
+      await audit(actor, 'RECONCILIATION_CASE_RESOLVED', id, { note }); return { id, status: 'RESOLVED' };
+    });
   }
   const ledgerPage = async (actor, limit = 100, offset = 0) => { authorize(actor, 'ADMIN'); return await all('SELECT * FROM ledger ORDER BY id DESC LIMIT ? OFFSET ?', limit, offset); };
   const pendingRewards = async actor => { authorize(actor, 'ADMIN'); return await all("SELECT * FROM pending_rewards WHERE status='PENDING' ORDER BY id"); };
@@ -321,7 +350,7 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
     ingestPaymentEvent, reversePayment, requestReward, processPending, pointsBalance,
     queueFor, revealMonth, memberResult, upsertProduct, redeem, cancelRedemption, setFulfillment,
     adminGrant, balances, reconcile, ledgerPage, pendingRewards, auditPage, balance,
-    hooks, memberHooks, registrationHooks, verifiedHooks, post, audit, get, all, run, err, actorId, foundation: F
+    hooks, memberHooks, registrationHooks, verifiedHooks, post, audit, get, all, run, err, actorId, foundation: F, reconciliationCases, fxRecords, paymentSettlements, resolveReconciliationCase
   };
 }
 module.exports = { createEngine, DEFAULTS };

@@ -56,7 +56,7 @@ test('5. failed or unverified payments allocate nothing and issue no points', as
     assert.equal(r.allocated, false);
   }
   const b = await e.balances(ADMIN); assert.equal(b.STANDARD, 0); assert.equal(b.REWARD_RESERVE, 0); assert.equal(await e.pointsBalance('a'), 0);
-  assert.equal((await e.ingestPaymentEvent({ provider: 'P', providerRef: 'usd', status: 'SUCCEEDED', kind: 'MONTHLY', member: 'a', amountMinor: 100, currency: 'USD' })).reason, 'CURRENCY_NOT_SUPPORTED_FOR_ALLOCATION');
+  assert.equal((await e.ingestPaymentEvent({ provider: 'P', providerRef: 'jpy', status: 'SUCCEEDED', kind: 'MONTHLY', member: 'a', amountMinor: 100, currency: 'JPY' })).reason, 'CURRENCY_NOT_SUPPORTED');   // only the seven approved currencies
 });
 test('6. registration never issues points, even with repeat payments or webhooks, and points can never be issued unfunded', async () => {
   const e = await make(); await pay(e, 'REGISTRATION', 'a', 100); await pay(e, 'REGISTRATION', 'a', 100);

@@ -34,3 +34,19 @@
 **Behaviour changes to know about:** the refund of a registration payment now reverses a pure Standard allocation (refused if Standard has been spent, with the existing REVERSAL_EXCEEDS_BALANCE code). The odd-cent rule of the monthly split is unchanged (Standard takes the remainder, A-F and reserve are rounded down); the owner has not specified it (open question Q24).
 
 **Not done in S4 (needs later steps):** the registration-month monthly payment is a normal monthly payment; linking the two payments into one checkout and activation rule (Q1, Q2) is decided when the frontend checkout is built, defaulting to: registration fee completes registration; the monthly payment for that month may be paid at once and counts for that month's queue.
+
+## Steps S5 and S6: provider fees, settlement records and multi-currency payments (15 Nov 2026)
+
+**Completed and verified (176 tests pass on SQLite)**
+- Every verified payment now has an immutable settlement record (provider, reference, gross paid, provider fee, net settlement, time, reconciliation status). Payments from before this step receive a legacy settlement row at start-up.
+- Seven approved foreign currencies (USD, EUR, GBP, CNY, AED, CAD, SAR). The booked ETB amount comes only from the provider's rate and/or ETB settlement; nothing is guessed. Original amount, currency, provider rate (exact text), rate time, computed ETB, provider settlement, booked ETB and fee are kept in `fx_exchange_records` (immutable, never recalculated).
+- Reconciliation cases: any gap or inconsistency holds the payment (nothing booked), records the evidence, and turns the reconcile report red until Finance records a documented resolution.
+- New admin routes: `/admin/reconciliation/cases`, `/admin/reconciliation/resolve`, `/admin/fx-records`, `/admin/payment-settlements`. The sandbox adapter accepts `providerFee`, `settlement` and `fx` so these paths can be exercised without a real provider.
+
+**Tests:** 10 new (X1 to X10): payer-bears-fee, settlement mismatch hold and no duplicate cases, foreign registration end to end, rate-only and settlement-only, all missing/inconsistent/malformed cases, the seven currencies and the 5-unit rule, exact decimal arithmetic, historical rate preservation and immutability, case resolution and roles, legacy backfill.
+
+**Files changed:** `src/fx.js` (new), `src/engine.js`, `src/app.js`, `src/server.js`, `test/payments_fx.test.js` (new), `test/finance.test.js` (one assertion: unsupported currency), `package.json`, `db/postgres/001_schema.sql`, docs.
+
+**Known limits / external dependencies:** no real provider (Chapa, Telebirr, PayPal, cards) is integrated, so real rate and settlement payloads are unverified; each adapter must map its signed payload into the neutral event (`providerFeeMinor`, `settlementMinor`, `fx`). Booking a held payment after Finance resolves it, and matching to bank statements, comes with S16. Point purchases still accept ETB only (rebuilt in S11).
+
+**Next:** S7 referral bonus funding (reserve only, hold or reject policy), then S8 per-beneficiary funds and S9 withdrawals.

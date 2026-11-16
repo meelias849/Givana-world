@@ -28,7 +28,8 @@ async function main() {
   // Provider adapter: turn a verified provider payload into the engine's neutral event. Add Chapa/Telebirr/Stripe/PayPal here with their official verification.
   const adapters = {
     sandbox: body => ({ provider: 'SANDBOX', providerRef: body.ref, status: body.status, kind: body.kind, intentRef: body.intentRef, member: body.member, caseId: body.caseId,
-      amountMinor: M.toMinor(body.amount), currency: body.currency, registrationComplete: body.registrationComplete, sandbox: true })
+      amountMinor: M.toMinor(body.amount), currency: body.currency, providerFeeMinor: body.providerFee == null ? undefined : M.toMinor(body.providerFee), settlementMinor: body.settlement == null ? undefined : M.toMinor(body.settlement),
+      fx: body.fx ? { rate: body.fx.rate, rateTsMs: body.fx.rateTsMs, settlementEtbMinor: body.fx.settlementEtb == null ? undefined : M.toMinor(body.fx.settlementEtb), feeCurrency: body.fx.feeCurrency } : undefined, registrationComplete: body.registrationComplete, sandbox: true })
   };
   buildServer({ engine, benefits, giving, accounts, referrals, purchases, wallet, secret: SECRET, env: ENV, origin: process.env.GIVANA_CORS_ORIGIN || '', adapters })
     .listen(+process.env.PORT || 8787, () => console.log('givana-finance listening', ENV));
