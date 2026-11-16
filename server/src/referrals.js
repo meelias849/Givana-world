@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS referral_policies (
   bonus_points INTEGER NOT NULL CHECK (bonus_points > 0),
   required_contributions INTEGER NOT NULL CHECK (required_contributions >= 1),
   max_qualified_per_referrer INTEGER, max_registrations_per_day INTEGER, qualify_within_days INTEGER,
-  proposed_by TEXT NOT NULL, decided_by TEXT, created_ms INTEGER NOT NULL, decided_ms INTEGER, note TEXT
+  proposed_by TEXT NOT NULL, decided_by TEXT, created_ms INTEGER NOT NULL, decided_ms INTEGER, note TEXT,
+  shortfall_policy TEXT NOT NULL DEFAULT 'HOLD' CHECK (shortfall_policy IN ('HOLD','REJECT'))
 );
 CREATE TABLE IF NOT EXISTS referrals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -34,6 +35,12 @@ CREATE TABLE IF NOT EXISTS referral_bonuses (
   wallet_entry_id INTEGER NOT NULL REFERENCES wallet_ledger(id),
   policy_id INTEGER NOT NULL REFERENCES referral_policies(id), awarded_ms INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS referral_pending_bonuses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, referral_id INTEGER NOT NULL UNIQUE REFERENCES referrals(id), referrer TEXT NOT NULL REFERENCES members(member),
+  points INTEGER NOT NULL CHECK (points > 0), policy_id INTEGER NOT NULL REFERENCES referral_policies(id), evidence_payment_id INTEGER REFERENCES payments(id),
+  status TEXT NOT NULL CHECK (status IN ('WAITING','PAID')), queued_ms INTEGER NOT NULL, paid_ms INTEGER
+);
+CREATE TRIGGER IF NOT EXISTS refpending_no_delete BEFORE DELETE ON referral_pending_bonuses BEGIN SELECT RAISE(ABORT,'held referral bonuses are never deleted'); END;
 CREATE TRIGGER IF NOT EXISTS refbonus_no_update BEFORE UPDATE ON referral_bonuses BEGIN SELECT RAISE(ABORT,'referral bonuses are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS refbonus_no_delete BEFORE DELETE ON referral_bonuses BEGIN SELECT RAISE(ABORT,'referral bonuses are append-only'); END;
 `;
@@ -44,6 +51,8 @@ async function attachReferrals(engine, wallet, opts = {}) {
   const { db, get, all, run, tx, err, clock, audit, authorize } = engine;
   const { baseUrl = '' } = opts;
   db.exec(SCHEMA);
+  if (!(await all('PRAGMA table_info(referral_policies)')).some(c => c.name === 'shortfall_policy')) await run("ALTER TABLE referral_policies ADD COLUMN shortfall_policy TEXT NOT NULL DEFAULT 'HOLD' CHECK (shortfall_policy IN ('HOLD','REJECT'))");
+  const F = engine.foundation;
   const SYS = { role: 'SYSTEM', id: 'referrals' };
   await wallet.registerCategory({ code: 'REFERRAL_BONUS', label: 'Referral bonus points', transferable: 0, spendable: 0 });   // not transferable (approved rule); spending is not enabled
 
@@ -67,8 +76,10 @@ async function attachReferrals(engine, wallet, opts = {}) {
     authorize(actor, 'ADMIN');
     const bonus = posInt(d.bonusPoints, 'bonusPoints', 1e6), req = posInt(d.requiredContributions == null ? 1 : d.requiredContributions, 'requiredContributions', 12);
     const capQ = optInt(d.maxQualifiedPerReferrer, 'maxQualifiedPerReferrer', 1e6), capD = optInt(d.maxRegistrationsPerReferrerPerDay, 'maxRegistrationsPerReferrerPerDay', 1e4), win = optInt(d.qualifyWithinDays, 'qualifyWithinDays', 3650);
+    const sp = d.shortfallPolicy == null ? 'HOLD' : d.shortfallPolicy;
+    if (!['HOLD', 'REJECT'].includes(sp)) throw err('BAD_POLICY', 'shortfallPolicy must be HOLD or REJECT');
     return await tx(async () => {
-      const r = await run("INSERT INTO referral_policies(status,bonus_points,required_contributions,max_qualified_per_referrer,max_registrations_per_day,qualify_within_days,proposed_by,created_ms,note) VALUES ('PROPOSED',?,?,?,?,?,?,?,?)", bonus, req, capQ, capD, win, actor.id, clock(), d.note || null);
+      const r = await run("INSERT INTO referral_policies(status,bonus_points,required_contributions,max_qualified_per_referrer,max_registrations_per_day,qualify_within_days,proposed_by,created_ms,note,shortfall_policy) VALUES ('PROPOSED',?,?,?,?,?,?,?,?,?)", bonus, req, capQ, capD, win, actor.id, clock(), d.note || null, sp);
       const id = Number(r.lastInsertRowid); await audit(actor, 'REFERRAL_POLICY_PROPOSED', String(id), { bonus, req, capQ, capD, win }); return { id, status: 'PROPOSED' };
     });
   }
@@ -121,13 +132,48 @@ async function attachReferrals(engine, wallet, opts = {}) {
     if (pays.length < pol.required_contributions) return null;
     if (pol.max_qualified_per_referrer != null && (await get("SELECT COUNT(*) c FROM referrals WHERE referrer=? AND status='QUALIFIED'", r.referrer)).c >= pol.max_qualified_per_referrer) return await fail('REJECTED', 'REFERRER_CAP');
     const evidence = pays[pol.required_contributions - 1].id;
-    const w = await wallet.credit({ member: r.referrer, category: 'REFERRAL_BONUS', amount: pol.bonus_points, type: 'REFERRAL_BONUS', ref: 'referral:' + r.id, idemKey: 'referral:' + r.id });
-    await run("UPDATE referrals SET status='QUALIFIED', qualified_ms=?, policy_id=?, evidence_payment_id=? WHERE id=? AND status='PENDING'", clock(), pol.id, evidence, r.id);
-    await run('INSERT INTO referral_bonuses(referral_id,referrer,points,wallet_entry_id,policy_id,awarded_ms) VALUES (?,?,?,?,?,?)', r.id, r.referrer, pol.bonus_points, w.entryId, pol.id, clock());
-    await audit(SYS, 'REFERRAL_BONUS_AWARDED', String(r.id), { referrer: r.referrer, points: pol.bonus_points, policy: pol.id, evidencePayment: evidence });
-    return { status: 'QUALIFIED', points: pol.bonus_points };
+    return await settle(r, pol, evidence);
   }
-  engine.hooks.push(async ev => { if (ev.kind === 'MONTHLY' && ev.member) await evaluate(ev.member, ev.paymentId); });
+  // Owner rules: referral bonuses are paid ONLY from the 5% Referral Reserve, every bonus is a ledger entry, and nothing is credited without
+  // available funds. A shortfall is held (first in, first out) or refused according to the approved policy. The A-F pool is never touched.
+  const cost = async (points) => points * await F.pointValueMinor(clock());
+  const entriesFor = async points => { const c = await cost(points); return [{ account: 'REWARD_RESERVE', amount: -c }, { account: 'OBLIG_REFERRAL', amount: c }]; };
+  async function pay(referralId, referrer, points, policyId) {
+    const w0 = clock();
+    await engine.post('refbonus:' + referralId, 'REFERRAL_BONUS', await entriesFor(points), { member: referrer, ts: w0, txnType: 'REFERRAL_BONUS', meta: { referral: referralId, policy: policyId } });
+    const w = await wallet.credit({ member: referrer, category: 'REFERRAL_BONUS', amount: points, type: 'REFERRAL_BONUS', ref: 'referral:' + referralId, idemKey: 'referral:' + referralId });
+    await run('INSERT INTO referral_bonuses(referral_id,referrer,points,wallet_entry_id,policy_id,awarded_ms) VALUES (?,?,?,?,?,?)', referralId, referrer, points, w.entryId, policyId, clock());
+  }
+  async function settle(r, pol, evidence) {
+    const entries = await entriesFor(pol.bonus_points);
+    if (await F.canPost('refbonus:' + r.id, entries)) {
+      await run("UPDATE referrals SET status='QUALIFIED', qualified_ms=?, policy_id=?, evidence_payment_id=? WHERE id=? AND status='PENDING'", clock(), pol.id, evidence, r.id);
+      await pay(r.id, r.referrer, pol.bonus_points, pol.id);
+      await audit(SYS, 'REFERRAL_BONUS_AWARDED', String(r.id), { referrer: r.referrer, points: pol.bonus_points, policy: pol.id, evidencePayment: evidence });
+      return { status: 'QUALIFIED', points: pol.bonus_points };
+    }
+    if (pol.shortfall_policy === 'REJECT') {
+      await run("UPDATE referrals SET status='REJECTED', reason='RESERVE_INSUFFICIENT', policy_id=?, evidence_payment_id=? WHERE id=? AND status='PENDING'", pol.id, evidence, r.id);
+      await audit(SYS, 'REFERRAL_BONUS_REFUSED_NO_FUNDS', String(r.id), { referrer: r.referrer, points: pol.bonus_points, policy: pol.id });
+      return { status: 'REJECTED', reason: 'RESERVE_INSUFFICIENT' };
+    }
+    await run("UPDATE referrals SET status='QUALIFIED', qualified_ms=?, policy_id=?, evidence_payment_id=? WHERE id=? AND status='PENDING'", clock(), pol.id, evidence, r.id);
+    await run("INSERT INTO referral_pending_bonuses(referral_id,referrer,points,policy_id,evidence_payment_id,status,queued_ms) VALUES (?,?,?,?,?,'WAITING',?)", r.id, r.referrer, pol.bonus_points, pol.id, evidence, clock());
+    await audit(SYS, 'REFERRAL_BONUS_HELD_NO_FUNDS', String(r.id), { referrer: r.referrer, points: pol.bonus_points, policy: pol.id });
+    return { status: 'QUALIFIED', points: 0, held: pol.bonus_points };
+  }
+  // Strict first in, first out: a later, smaller bonus never jumps ahead of an earlier one.
+  async function releaseHeld() {
+    let n = 0;
+    for (const h of await all("SELECT * FROM referral_pending_bonuses WHERE status='WAITING' ORDER BY id")) {
+      if (!(await F.canPost('refbonus:' + h.referral_id, await entriesFor(h.points)))) break;
+      await pay(h.referral_id, h.referrer, h.points, h.policy_id);
+      await run("UPDATE referral_pending_bonuses SET status='PAID', paid_ms=? WHERE id=?", clock(), h.id);
+      await audit(SYS, 'REFERRAL_HELD_BONUS_PAID', String(h.referral_id), { referrer: h.referrer, points: h.points }); n++;
+    }
+    return n;
+  }
+  engine.hooks.push(async ev => { if (ev.kind === 'MONTHLY') { if (ev.member) await evaluate(ev.member, ev.paymentId); await releaseHeld(); } });   // monthly payments are what fund the reserve
   engine.verifiedHooks.push(async ({ member }) => { await evaluate(member); });
 
   // ---------- dashboards ----------
@@ -136,7 +182,8 @@ async function attachReferrals(engine, wallet, opts = {}) {
     const rows = await all('SELECT r.id, r.referred, r.status, r.reason, r.registered_ms, r.qualified_ms, u.email FROM referrals r LEFT JOIN users u ON u.member=r.referred WHERE r.referrer=? ORDER BY r.id DESC', member);
     const count = s => rows.filter(r => r.status === s).length;
     const earned = (await get('SELECT COALESCE(SUM(points),0) s FROM referral_bonuses WHERE referrer=?', member)).s;
-    return { code, link: `${baseUrl}/register?ref=${code}`, bonusesActive: !!pol,
+    const held = (await get("SELECT COALESCE(SUM(points),0) s FROM referral_pending_bonuses WHERE referrer=? AND status='WAITING'", member)).s;
+    return { code, link: `${baseUrl}/register?ref=${code}`, bonusesActive: !!pol, heldPoints: held,
       totals: { registrations: rows.length, qualified: count('QUALIFIED'), pending: count('PENDING'), rejected: count('REJECTED') + count('EXPIRED'), earnedPoints: earned },
       referrals: rows.map(r => ({ id: r.id, who: mask(r.email), status: r.status, reason: r.reason, registeredMs: r.registered_ms, qualifiedMs: r.qualified_ms })) };
   }
@@ -146,8 +193,18 @@ async function attachReferrals(engine, wallet, opts = {}) {
     const awarded = await get('SELECT COUNT(*) n, COALESCE(SUM(points),0) s FROM referral_bonuses');
     const walletSum = (await get("SELECT COALESCE(SUM(amount),0) s FROM wallet_ledger WHERE category='REFERRAL_BONUS'")).s;
     const top = await all("SELECT referrer, COUNT(*) n FROM referrals GROUP BY referrer ORDER BY n DESC, referrer LIMIT 10");
-    return { activePolicy: await activePolicy(), byStatus: by, bonuses: { count: awarded.n, points: awarded.s }, walletReconciles: walletSum === awarded.s, topReferrers: top };
+    const w = await get("SELECT COUNT(*) n, COALESCE(SUM(points),0) s FROM referral_pending_bonuses WHERE status='WAITING'");
+    return { activePolicy: await activePolicy(), byStatus: by, bonuses: { count: awarded.n, points: awarded.s }, walletReconciles: walletSum === awarded.s, topReferrers: top,
+      funding: { source: 'REWARD_RESERVE', reserveMinor: await engine.balance('REWARD_RESERVE'), obligationMinor: await engine.balance('OBLIG_REFERRAL'), waitingBonuses: w.n, waitingPoints: w.s } };
   }
-  return { ensureCode, proposePolicy, approvePolicy, rejectPolicy, deactivatePolicy, listPolicies, activePolicy, attribute, evaluate, myReferral, adminReport };
+  const prevChecks = engine.sinks.extraChecks;
+  engine.sinks.extraChecks = async chk => {
+    if (prevChecks) await prevChecks(chk);
+    const pv = await F.pointValueMinor(clock()), points = (await get("SELECT COALESCE(SUM(amount),0) s FROM wallet_ledger WHERE category='REFERRAL_BONUS'")).s;
+    chk('Referral obligation equals referral bonus points outstanding', (await engine.balance('OBLIG_REFERRAL')) === points * pv, { points });
+    chk('Referral bonuses are funded only from the Referral Reserve (never the A-F pool)', (await get("SELECT COUNT(*) c FROM ledger WHERE type='REFERRAL_BONUS' AND account NOT IN ('REWARD_RESERVE','OBLIG_REFERRAL')")).c === 0);
+    chk('Every referral bonus has a ledger entry', (await get("SELECT COUNT(*) c FROM referral_bonuses b WHERE NOT EXISTS (SELECT 1 FROM finance_transactions t WHERE t.event='refbonus:' || b.referral_id AND t.type='REFERRAL_BONUS')")).c === 0);
+  };
+  return { ensureCode, releaseHeld, proposePolicy, approvePolicy, rejectPolicy, deactivatePolicy, listPolicies, activePolicy, attribute, evaluate, myReferral, adminReport };
 }
 module.exports = { attachReferrals, SCHEMA };

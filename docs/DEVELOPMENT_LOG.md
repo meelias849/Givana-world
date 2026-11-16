@@ -50,3 +50,21 @@
 **Known limits / external dependencies:** no real provider (Chapa, Telebirr, PayPal, cards) is integrated, so real rate and settlement payloads are unverified; each adapter must map its signed payload into the neutral event (`providerFeeMinor`, `settlementMinor`, `fx`). Booking a held payment after Finance resolves it, and matching to bank statements, comes with S16. Point purchases still accept ETB only (rebuilt in S11).
 
 **Next:** S7 referral bonus funding (reserve only, hold or reject policy), then S8 per-beneficiary funds and S9 withdrawals.
+
+## Step S7: referral bonuses funded only from the Referral Reserve (15 Nov 2026)
+
+**Completed and verified (181 tests pass on SQLite)**
+- Every referral bonus is a ledger entry `REWARD_RESERVE -> OBLIG_REFERRAL` (finance transaction type `REFERRAL_BONUS`) plus the wallet credit, posted together; the A-F pool can never be touched (a reconcile check proves it).
+- No bonus without funds. Shortfall policy per referral policy: HOLD (default; qualified, waiting, paid first-in-first-out when monthly payments refill the reserve) or REJECT (refused and recorded, never retried).
+- New reconcile checks: referral obligation equals referral points outstanding; every bonus has a ledger entry; funding only from the reserve.
+- Reports: member sees held points; admin report shows reserve, obligation and waiting bonuses.
+
+**Tests:** 5 new (S7a to S7e) covering ledger entry and A-F untouched, HOLD and FIFO release, REJECT, validation/default/idempotency, and two bonuses racing for the last funds. Existing referral tests now fund the reserve first (the old tests assumed unfunded bonuses, which the owner rule forbids).
+
+**Files changed:** `src/referrals.js`, `src/foundation.js` (OBLIG_REFERRAL account, `canPost`), `test/referrals.test.js`, `db/postgres/001_schema.sql` (regenerated), docs.
+
+**Not built (owner input needed):** percentage-rate bonuses (Q4: a rate of what), trigger other than "required monthly contributions" (Q4). Referral points are still not spendable.
+
+**Known limit:** the funds check relies on SQLite's single writer; the PostgreSQL race protection comes with S3 (blocked, no PostgreSQL available here).
+
+**Next:** S8 restricted donation funds per beneficiary, S9 withdrawals/payouts, then the campaign steps.

@@ -11,8 +11,10 @@ async function make() {
   const tokens = {};
   const signup = async (email, referralCode, verify = true) => { const x = await a.register({ email, password: PW, referralCode }); tokens[email] = x.devToken; if (verify) await a.verifyEmail(x.devToken); return (await e.get('SELECT member FROM users WHERE email=?', email)).member; };
   const pay = (member, ref = 'p' + ++n) => e.ingestPaymentEvent({ provider: 'SANDBOX', providerRef: ref, status: 'SUCCEEDED', kind: 'MONTHLY', member, amountMinor: 10000, currency: 'ETB', sandbox: true });
-  const activate = async (d = {}) => { const p = await r.proposePolicy({ bonusPoints: 50, ...d }, ADM); await r.approvePolicy(p.id, SUP1); return p.id; };
-  return { e, b, a, w, r, signup, tokens, pay, activate, adv: ms => { t += ms; }, now: () => t };
+  // Referral bonuses are paid only from the Referral Reserve (5% of monthly contributions), so tests that expect bonuses first fund it.
+  const fund = (etb = 4000, ref = 'fund' + ++n) => e.ingestPaymentEvent({ provider: 'SANDBOX', providerRef: ref, status: 'SUCCEEDED', kind: 'MONTHLY', member: 'funder', amountMinor: etb * 100, currency: 'ETB', sandbox: true });   // 4,000 ETB -> 200 ETB reserve
+  const activate = async (d = {}) => { const { unfunded, ...pd } = d; if (!unfunded) await fund(); const p = await r.proposePolicy({ bonusPoints: 50, ...pd }, ADM); await r.approvePolicy(p.id, SUP1); return p.id; };
+  return { e, b, a, w, r, signup, tokens, pay, fund, activate, adv: ms => { t += ms; }, now: () => t };
 }
 const row = (e, m) => e.get('SELECT * FROM referrals WHERE referred=?', m);
 
@@ -124,7 +126,7 @@ test('R14. dashboards: a member sees only their own referrals with masked identi
   await assert.rejects(r.adminReport(MEM), code('FORBIDDEN')); assert.equal((await r.adminReport(ADM)).byStatus[0].n, 1);
 });
 test('H2. HTTP: referral registration, dashboard, admin policy workflow with separation of duties', async () => {
-  const { e, b, a, r, w, pay } = await make();
+  const { e, b, a, r, w, pay, fund } = await make();
   await a.createStaff({ email: 'adm@example.com', password: PW, role: 'ADMIN' }, SUP1); await a.bootstrapSuperAdmin({ email: 'root@example.com', password: PW });
   const srv = buildServer({ engine: e, benefits: b, accounts: a, referrals: r, secret: 'sec', adapters: {} }); await new Promise(res => srv.listen(0, '127.0.0.1', res)); const base = 'http://127.0.0.1:' + srv.address().port;
   const call = async (m, p, body, tok) => { const x = await fetch(base + p, { method: m, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) }, body: body ? JSON.stringify(body) : undefined }); return { status: x.status, j: await x.json() }; };
@@ -140,9 +142,60 @@ test('H2. HTTP: referral registration, dashboard, admin policy workflow with sep
     assert.equal((await call('POST', `/admin/referrals/policies/${pr.j.id}/approve`, {}, tAdm)).status, 403);
     assert.equal((await call('POST', '/admin/referrals/policies', { bonusPoints: 0 }, tAdm)).status, 422);
     assert.equal((await call('POST', `/admin/referrals/policies/${pr.j.id}/approve`, {}, tSup)).status, 200);
-    const newM = (await e.get("SELECT member FROM users WHERE email='new@example.com'")).member; await pay(newM);
+    const newM = (await e.get("SELECT member FROM users WHERE email='new@example.com'")).member; await fund(); await pay(newM);
     assert.equal(await w.balance((await e.get("SELECT member FROM users WHERE email='ref@example.com'")).member), 40);
     assert.equal((await call('GET', '/admin/referrals/report', null, tAdm)).j.bonuses.points, 40);
     assert.equal((await call('POST', '/admin/referrals/disable', {}, tAdm)).status, 403); assert.equal((await call('POST', '/admin/referrals/disable', {}, tSup)).status, 200);
   } finally { srv.close(); }
+});
+
+// ---------- S7: referral bonuses are funded only from the 5% Referral Reserve ----------
+const ADMIN_R = ADM;
+async function pair(ctx, tag) { const ref = await ctx.signup(tag + 'ref@example.com'), code = await ctx.e.get('SELECT code FROM referral_codes WHERE member=?', ref); const kid = await ctx.signup(tag + 'kid@example.com', code.code); return { ref, kid }; }
+test('S7a. a bonus is a ledger entry Reserve -> referral obligation, never the A-F pool, with the wallet credit and a finance header', async () => {
+  const c = await make(); await c.activate({ bonusPoints: 50 }); const af0 = await c.e.balance('REWARD_AF_POOL'), rs0 = await c.e.balance('REWARD_RESERVE');
+  const { ref, kid } = await pair(c, 'a'); await c.pay(kid);
+  assert.equal(await c.w.balance(ref, 'REFERRAL_BONUS'), 50);
+  const h = await c.e.get("SELECT * FROM finance_transactions WHERE type='REFERRAL_BONUS'"); assert.equal(h.primary_source, 'REWARD_RESERVE'); assert.equal(h.primary_destination, 'OBLIG_REFERRAL'); assert.equal(h.total_minor, 5000); assert.equal(h.member, ref);
+  assert.equal(await c.e.balance('OBLIG_REFERRAL'), 5000); assert.equal(await c.e.balance('REWARD_RESERVE'), rs0 + 500 - 5000);   // the kid's own monthly adds 5 ETB to the reserve, the bonus takes 50
+  assert.equal(await c.e.balance('REWARD_AF_POOL'), af0 + 2500);                                                                    // only the kid's own 25% arrived; the bonus took nothing from it
+  const rc = await c.e.reconcile(ADM); assert.equal(rc.ok, true, JSON.stringify(rc.checks.filter(x => !x.ok)));
+  assert.ok(rc.checks.some(x => /Referral bonuses are funded only from the Referral Reserve/.test(x.name)));
+});
+test('S7b. shortfall with the HOLD policy: the bonus waits (qualified, not credited, no ledger entry); a later reserve top-up pays it in first-in-first-out order', async () => {
+  const c = await make(); await c.activate({ bonusPoints: 50, unfunded: true, shortfallPolicy: 'HOLD' });
+  const p1 = await pair(c, 'a'), p2 = await pair(c, 'b'), p3 = await pair(c, 'c');
+  await c.pay(p1.kid); await c.pay(p2.kid); await c.pay(p3.kid);              // each monthly gives the reserve only 5 ETB
+  for (const p of [p1, p2, p3]) { assert.equal((await row(c.e, p.kid)).status, 'QUALIFIED'); assert.equal(await c.w.balance(p.ref, 'REFERRAL_BONUS'), 0); }
+  assert.equal((await c.e.get("SELECT COUNT(*) c FROM referral_pending_bonuses WHERE status='WAITING'")).c, 3); assert.equal((await c.e.get("SELECT COUNT(*) c FROM finance_transactions WHERE type='REFERRAL_BONUS'")).c, 0);
+  assert.equal(await c.e.balance('OBLIG_REFERRAL'), 0); assert.equal((await c.r.myReferral(p1.ref)).heldPoints, 50); assert.equal((await c.r.adminReport(ADM)).funding.waitingBonuses, 3);
+  await c.fund(1000);                                                          // +50 ETB -> exactly one 50-point bonus is affordable
+  assert.equal(await c.w.balance(p1.ref, 'REFERRAL_BONUS'), 50); assert.equal(await c.w.balance(p2.ref, 'REFERRAL_BONUS'), 0);   // strict FIFO
+  await c.fund(2000);                                                          // +100 ETB -> the other two
+  assert.equal(await c.w.balance(p2.ref, 'REFERRAL_BONUS'), 50); assert.equal(await c.w.balance(p3.ref, 'REFERRAL_BONUS'), 50);
+  assert.equal((await c.e.get("SELECT COUNT(*) c FROM referral_pending_bonuses WHERE status='WAITING'")).c, 0); assert.ok((await c.e.balance('REWARD_RESERVE')) >= 0); assert.equal((await c.e.reconcile(ADM)).ok, true);
+});
+test('S7c. shortfall with the REJECT policy: the bonus is refused and recorded; nothing is credited, held or taken from the A-F pool', async () => {
+  const c = await make(); await c.activate({ bonusPoints: 50, unfunded: true, shortfallPolicy: 'REJECT' });
+  const { ref, kid } = await pair(c, 'a'); const af = await c.e.balance('REWARD_AF_POOL'); await c.pay(kid);
+  const r = await row(c.e, kid); assert.equal(r.status, 'REJECTED'); assert.equal(r.reason, 'RESERVE_INSUFFICIENT'); assert.equal(await c.w.balance(ref, 'REFERRAL_BONUS'), 0);
+  assert.equal((await c.e.get('SELECT COUNT(*) c FROM referral_pending_bonuses')).c, 0); assert.equal(await c.e.balance('REWARD_AF_POOL'), af + 2500); assert.equal(await c.e.balance('OBLIG_REFERRAL'), 0);
+  assert.ok((await c.e.auditPage(ADM)).some(a => a.action === 'REFERRAL_BONUS_REFUSED_NO_FUNDS')); await c.fund(4000); assert.equal(await c.w.balance(ref, 'REFERRAL_BONUS'), 0);   // refused stays refused
+  assert.equal((await c.e.reconcile(ADM)).ok, true);
+});
+test('S7d. the shortfall policy is validated; the default is HOLD; a held bonus is never duplicated or lost on repeated evaluation', async () => {
+  const c = await make();
+  await assert.rejects(c.r.proposePolicy({ bonusPoints: 5, shortfallPolicy: 'TAKE_FROM_AF' }, ADM), code('BAD_POLICY'));
+  const p = await c.r.proposePolicy({ bonusPoints: 50 }, ADM); assert.equal((await c.e.get('SELECT shortfall_policy s FROM referral_policies WHERE id=?', p.id)).s, 'HOLD'); await c.r.approvePolicy(p.id, SUP1);
+  const { ref, kid } = await pair(c, 'a'); await c.pay(kid); await c.r.evaluate(kid); await c.r.evaluate(kid); await c.r.releaseHeld();
+  assert.equal((await c.e.get('SELECT COUNT(*) c FROM referral_pending_bonuses')).c, 1); assert.equal(await c.w.balance(ref, 'REFERRAL_BONUS'), 0);
+  await c.fund(4000); await c.r.releaseHeld(); await c.r.releaseHeld(); assert.equal(await c.w.balance(ref, 'REFERRAL_BONUS'), 50); assert.equal((await c.e.get("SELECT COUNT(*) c FROM finance_transactions WHERE type='REFERRAL_BONUS'")).c, 1);
+  assert.equal((await c.e.get('SELECT COUNT(*) c FROM referral_bonuses')).c, 1); assert.equal((await c.e.reconcile(ADM)).ok, true);
+});
+test('S7e. two bonuses racing for the last reserve funds: exactly one is paid, the other waits, the reserve never goes negative', async () => {
+  const c = await make(); await c.activate({ bonusPoints: 50, unfunded: true }); await c.fund(1000);   // reserve holds 50 ETB, enough for one bonus
+  const p1 = await pair(c, 'a'), p2 = await pair(c, 'b'); const rs = await c.e.balance('REWARD_RESERVE');
+  await Promise.all([c.pay(p1.kid), c.pay(p2.kid)]);
+  const paid = (await c.w.balance(p1.ref, 'REFERRAL_BONUS')) + (await c.w.balance(p2.ref, 'REFERRAL_BONUS')); assert.ok(paid <= 50 + 0 || paid === 50); assert.equal(paid, 50);
+  assert.equal((await c.e.get("SELECT COUNT(*) c FROM referral_pending_bonuses WHERE status='WAITING'")).c, 1); assert.ok((await c.e.balance('REWARD_RESERVE')) >= 0); assert.ok(rs >= 0); assert.equal((await c.e.reconcile(ADM)).ok, true);
 });

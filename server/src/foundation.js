@@ -67,6 +67,7 @@ const SEED_ACCOUNTS = [
   ['GIVING_PAID', 'Mandatory Giving paid to beneficiaries', 'REWARD_ACCOUNT', 'PAID_OUT', 0],
   ['HELP_REQUEST_FUNDS', 'Help-request donations (restricted, aggregate; per-beneficiary split comes in S8)', 'RESTRICTED', 'RESTRICTED', 0],
   ['EDIR_DISBURSED', 'Edir claims paid (funding source still to be confirmed)', 'EDIR_BADGE', 'PAID_OUT', 0],
+  ['OBLIG_REFERRAL', 'Referral bonus obligation to members (funded only from the Referral Reserve)', 'REWARD_ACCOUNT', 'OBLIGATION', 0],
   ['OBLIG_PURCHASED', 'Purchased-points liability (never income)', 'REWARD_ACCOUNT', 'LIABILITY', 0]
 ];
 // Owner-approved business invariants that a rule version may not violate.
@@ -133,6 +134,10 @@ async function makeFoundation({ get, all, run, tx, err, clock, audit, authorize,
       }
     }
     return delta;
+  }
+  // Non-throwing funds check for callers that must choose between paying now and holding or refusing. It writes nothing.
+  async function canPost(event, entries) {
+    try { await plan(event, entries); return true; } catch (e) { if (e.code === 'INSUFFICIENT_FUNDS') return false; throw e; }
   }
   async function commit(delta, event, type, entries, ctx, ts, actor) {
     for (const [account, d] of delta) {
@@ -262,6 +267,6 @@ async function makeFoundation({ get, all, run, tx, err, clock, audit, authorize,
     chk('No non-negative account is overdrawn', (await get('SELECT COUNT(*) c FROM ledger_balances b JOIN ledger_accounts a ON a.code=b.account WHERE a.may_go_negative=0 AND b.balance_minor<0')).c === 0);
   }
   await backfill();
-  return { registerAccount, plan, commit, backfill, accountsOverview, createBankAccount, setAccountHome, bankAccounts, activeRule, proposeRule, approveRule, rulesHistory, pointValueMinor, reconcileChecks, validateRule, approveReleaseGate, isReleased, releaseGates, requireGate };
+  return { registerAccount, plan, canPost, commit, backfill, accountsOverview, createBankAccount, setAccountHome, bankAccounts, activeRule, proposeRule, approveRule, rulesHistory, pointValueMinor, reconcileChecks, validateRule, approveReleaseGate, isReleased, releaseGates, requireGate };
 }
 module.exports = { makeFoundation, SCHEMA, SEED_ACCOUNTS, GATES };
