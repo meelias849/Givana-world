@@ -4,7 +4,7 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, wallet: W, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, beneficiaries: BN, wallet: W, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   const hits = new Map();
@@ -142,6 +142,11 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         if (p === '/admin/payment-settlements' && req.method === 'GET') return send(res, 200, await engine.paymentSettlements(actor));
         if (p === '/admin/release-gates' && req.method === 'GET') return send(res, 200, await FN.releaseGates(actor));
         if (p === '/admin/release-gates/approve' && req.method === 'POST') return send(res, 200, await FN.approveReleaseGate(body.name, body.checklist, body.note, actor));
+      }
+      if (BN) {
+        if (p === '/admin/beneficiaries/balances' && req.method === 'GET') return send(res, 200, await BN.balances(actor));
+        if (p === '/admin/beneficiaries/assign' && req.method === 'POST') return send(res, 200, await BN.assignUnallocated(body, actor));
+        if (p === '/admin/beneficiaries/reassign' && req.method === 'POST') return send(res, 200, await BN.reassign(body, actor));
       }
       if (PU) {
         if (p === '/points/purchase-quote' && req.method === 'GET') return send(res, 200, await PU.quote(q.get('amount')));

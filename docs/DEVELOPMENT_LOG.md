@@ -68,3 +68,19 @@
 **Known limit:** the funds check relies on SQLite's single writer; the PostgreSQL race protection comes with S3 (blocked, no PostgreSQL available here).
 
 **Next:** S8 restricted donation funds per beneficiary, S9 withdrawals/payouts, then the campaign steps.
+
+## Step S8: restricted donation funds per beneficiary (16 Nov 2026)
+
+**Completed and verified (188 tests pass on SQLite)**
+- Each approved beneficiary (case, campaign or project) has its own restricted ledger account; verified help donations are booked there with a `HELP_DONATION` finance header. Unknown or unapproved recipients leave the money in the unassigned pool for an Admin decision.
+- Balances can never go negative; a refund is refused if the money has already been moved (existing REVERSAL_EXCEEDS_BALANCE path).
+- Admin assignment from the unassigned pool and Super Admin reassignment between beneficiaries, each with a reason, idempotency key, audit entry and a distinct transaction type. New reconcile checks: donation money sits only in restricted ledgers; every beneficiary ledger belongs to a known recipient.
+- Routes: `GET /admin/beneficiaries/balances`, `POST /admin/beneficiaries/assign`, `POST /admin/beneficiaries/reassign`. Smoke-booted the real server (health and a protected route).
+
+**Tests:** 7 new (B1 to B7): separation per beneficiary, unassigned pool, assignment rules, explicit-authorization reassignment, refund behaviour, overdraft guard and registry flags, concurrent donations and assignments.
+
+**Files changed:** `src/beneficiaries.js` (new), `src/engine.js` (donation destination hook), `src/server.js`, `src/app.js`, `test/beneficiaries.test.js` (new), `package.json`, `db/postgres/001_schema.sql`, `.env.example` (data key format), docs.
+
+**Not built yet:** paying out a beneficiary balance in ETB (S9 withdrawal workflow and payout bank account); until then balances only accumulate.
+
+**Next:** S9 withdrawals and payouts, then S10 campaigns.

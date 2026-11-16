@@ -26,7 +26,7 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
   db.exec(SCHEMA);
 
   // Extension points used by the giving module (all inert unless attachGiving was called and the rule is enabled).
-  const sinks = { afReward: null, pendingAfPoints: () => 0, extraChecks: null, extraInflow: null };   // extraInflow: verified money that enters the books outside the payments table (point purchases)
+  const sinks = { afReward: null, pendingAfPoints: () => 0, extraChecks: null, extraInflow: null, donationAccount: null };   // extraInflow: verified money that enters the books outside the payments table (point purchases)
   const registrationHooks = [], verifiedHooks = [];   // account events: { member, referralCode } at registration; { member } when an email is verified
   const memberHooks = [];   // run when a NEW member row is created (e.g. Member ID assignment)
   const hooks = [];   // modules (benefits) subscribe to verified payments; they run inside the same DB transaction
@@ -163,8 +163,9 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
         await processPending();
       } else if (e.kind === 'HELP_DONATION') {
         // Donated money is held for the help request. It is NOT Standard income (open decision documented in README).
-        alloc = { helpFunds: amt };
-        await post('pay:' + pid, 'ALLOCATION', [{ account: 'EXTERNAL', amount: -amt }, { account: 'HELP_REQUEST_FUNDS', amount: amt }], ctx);
+        const dest = sinks.donationAccount ? await sinks.donationAccount(e.caseId) : 'HELP_REQUEST_FUNDS';   // per-beneficiary restricted ledger when the beneficiary is approved
+        alloc = { helpFunds: amt, account: dest };
+        await post('pay:' + pid, 'ALLOCATION', [{ account: 'EXTERNAL', amount: -amt }, { account: dest, amount: amt }], ctx);
         const blocks = Math.floor(amt / (await cfg('donation_block_minor')));
         const pts = blocks * (await cfg('donation_points_per_block'));
         if (pts > 0) rewards.push(await requestReward({ member: e.member, type: 'HELP_DONATION_REWARD', points: pts, key: 'hd:' + pid, paymentId: pid }));
