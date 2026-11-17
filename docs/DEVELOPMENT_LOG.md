@@ -84,3 +84,23 @@
 **Not built yet:** paying out a beneficiary balance in ETB (S9 withdrawal workflow and payout bank account); until then balances only accumulate.
 
 **Next:** S9 withdrawals and payouts, then S10 campaigns.
+
+## Step S9: withdrawal workflow (16 Nov 2026)
+
+**Completed and verified (198 tests pass on SQLite)**
+- Workflow REQUESTED, UNDER_REVIEW, APPROVED, PROCESSING, PAID with REJECTED and CANCELLED, role and stage checks on every step, optimistic status guard, review and approval history (append-only).
+- Request form: beneficiary, amount, bank name, holder, account number (encrypted), supporting documents (PDF, JPEG or PNG, up to 5 MB, encrypted files), request date, history.
+- Accounting: reserve at approval (beneficiary ledger to WITHDRAWAL_PAYABLE), release on reject or cancel, fee to Standard and net payout recorded at PAID; fee from the versioned WITHDRAWAL_FEE rule (initial 5%).
+- Duplicate-payment protection: unique bank reference, one payment per withdrawal, status guard, idempotent replay, concurrency test.
+- New reconcile checks: reservations equal approved and processing withdrawals; payout ledger equals paid withdrawals; one exact payment record per paid withdrawal; fee revenue equals fees of paid withdrawals.
+- Routes under `/withdrawals/...` (request, document, transition, list, detail, bank-details, quote). Server boot smoke-tested.
+
+**Tests:** 10 new (W1 to W9 including W3b): full flow and accounting, roles and order, payment conditions and duplicates, simultaneous confirmations, funds checks, release on reject or cancel, versioned fee and rounding, sealed bank details and visibility, validation and idempotency, HTTP role enforcement.
+
+**Defect found and fixed during this step:** a rule proposed with the default effective time ("now") could be rejected as "in the past" if the clock advanced a millisecond between two readings; the proposal now uses one clock reading.
+
+**Files changed:** `src/withdrawals.js` (new), `src/foundation.js` (WITHDRAWAL_FEE rule, two ledger accounts, one-time rule-table rebuild for older databases, clock fix), `src/engine.js`, `src/app.js`, `src/server.js`, `tools/lib-schema.js` (now includes the beneficiary and withdrawal modules so the PostgreSQL schema is complete: 66 tables), `test/withdrawals.test.js` (new), docs.
+
+**Known limits:** the one-time rebuild of an older `allocation_rules` table (needed only for databases created before this step) was written but not exercised by a test; no real bank integration exists, so Finance records transfers made outside the system; the payout bank account link is optional and bank-to-bank settlement belongs to a later step.
+
+**Next:** campaigns (S10a sponsor prepaid budgets, S10b challenges and direct support), then the purchased-points rebuild (S11), transfers, Network Points, reconciliation, frontend wiring and the security review.

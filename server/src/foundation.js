@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS finance_transactions (
 CREATE INDEX IF NOT EXISTS ix_ledger_event ON ledger(event);
 CREATE TABLE IF NOT EXISTS allocation_rules (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  rule_type TEXT NOT NULL CHECK (rule_type IN ('REGISTRATION','MONTHLY','POINT_COMMISSION','REFERRAL','CAMPAIGN_FEE','POINT_VALUE')),
+  rule_type TEXT NOT NULL CHECK (rule_type IN ('REGISTRATION','MONTHLY','POINT_COMMISSION','REFERRAL','CAMPAIGN_FEE','POINT_VALUE','WITHDRAWAL_FEE')),
   version INTEGER NOT NULL, params TEXT NOT NULL, effective_from_ms INTEGER NOT NULL,
   proposed_by TEXT NOT NULL, reason TEXT, created_ms INTEGER NOT NULL, legacy INTEGER NOT NULL DEFAULT 0,
   UNIQUE (rule_type, version)
@@ -68,6 +68,8 @@ const SEED_ACCOUNTS = [
   ['HELP_REQUEST_FUNDS', 'Help-request donations (restricted, aggregate; per-beneficiary split comes in S8)', 'RESTRICTED', 'RESTRICTED', 0],
   ['EDIR_DISBURSED', 'Edir claims paid (funding source still to be confirmed)', 'EDIR_BADGE', 'PAID_OUT', 0],
   ['OBLIG_REFERRAL', 'Referral bonus obligation to members (funded only from the Referral Reserve)', 'REWARD_ACCOUNT', 'OBLIGATION', 0],
+  ['WITHDRAWAL_PAYABLE', 'Approved withdrawals reserved for payout (beneficiary money, never income)', 'RESTRICTED', 'OBLIGATION', 0],
+  ['WITHDRAWAL_PAID', 'Withdrawals paid out to beneficiaries', 'RESTRICTED', 'PAID_OUT', 0],
   ['OBLIG_PURCHASED', 'Purchased-points liability (never income)', 'REWARD_ACCOUNT', 'LIABILITY', 0]
 ];
 // Owner-approved business invariants that a rule version may not violate.
@@ -84,6 +86,7 @@ const RULE_TYPES = {
     if (!['HOLD', 'REJECT'].includes(p.shortfall_policy)) throw M.err('BAD_RULE', 'shortfall_policy must be HOLD or REJECT');
   },
   CAMPAIGN_FEE: p => { intIn(p, 'fee_bps', 0, 10000); },   // a service fee, always separate from the prepaid budget
+  WITHDRAWAL_FEE: p => { intIn(p, 'fee_bps', 0, 9999); if (!['DEDUCTED_FROM_REQUEST', 'ADDED_TO_REQUEST'].includes(p.basis)) throw M.err('BAD_RULE', 'basis must be DEDUCTED_FROM_REQUEST or ADDED_TO_REQUEST'); },
   POINT_VALUE: p => { if (p.minor_per_point !== 100) throw M.err('BAD_RULE', '1 point = 1 ETB (100 minor units) is the approved conversion'); }
 };
 function intIn(p, k, lo, hi) { if (!(Number.isInteger(p[k]) && p[k] >= lo && p[k] <= hi)) throw M.err('BAD_RULE', `${k} must be a whole number from ${lo} to ${hi}`); }
@@ -109,10 +112,17 @@ const GATES = {
 const SEED_RULES = [
   ['MONTHLY', { standard_bps: 7000, af_bps: 2500, reserve_bps: 500 }, 'approved monthly split 70 / 25 / 5', 0],
   ['REGISTRATION', { standard_bps: 9000, reserve_bps: 1000, reward_points: 10 }, 'LEGACY rule used before the 14 Nov owner decision; kept so earlier payments stay explainable', 1],
-  ['POINT_VALUE', { minor_per_point: 100 }, '1 point = 1 ETB (owner approved 15 Nov)', 0]
+  ['POINT_VALUE', { minor_per_point: 100 }, '1 point = 1 ETB (owner approved 15 Nov)', 0],
+  ['WITHDRAWAL_FEE', { fee_bps: 500, basis: 'DEDUCTED_FROM_REQUEST' }, 'initial 5% withdrawal service fee (owner); the calculation basis is configurable and DEDUCTED_FROM_REQUEST is the development default pending owner confirmation', 0]
 ];
 
-async function makeFoundation({ get, all, run, tx, err, clock, audit, authorize, actorId, cfg }) {
+async function makeFoundation({ get, all, run, tx, err, clock, audit, authorize, actorId, cfg, db }) {
+  // Older databases created the rule table before WITHDRAWAL_FEE existed; rebuild it once, keeping every row and id (SQLite cannot alter a CHECK).
+  const old = await get("SELECT sql FROM sqlite_master WHERE type='table' AND name='allocation_rules'");
+  if (old && !old.sql.includes('WITHDRAWAL_FEE')) {
+    db.exec('PRAGMA foreign_keys=OFF'); db.exec('DROP TRIGGER IF EXISTS rules_no_update'); db.exec('DROP TRIGGER IF EXISTS rules_no_delete'); db.exec('ALTER TABLE allocation_rules RENAME TO allocation_rules_old');
+    db.exec(SCHEMA.match(/CREATE TABLE IF NOT EXISTS allocation_rules \([\s\S]*?\n\);/)[0]); db.exec('INSERT INTO allocation_rules SELECT * FROM allocation_rules_old'); db.exec('DROP TABLE allocation_rules_old'); db.exec('PRAGMA foreign_keys=ON');
+  }
   const now = () => clock();
   // ---------- registry and balances ----------
   async function registerAccount({ code, label, grp, kind, mayGoNegative = 0, homeBank = null }) {
@@ -199,8 +209,8 @@ async function makeFoundation({ get, all, run, tx, err, clock, audit, authorize,
     authorize(actor, 'SUPER_ADMIN');
     if (!reason || String(reason).trim().length < 5) throw err('REASON_REQUIRED', 'a reason of at least 5 characters is required');
     validateRule(type, params);
-    const eff = effectiveFromMs == null ? now() : effectiveFromMs;
-    if (!Number.isSafeInteger(eff) || eff < now()) throw err('BAD_RULE', 'a rule cannot take effect in the past');
+    const t0 = now(), eff = effectiveFromMs == null ? t0 : effectiveFromMs;   // one clock reading, so a default of "now" can never be judged "in the past" a millisecond later
+    if (!Number.isSafeInteger(eff) || eff < t0) throw err('BAD_RULE', 'a rule cannot take effect in the past');
     return await tx(async () => {
       const v = ((await get('SELECT COALESCE(MAX(version),0) v FROM allocation_rules WHERE rule_type=?', type)).v) + 1;
       const r = await run('INSERT INTO allocation_rules(rule_type,version,params,effective_from_ms,proposed_by,reason,created_ms) VALUES (?,?,?,?,?,?,?)', type, v, JSON.stringify(params), eff, actorId(actor), reason, now());

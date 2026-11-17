@@ -48,7 +48,7 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
   db.exec(FX.SCHEMA);
   // Payments recorded before settlement capture existed get a legacy settlement row (fee unknown = 0); posted payments are never touched.
   await run("INSERT INTO payment_settlements(payment_id,provider,provider_ref,currency,gross_paid_minor,provider_fee_minor,fee_currency,net_settlement_minor,settled_ms,recon_status,created_ms) SELECT id,provider,provider_ref,'ETB',amount_minor,0,NULL,amount_minor,verified_ms,'MATCHED',verified_ms FROM payments WHERE id NOT IN (SELECT payment_id FROM payment_settlements)");
-  const F = await makeFoundation({ get, all, run, tx, err, clock, audit, authorize, actorId, cfg });
+  const F = await makeFoundation({ get, all, run, tx, err, clock, audit, authorize, actorId, cfg, db });
 
   async function setConfig(key, value, actor) {
     authorize(actor, 'SUPER_ADMIN');

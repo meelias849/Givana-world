@@ -16,3 +16,4 @@
 - `phaseB-s5s6-v1`: provider fee and settlement records, seven-currency intake from provider rates only, reconciliation cases, immutable FX records. 176 tests pass on SQLite.
 - `phaseC-s7-v1`: referral bonuses reserve-only with ledger entries, HOLD or REJECT shortfall policy, FIFO release. 181 tests pass on SQLite.
 - `phaseD-s8-v1`: per-beneficiary restricted donation ledgers, assignment and authorized reassignment, new reconcile checks. 188 tests pass on SQLite.
+- `phaseE-s9-v1`: withdrawal workflow with Finance verification, versioned withdrawal fee, reserve and release accounting, duplicate-payment protection; PostgreSQL schema now complete (66 tables). 198 tests pass on SQLite.
