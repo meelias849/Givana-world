@@ -1,8 +1,12 @@
 'use strict';
-// Point purchases. A member starts an INTENT on the server; points are credited ONLY when a backend-verified payment event arrives for that intent
-// (webhook / provider API), never from the browser. Approved rule: a 10% fee goes to the Standard Account, the rest becomes PURCHASED points that are
-// tracked separately as a liability (OBLIG_PURCHASED). 1 point = 1 ETB. Purchased points are the only transferable category (transfers come later).
-// Everything here is OFF until a Super Admin enables it. Rounding: points are whole numbers; any sub-1-ETB remainder of the net amount stays in Standard.
+// Point purchases (S11 rebuild, owner decisions 14-15 Nov 2026). A member starts an INTENT on the server; points are credited ONLY when a backend-verified
+// payment event arrives for that intent (webhook / provider API), never from the browser. 1 point = 1 ETB.
+// Money: the buyer's payment is booked in full (EXTERNAL -> ...). The buyer receives whole points equal to the non-commission amount; that amount is a
+// LIABILITY (OBLIG_PURCHASED, Reward Account group, never income). The COMMISSION (Super Admin versioned POINT_COMMISSION rule) is split 50% Reward Account /
+// 50% Edir & Badge Account, an odd minor unit going to the Reward Account. Nothing from a purchase is booked to Standard. A sub-1-ETB remainder that cannot
+// buy a whole point is part of the commission (development decision, flagged for owner confirmation).
+// Three things stay apart: the BANK account where cash lands (Collection), the LEDGER accounts (commission income vs liability), and the purchase record.
+// Everything here is OFF until a Super Admin enables it, and production also needs the PURCHASED_POINTS release gate.
 const crypto = require('node:crypto');
 const M = require('./money');
 const SCHEMA = `
@@ -13,54 +17,67 @@ CREATE TABLE IF NOT EXISTS point_purchases (
   member TEXT NOT NULL REFERENCES members(member),
   idem_key TEXT NOT NULL,
   gross_minor INTEGER NOT NULL CHECK (gross_minor > 0),
-  fee_bps INTEGER NOT NULL CHECK (fee_bps >= 0 AND fee_bps < 10000),
+  commission_bps INTEGER NOT NULL CHECK (commission_bps >= 0 AND commission_bps < 10000),
+  rule_id INTEGER REFERENCES allocation_rules(id), rule_version INTEGER,
   points INTEGER NOT NULL CHECK (points > 0),
   liability_minor INTEGER NOT NULL CHECK (liability_minor > 0),
-  standard_minor INTEGER NOT NULL CHECK (standard_minor >= 0),
+  commission_minor INTEGER NOT NULL CHECK (commission_minor >= 0),
+  reward_commission_minor INTEGER NOT NULL CHECK (reward_commission_minor >= 0),
+  edir_commission_minor INTEGER NOT NULL CHECK (edir_commission_minor >= 0),
   status TEXT NOT NULL CHECK (status IN ('PENDING','VERIFIED')),
   created_ms INTEGER NOT NULL, verified_ms INTEGER,
   provider TEXT, provider_ref TEXT, wallet_entry_id INTEGER REFERENCES wallet_ledger(id),
   UNIQUE (member, idem_key), UNIQUE (provider, provider_ref),
-  CHECK (liability_minor = points * 100), CHECK (liability_minor + standard_minor = gross_minor)
+  CHECK (liability_minor = points * 100), CHECK (liability_minor + commission_minor = gross_minor),
+  CHECK (reward_commission_minor + edir_commission_minor = commission_minor),
+  CHECK (reward_commission_minor - edir_commission_minor IN (0, 1))
 );
 CREATE INDEX IF NOT EXISTS ix_purchases_member ON point_purchases(member, status);
 CREATE TRIGGER IF NOT EXISTS purchases_no_delete BEFORE DELETE ON point_purchases BEGIN SELECT RAISE(ABORT,'point purchases are never deleted'); END;
 `;
 const CATEGORY = 'PURCHASED', ACCOUNT = 'OBLIG_PURCHASED';
-const DEFAULTS = { enabled: false, fee_bps: 1000 };
+const DEFAULTS = { enabled: false };
+const REWARD_ACC = 'PURCHASE_COMMISSION_REWARD', EDIR_ACC = 'PURCHASE_COMMISSION_EDIR';
 
 async function attachPurchases(engine, wallet) {
   const { db, get, all, run, tx, err, clock, audit, authorize, post } = engine;
+  // The pre-S11 table kept a single fee for Standard. It never held real money (the feature has been off), so an empty one is rebuilt; a used one is refused.
+  const oldT = await get("SELECT sql FROM sqlite_master WHERE type='table' AND name='point_purchases'");
+  if (oldT && oldT.sql.includes('fee_bps')) {
+    if ((await get('SELECT COUNT(*) c FROM point_purchases')).c > 0) throw err('MIGRATION_REQUIRED', 'point_purchases holds rows in the pre-S11 layout; an explicit, approved migration is needed');
+    db.exec('DROP TRIGGER IF EXISTS purchases_no_delete'); db.exec('DROP TABLE point_purchases');
+  }
   db.exec(SCHEMA);
   for (const [k, v] of Object.entries(DEFAULTS)) await run('INSERT OR IGNORE INTO purchase_config(key,value) VALUES (?,?)', k, JSON.stringify(v));
   const cfg = async k => JSON.parse((await get('SELECT value FROM purchase_config WHERE key=?', k)).value);
   await wallet.registerCategory({ code: CATEGORY, label: 'Purchased points', transferable: 1, spendable: 0 });
   const SYS = { role: 'SYSTEM', id: 'purchases' };
 
-  // ---- settings (Super Admin only; every change is audited) ----
+  // ---- settings (Super Admin only; every change is audited). The commission is NOT set here: it is the versioned POINT_COMMISSION rule. ----
   async function configure(d, actor) {
     authorize(actor, 'SUPER_ADMIN');
-    if (d.enabled === true) await engine.foundation.requireGate('PURCHASED_POINTS', engine.env);   // production: only after the written release checklist
+    if (d.feeBps !== undefined || d.commissionBps !== undefined) throw err('BAD_CONFIG', 'the commission is a versioned rule: propose and approve a POINT_COMMISSION rule instead');
     if (d.enabled !== undefined && typeof d.enabled !== 'boolean') throw err('BAD_CONFIG', 'enabled must be true or false');
-    if (d.feeBps !== undefined && !(Number.isInteger(d.feeBps) && d.feeBps >= 0 && d.feeBps < 10000)) throw err('BAD_CONFIG', 'feeBps must be a whole number from 0 to 9999');
+    if (d.enabled === true) await engine.foundation.requireGate('PURCHASED_POINTS', engine.env);   // production: only after the written release checklist
     return await tx(async () => {
-      const old = { enabled: await cfg('enabled'), feeBps: await cfg('fee_bps') };
+      const old = { enabled: await cfg('enabled') };
       if (d.enabled !== undefined) await run('UPDATE purchase_config SET value=? WHERE key=?', JSON.stringify(d.enabled), 'enabled');
-      if (d.feeBps !== undefined) await run('UPDATE purchase_config SET value=? WHERE key=?', JSON.stringify(d.feeBps), 'fee_bps');
-      const now = { enabled: await cfg('enabled'), feeBps: await cfg('fee_bps') };
+      const now = { enabled: await cfg('enabled') };
       await audit(actor, 'PURCHASE_CONFIG_CHANGED', null, { old, now }); return now;
     });
   }
-  const settings = async actor => { authorize(actor, 'ADMIN'); return { enabled: await cfg('enabled'), feeBps: await cfg('fee_bps') }; };
+  const commissionRule = async () => { const r = await engine.foundation.activeRule('POINT_COMMISSION'); if (!r) throw err('NO_COMMISSION_RULE', 'no approved point commission rule'); return r; };
+  const settings = async actor => { authorize(actor, 'ADMIN'); const r = await commissionRule(); return { enabled: await cfg('enabled'), commissionBps: r.params.commission_bps, ruleVersion: r.version, rewardShareBps: r.params.reward_share_bps, edirBadgeShareBps: r.params.edir_badge_share_bps }; };
 
-  // ---- pricing: whole points only; the fee and any sub-1-ETB remainder stay in Standard ----
-  function price(grossMinor, feeBps) {
+  // ---- pricing: whole points only. Points = non-commission amount, rounded down to whole ETB; everything else is commission, split 50/50 (odd unit to Reward). ----
+  function price(grossMinor, bps) {
     if (!Number.isSafeInteger(grossMinor) || grossMinor <= 0) throw err('BAD_AMOUNT', 'amount must be a positive amount of ETB');
-    const points = M.mulDivFloor(grossMinor, 10000 - feeBps, 10000 * 100);
-    if (points < 1) throw err('BAD_AMOUNT', 'amount is too small to buy at least 1 point after the fee');
-    return { grossMinor, feeBps, points, liabilityMinor: points * 100, standardMinor: grossMinor - points * 100 };
+    const points = Math.floor(M.mulDivFloor(grossMinor, 10000 - bps, 10000) / 100);
+    if (points < 1) throw err('BAD_AMOUNT', 'amount is too small to buy at least 1 point after the commission');
+    const liabilityMinor = points * 100, commissionMinor = grossMinor - liabilityMinor, edirMinor = Math.floor(commissionMinor / 2);
+    return { grossMinor, commissionBps: bps, points, liabilityMinor, commissionMinor, rewardCommissionMinor: commissionMinor - edirMinor, edirCommissionMinor: edirMinor };
   }
-  async function quote(amount) { const p = price(M.toMinor(amount), await cfg('fee_bps')); return { ...p, enabled: await cfg('enabled') }; }
+  async function quote(amount) { const r = await commissionRule(), p = price(M.toMinor(amount), r.params.commission_bps); return { ...p, ruleVersion: r.version, enabled: await cfg('enabled') }; }
 
   // ---- intent (member side; the member id always comes from the token) ----
   async function createIntent({ member, amount, idemKey }) {
@@ -73,14 +90,14 @@ async function attachPurchases(engine, wallet) {
       if (m.status !== 'ACTIVE') throw err('ACCOUNT_NOT_ACTIVE', 'only active members can buy points');
       const dup = await get('SELECT * FROM point_purchases WHERE member=? AND idem_key=?', member, idemKey);
       if (dup) { if (dup.gross_minor !== gross) throw err('IDEMPOTENCY_CONFLICT', 'this key was already used for a different amount'); return view(dup, true); }
-      const p = price(gross, await cfg('fee_bps')), ref = 'PP-' + crypto.randomBytes(9).toString('hex').toUpperCase();
-      const r = await run("INSERT INTO point_purchases(ref,member,idem_key,gross_minor,fee_bps,points,liability_minor,standard_minor,status,created_ms) VALUES (?,?,?,?,?,?,?,?,'PENDING',?)",
-        ref, member, idemKey, p.grossMinor, p.feeBps, p.points, p.liabilityMinor, p.standardMinor, clock());
+      const rule = await commissionRule(), p = price(gross, rule.params.commission_bps), ref = 'PP-' + crypto.randomBytes(9).toString('hex').toUpperCase();
+      const r = await run("INSERT INTO point_purchases(ref,member,idem_key,gross_minor,commission_bps,rule_id,rule_version,points,liability_minor,commission_minor,reward_commission_minor,edir_commission_minor,status,created_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',?)",
+        ref, member, idemKey, p.grossMinor, p.commissionBps, rule.id, rule.version, p.points, p.liabilityMinor, p.commissionMinor, p.rewardCommissionMinor, p.edirCommissionMinor, clock());
       await audit({ role: 'MEMBER', id: member }, 'PURCHASE_INTENT_CREATED', ref, { gross: gross, points: p.points });
       return view(await get('SELECT * FROM point_purchases WHERE id=?', Number(r.lastInsertRowid)), false);
     });
   }
-  const view = (r, duplicate) => ({ id: r.id, ref: r.ref, status: r.status, amount: M.fmt(r.gross_minor), grossMinor: r.gross_minor, feePercent: r.fee_bps / 100, points: r.points, ...(duplicate ? { duplicate: true } : {}) });
+  const view = (r, duplicate) => ({ id: r.id, ref: r.ref, status: r.status, amount: M.fmt(r.gross_minor), grossMinor: r.gross_minor, commissionPercent: r.commission_bps / 100, points: r.points, commission: M.fmt(r.commission_minor), ...(duplicate ? { duplicate: true } : {}) });
 
   // ---- verified payment (called ONLY from the signature-checked webhook / sandbox route) ----
   const reject = async (e, reason) => {
@@ -100,12 +117,12 @@ async function attachPurchases(engine, wallet) {
       if (p.status !== 'PENDING') return await reject(e, 'INTENT_ALREADY_PAID');
       if (e.amountMinor !== p.gross_minor) return await reject(e, 'AMOUNT_MISMATCH');
       const ts = clock(), period = M.periodOf(ts);
-      await post('purchase:' + p.id, 'POINT_PURCHASE', [{ account: 'EXTERNAL', amount: -p.gross_minor }, { account: 'STANDARD', amount: p.standard_minor }, { account: ACCOUNT, amount: p.liability_minor }],
-        { member: p.member, period, ts, meta: { provider: e.provider, ref: e.providerRef, intent: p.ref, feeBps: p.fee_bps } });
+      await post('purchase:' + p.id, 'POINT_PURCHASE', [{ account: 'EXTERNAL', amount: -p.gross_minor }, { account: REWARD_ACC, amount: p.reward_commission_minor }, { account: EDIR_ACC, amount: p.edir_commission_minor }, { account: ACCOUNT, amount: p.liability_minor }],
+        { member: p.member, period, ts, meta: { provider: e.provider, ref: e.providerRef, intent: p.ref, commissionBps: p.commission_bps, ruleVersion: p.rule_version } });
       const w = await wallet.credit({ member: p.member, category: CATEGORY, amount: p.points, type: 'POINT_PURCHASE', ref: p.ref, idemKey: 'purchase:' + p.id });
       await run("UPDATE point_purchases SET status='VERIFIED', verified_ms=?, provider=?, provider_ref=?, wallet_entry_id=? WHERE id=? AND status='PENDING'", ts, e.provider, e.providerRef, w.entryId, p.id);
       await audit(SYS, 'POINTS_PURCHASED', p.ref, { member: p.member, points: p.points, gross: p.gross_minor });
-      return { credited: true, purchaseId: p.id, points: p.points, standardMinor: p.standard_minor };
+      return { credited: true, purchaseId: p.id, points: p.points, commissionMinor: p.commission_minor };
     });
   }
 
@@ -113,9 +130,9 @@ async function attachPurchases(engine, wallet) {
   const myPurchases = async member => (await all('SELECT * FROM point_purchases WHERE member=? ORDER BY id DESC LIMIT 200', member)).map(r => ({ ...view(r), verifiedMs: r.verified_ms }));
   async function adminReport(actor) {
     authorize(actor, 'ADMIN');
-    const t = await get("SELECT COUNT(*) n, COALESCE(SUM(gross_minor),0) gross, COALESCE(SUM(standard_minor),0) std, COALESCE(SUM(points),0) pts FROM point_purchases WHERE status='VERIFIED'");
-    const pend = await get("SELECT COUNT(*) n FROM point_purchases WHERE status='PENDING'");
-    return { enabled: await cfg('enabled'), feeBps: await cfg('fee_bps'), verified: t.n, pendingIntents: pend.n, grossMinor: t.gross, standardIncomeMinor: t.std, pointsSold: t.pts, liabilityMinor: await engine.balance(ACCOUNT), outstandingPoints: await wallet.categoryTotal(CATEGORY) };
+    const t = await get("SELECT COUNT(*) n, COALESCE(SUM(gross_minor),0) gross, COALESCE(SUM(commission_minor),0) com, COALESCE(SUM(reward_commission_minor),0) rcom, COALESCE(SUM(edir_commission_minor),0) ecom, COALESCE(SUM(points),0) pts FROM point_purchases WHERE status='VERIFIED'");
+    const pend = await get("SELECT COUNT(*) n FROM point_purchases WHERE status='PENDING'"), r = await commissionRule();
+    return { enabled: await cfg('enabled'), commissionBps: r.params.commission_bps, ruleVersion: r.version, verified: t.n, pendingIntents: pend.n, grossMinor: t.gross, commissionMinor: t.com, rewardCommissionMinor: t.rcom, edirCommissionMinor: t.ecom, pointsSold: t.pts, liabilityMinor: await engine.balance(ACCOUNT), outstandingPoints: await wallet.categoryTotal(CATEGORY) };
   }
 
   // ---- reconciliation: chained, so other modules' checks keep running ----
@@ -125,6 +142,10 @@ async function attachPurchases(engine, wallet) {
     if (prev) await prev(chk);
     chk('Purchased points x 100 equals OBLIG_PURCHASED balance', (await wallet.categoryTotal(CATEGORY)) * 100 === (await engine.balance(ACCOUNT)), { points: await wallet.categoryTotal(CATEGORY) });
     chk('OBLIG_PURCHASED is not negative', (await engine.balance(ACCOUNT)) >= 0);
+    const sums = await get("SELECT COALESCE(SUM(reward_commission_minor),0) r, COALESCE(SUM(edir_commission_minor),0) e FROM point_purchases WHERE status='VERIFIED'");
+    chk('Purchase commission accounts equal the commissions of verified purchases', (await engine.balance(REWARD_ACC)) === sums.r && (await engine.balance(EDIR_ACC)) === sums.e, sums);
+    chk('Every verified purchase split its commission 50/50 (an odd unit to the Reward Account)', (await get("SELECT COUNT(*) c FROM point_purchases WHERE status='VERIFIED' AND reward_commission_minor - edir_commission_minor NOT IN (0,1)")).c === 0);
+    chk('Point purchases never post to Standard', (await get("SELECT COUNT(*) c FROM ledger WHERE type='POINT_PURCHASE' AND account='STANDARD'")).c === 0);
     chk('No negative purchased-point balances', (await get('SELECT COUNT(*) c FROM (SELECT member FROM wallet_ledger WHERE category=? GROUP BY member HAVING SUM(amount)<0)', CATEGORY)).c === 0);
   };
   return { configure, settings, quote, createIntent, ingest, myPurchases, adminReport, CATEGORY, ACCOUNT };

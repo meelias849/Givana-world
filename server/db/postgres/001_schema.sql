@@ -367,15 +367,20 @@ CREATE TABLE point_purchases (
   member TEXT NOT NULL REFERENCES members(member),
   idem_key TEXT NOT NULL,
   gross_minor BIGINT NOT NULL CHECK (gross_minor > 0),
-  fee_bps BIGINT NOT NULL CHECK (fee_bps >= 0 AND fee_bps < 10000),
+  commission_bps BIGINT NOT NULL CHECK (commission_bps >= 0 AND commission_bps < 10000),
+  rule_id BIGINT REFERENCES allocation_rules(id), rule_version BIGINT,
   points BIGINT NOT NULL CHECK (points > 0),
   liability_minor BIGINT NOT NULL CHECK (liability_minor > 0),
-  standard_minor BIGINT NOT NULL CHECK (standard_minor >= 0),
+  commission_minor BIGINT NOT NULL CHECK (commission_minor >= 0),
+  reward_commission_minor BIGINT NOT NULL CHECK (reward_commission_minor >= 0),
+  edir_commission_minor BIGINT NOT NULL CHECK (edir_commission_minor >= 0),
   status TEXT NOT NULL CHECK (status IN ('PENDING','VERIFIED')),
   created_ms BIGINT NOT NULL, verified_ms BIGINT,
   provider TEXT, provider_ref TEXT, wallet_entry_id BIGINT REFERENCES wallet_ledger(id),
   UNIQUE (member, idem_key), UNIQUE (provider, provider_ref),
-  CHECK (liability_minor = points * 100), CHECK (liability_minor + standard_minor = gross_minor)
+  CHECK (liability_minor = points * 100), CHECK (liability_minor + commission_minor = gross_minor),
+  CHECK (reward_commission_minor + edir_commission_minor = commission_minor),
+  CHECK (reward_commission_minor - edir_commission_minor IN (0, 1))
 );
 
 CREATE TABLE withdrawal_requests (

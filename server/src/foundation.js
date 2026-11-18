@@ -74,7 +74,9 @@ const SEED_ACCOUNTS = [
   ['OBLIG_CAMPAIGN_WALLET', 'Campaign bonus points held in participant wallets (sponsor-funded obligation)', 'SPONSOR', 'OBLIGATION', 0],
   ['SPONSOR_REFUND_PAYABLE', 'Sponsor budget refunds reserved for payment', 'SPONSOR', 'OBLIGATION', 0],
   ['SPONSOR_REFUNDED', 'Sponsor budget refunds paid', 'SPONSOR', 'PAID_OUT', 0],
-  ['OBLIG_PURCHASED', 'Purchased-points liability (never income)', 'REWARD_ACCOUNT', 'LIABILITY', 0]
+  ['OBLIG_PURCHASED', 'Purchased-points liability (never income)', 'REWARD_ACCOUNT', 'LIABILITY', 0],
+  ['PURCHASE_COMMISSION_REWARD', 'Point-purchase commission: 50% share of the Reward Account (owner decision 14-15 Nov)', 'REWARD_ACCOUNT', 'INCOME', 0],
+  ['PURCHASE_COMMISSION_EDIR', 'Point-purchase commission: 50% share of the Edir & Badge Account (owner decision 14-15 Nov)', 'EDIR_BADGE', 'INCOME', 0]
 ];
 // Owner-approved business invariants that a rule version may not violate.
 const RULE_TYPES = {
@@ -117,6 +119,7 @@ const SEED_RULES = [
   ['MONTHLY', { standard_bps: 7000, af_bps: 2500, reserve_bps: 500 }, 'approved monthly split 70 / 25 / 5', 0],
   ['REGISTRATION', { standard_bps: 9000, reserve_bps: 1000, reward_points: 10 }, 'LEGACY rule used before the 14 Nov owner decision; kept so earlier payments stay explainable', 1],
   ['POINT_VALUE', { minor_per_point: 100 }, '1 point = 1 ETB (owner approved 15 Nov)', 0],
+  ['POINT_COMMISSION', { commission_bps: 1000, reward_share_bps: 5000, edir_badge_share_bps: 5000 }, 'development default 10% (the earlier approved purchase fee); the Super Admin sets the real rate; split fixed 50/50 Reward / Edir & Badge (owner 14-15 Nov)', 0],
   ['WITHDRAWAL_FEE', { fee_bps: 500, basis: 'DEDUCTED_FROM_REQUEST' }, 'initial 5% withdrawal service fee (owner); the calculation basis is configurable and DEDUCTED_FROM_REQUEST is the development default pending owner confirmation', 0]
 ];
 
