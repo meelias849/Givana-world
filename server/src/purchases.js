@@ -119,7 +119,7 @@ async function attachPurchases(engine, wallet) {
   }
 
   // ---- reconciliation: chained, so other modules' checks keep running ----
-  engine.sinks.extraInflow = async () => (await get("SELECT COALESCE(SUM(gross_minor),0) s FROM point_purchases WHERE status='VERIFIED'")).s;
+  const prevIn = engine.sinks.extraInflow; engine.sinks.extraInflow = async () => (prevIn ? await prevIn() : 0) + (await get("SELECT COALESCE(SUM(gross_minor),0) s FROM point_purchases WHERE status='VERIFIED'")).s;   // chained: other modules add their own verified inflow
   const prev = engine.sinks.extraChecks;
   engine.sinks.extraChecks = async chk => {
     if (prev) await prev(chk);

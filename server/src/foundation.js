@@ -70,6 +70,10 @@ const SEED_ACCOUNTS = [
   ['OBLIG_REFERRAL', 'Referral bonus obligation to members (funded only from the Referral Reserve)', 'REWARD_ACCOUNT', 'OBLIGATION', 0],
   ['WITHDRAWAL_PAYABLE', 'Approved withdrawals reserved for payout (beneficiary money, never income)', 'RESTRICTED', 'OBLIGATION', 0],
   ['WITHDRAWAL_PAID', 'Withdrawals paid out to beneficiaries', 'RESTRICTED', 'PAID_OUT', 0],
+  ['OBLIG_CAMPAIGN_BONUS', 'Campaign bonuses earned and not yet directed (sponsor-funded obligation)', 'SPONSOR', 'OBLIGATION', 0],
+  ['OBLIG_CAMPAIGN_WALLET', 'Campaign bonus points held in participant wallets (sponsor-funded obligation)', 'SPONSOR', 'OBLIGATION', 0],
+  ['SPONSOR_REFUND_PAYABLE', 'Sponsor budget refunds reserved for payment', 'SPONSOR', 'OBLIGATION', 0],
+  ['SPONSOR_REFUNDED', 'Sponsor budget refunds paid', 'SPONSOR', 'PAID_OUT', 0],
   ['OBLIG_PURCHASED', 'Purchased-points liability (never income)', 'REWARD_ACCOUNT', 'LIABILITY', 0]
 ];
 // Owner-approved business invariants that a rule version may not violate.

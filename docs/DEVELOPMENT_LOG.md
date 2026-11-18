@@ -104,3 +104,23 @@
 **Known limits:** the one-time rebuild of an older `allocation_rules` table (needed only for databases created before this step) was written but not exercised by a test; no real bank integration exists, so Finance records transfers made outside the system; the payout bank account link is optional and bank-to-bank settlement belongs to a later step.
 
 **Next:** campaigns (S10a sponsor prepaid budgets, S10b challenges and direct support), then the purchased-points rebuild (S11), transfers, Network Points, reconciliation, frontend wiring and the security review.
+
+## Steps S10a and S10b: sponsor campaigns, prepaid budgets and direct beneficiary support (17 Nov 2026)
+
+**Completed and verified (209 tests pass on SQLite)**
+- S10a: sponsor funding intents and a verified-payment path (webhook routed by `kind: CAMPAIGN_BUDGET`) that books money to the sponsor's own budget ledger as a liability; provider fee and settlement recorded; any gap held for Finance; sponsor refunds (reserve on request, Finance pays with unique bank reference and reviewed evidence, or rejects and releases).
+- S10b: campaigns (draft, submitted, Admin approved or rejected, active, paused, closed) with challenges, whole-point bonuses, modes WALLET, DIRECT_ONLY or CHOICE, optional beneficiary list and dates; participant completions (one per challenge), verification by sponsor or Admin, bonus entitlement drawn only from the campaign allocation; participant choice of wallet (separate CAMPAIGN_BONUS category) or direct support (ETB held in the beneficiary's restricted ledger, a point-transfer record, wallet untouched); closing returns unused budget to the sponsor.
+- Controls: row-guarded budget (no unfunded bonus, even under concurrent verification), one entitlement per completion, one use per bonus, related-party and self-allocation checks, target cap, role checks everywhere, append-only point transfers.
+- Seven separate records exist as owner D3/D4 asked: funding, completion, entitlement (with choice), point transfer, beneficiary balance (ledger), ETB payout (withdrawal workflow), plus sponsor refund.
+- New reconcile checks: bonus obligation equals earned bonuses; campaign wallet obligation equals wallet points; each campaign allocation equals budget minus bonuses minus returned; sponsor money never in Standard or reward pools; every directed bonus has a transfer record; refund reservations equal requested refunds. The money-in check now chains several modules' verified inflow (purchases, campaigns).
+- Routes under `/campaigns/...`; the sandbox payment route and the signed webhook route accept `CAMPAIGN_BUDGET`.
+
+**Tests:** 11 new (C1 to C11) including the Abebe example from the owner end to end (sponsor funds, participant subscribes, bonus goes to Organization X, the organization withdraws it, the 5% fee is the only Givana income).
+
+**Files changed:** `src/campaigns.js` (new), `src/foundation.js` (four ledger accounts), `src/engine.js`, `src/giving.js` (campaign transfers count toward a target), `src/purchases.js` (chained inflow), `src/app.js`, `src/server.js`, `tools/lib-schema.js`, `test/campaigns.test.js` (new), `package.json`, `db/postgres/001_schema.sql` (74 tables), docs.
+
+**Not built (owner input or later steps):** campaign service fee (Q29); foreign-currency budgets; what participants may do with campaign wallet points (Q28); expiry of undirected bonuses (Q14); the bank-to-bank movement of cash into the Donation / Beneficiary Payout account (S9a settlement step); a member-facing screen (S17).
+
+**Known limit:** funds checks rely on SQLite's single writer; PostgreSQL race protection depends on S3 (blocked: no server or driver here).
+
+**Next:** S11 purchased-points rebuild (stays disabled), then transfers, Network Points, queue and streaks, settlement and reconciliation, frontend wiring and the security review.

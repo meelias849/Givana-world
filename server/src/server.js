@@ -8,6 +8,7 @@ const { attachReferrals } = require('./referrals');
 const { attachPurchases } = require('./purchases');
 const { attachBeneficiaries } = require('./beneficiaries');
 const { attachWithdrawals } = require('./withdrawals');
+const { attachCampaigns } = require('./campaigns');
 const { buildServer } = require('./app');
 const M = require('./money');
 
@@ -26,6 +27,7 @@ async function main() {
   const wallet = attachWallet(engine);
   const beneficiaries = await attachBeneficiaries(engine);   // per-beneficiary restricted donation ledgers
   const withdrawals = await attachWithdrawals(engine, { storageDir: process.env.GIVANA_STORAGE_DIR });   // withdrawal workflow; no real transfers are ever made by the software
+  const campaigns = await attachCampaigns(engine, wallet);   // sponsor prepaid budgets, challenge bonuses, direct support
   const referrals = await attachReferrals(engine, wallet, { baseUrl: process.env.GIVANA_PUBLIC_URL || '' });   // tracking on; bonuses stay off until a Super Admin activates an approved policy
   const purchases = await attachPurchases(engine, wallet);   // point purchases: OFF until a Super Admin enables them
 
@@ -35,7 +37,7 @@ async function main() {
       amountMinor: M.toMinor(body.amount), currency: body.currency, providerFeeMinor: body.providerFee == null ? undefined : M.toMinor(body.providerFee), settlementMinor: body.settlement == null ? undefined : M.toMinor(body.settlement),
       fx: body.fx ? { rate: body.fx.rate, rateTsMs: body.fx.rateTsMs, settlementEtbMinor: body.fx.settlementEtb == null ? undefined : M.toMinor(body.fx.settlementEtb), feeCurrency: body.fx.feeCurrency } : undefined, registrationComplete: body.registrationComplete, sandbox: true })
   };
-  buildServer({ engine, benefits, giving, accounts, referrals, purchases, beneficiaries, withdrawals, wallet, secret: SECRET, env: ENV, origin: process.env.GIVANA_CORS_ORIGIN || '', adapters })
+  buildServer({ engine, benefits, giving, accounts, referrals, purchases, beneficiaries, withdrawals, campaigns, wallet, secret: SECRET, env: ENV, origin: process.env.GIVANA_CORS_ORIGIN || '', adapters })
     .listen(+process.env.PORT || 8787, () => console.log('givana-finance listening', ENV));
 }
 main().catch(e => { console.error(e); process.exit(1); });

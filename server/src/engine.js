@@ -26,7 +26,7 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
   db.exec(SCHEMA);
 
   // Extension points used by the giving module (all inert unless attachGiving was called and the rule is enabled).
-  const sinks = { afReward: null, pendingAfPoints: () => 0, extraChecks: null, extraInflow: null, donationAccount: null };   // extraInflow: verified money that enters the books outside the payments table (point purchases)
+  const sinks = { afReward: null, pendingAfPoints: () => 0, extraChecks: null, extraInflow: null, donationAccount: null, extraRaised: null };   // extraInflow: verified money that enters the books outside the payments table (point purchases)
   const registrationHooks = [], verifiedHooks = [];   // account events: { member, referralCode } at registration; { member } when an email is verified
   const memberHooks = [];   // run when a NEW member row is created (e.g. Member ID assignment)
   const hooks = [];   // modules (benefits) subscribe to verified payments; they run inside the same DB transaction

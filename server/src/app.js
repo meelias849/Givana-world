@@ -4,13 +4,13 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, beneficiaries: BN, withdrawals: WD, wallet: W, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, beneficiaries: BN, withdrawals: WD, campaigns: CP, wallet: W, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   const hits = new Map();
   const limit = (key, max, windowMs) => { const now = Date.now(), a = (hits.get(key) || []).filter(t => now - t < windowMs); if (a.length >= max) throw Object.assign(new Error('too many requests'), { code: 'RATE_LIMITED' }); a.push(now); hits.set(key, a); if (hits.size > 5000) for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] > windowMs) hits.delete(k); };
   const readRaw = (req, max = 8e6) => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > max) { no(Object.assign(new Error('too large'), { code: 'BODY_TOO_LARGE' })); req.destroy(); } }); req.on('end', async () => await ok(b)); req.on('error', no); });
-  const STATUS = { BAD_POLICY: 422, SELF_APPROVAL: 403, BAD_STATE: 409, BAD_AMOUNT: 422, UNKNOWN_CATEGORY: 422, INVALID_CREDENTIALS: 401, TOO_MANY_ATTEMPTS: 429, RATE_LIMITED: 429, EMAIL_NOT_VERIFIED: 403, INVALID_TOKEN: 400, WEAK_PASSWORD: 422, BAD_EMAIL: 422, PASSWORD_INVALID: 403, ACCOUNT_DISABLED: 403, EMAIL_TAKEN: 409, BAD_MEMBER_NO: 422, SELF_LOOKUP: 422, FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 409, TARGET_REACHED: 409, RECIPIENT_NOT_ELIGIBLE: 422, FEATURE_DISABLED: 403, RATE_NOT_APPROVED: 409, ALREADY_CONFIRMED: 409, ALLOCATION_TOTAL_MISMATCH: 422, OVER_ALLOCATION: 422, RECIPIENT_REQUIRED: 422, BANK_REVIEW_REQUIRED: 409, PAYOUTS_DISABLED: 403, AMOUNT_MISMATCH: 422, ALLOCATION_ALREADY_PAID: 409, IDEMPOTENCY_CONFLICT: 409, BAD_REQUEST: 400, BAD_CONFIG: 422, BAD_RULE: 422, UNKNOWN_ACCOUNT: 500, SECOND_APPROVER_REQUIRED: 403, CHECKLIST_INCOMPLETE: 422, RELEASE_GATE_NOT_APPROVED: 403, ALREADY_APPROVED: 409, ALREADY_RESOLVED: 409, INVALID_STATE: 409, SELF_APPROVAL: 403, INSUFFICIENT_BENEFICIARY_FUNDS: 409, RECIPIENT_NOT_ELIGIBLE: 409, DUPLICATE_BANK_REFERENCE: 409, AMOUNT_MISMATCH: 422, BANK_VERIFICATION_REQUIRED: 422, DOCUMENTS_REQUIRED: 422, EVIDENCE_REQUIRED: 422, EVIDENCE_REVIEW_REQUIRED: 422, BAD_BANK_ACCOUNT: 422, BAD_FILE: 422, REASON_REQUIRED: 422 };
+  const STATUS = { BAD_POLICY: 422, SELF_APPROVAL: 403, BAD_STATE: 409, BAD_AMOUNT: 422, UNKNOWN_CATEGORY: 422, INVALID_CREDENTIALS: 401, TOO_MANY_ATTEMPTS: 429, RATE_LIMITED: 429, EMAIL_NOT_VERIFIED: 403, INVALID_TOKEN: 400, WEAK_PASSWORD: 422, BAD_EMAIL: 422, PASSWORD_INVALID: 403, ACCOUNT_DISABLED: 403, EMAIL_TAKEN: 409, BAD_MEMBER_NO: 422, SELF_LOOKUP: 422, FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 409, TARGET_REACHED: 409, RECIPIENT_NOT_ELIGIBLE: 422, FEATURE_DISABLED: 403, RATE_NOT_APPROVED: 409, ALREADY_CONFIRMED: 409, ALLOCATION_TOTAL_MISMATCH: 422, OVER_ALLOCATION: 422, RECIPIENT_REQUIRED: 422, BANK_REVIEW_REQUIRED: 409, PAYOUTS_DISABLED: 403, AMOUNT_MISMATCH: 422, ALLOCATION_ALREADY_PAID: 409, IDEMPOTENCY_CONFLICT: 409, BAD_REQUEST: 400, BAD_CONFIG: 422, BAD_RULE: 422, UNKNOWN_ACCOUNT: 500, SECOND_APPROVER_REQUIRED: 403, CHECKLIST_INCOMPLETE: 422, RELEASE_GATE_NOT_APPROVED: 403, ALREADY_APPROVED: 409, ALREADY_RESOLVED: 409, INVALID_STATE: 409, SELF_APPROVAL: 403, INSUFFICIENT_BENEFICIARY_FUNDS: 409, RECIPIENT_NOT_ELIGIBLE: 409, DUPLICATE_BANK_REFERENCE: 409, AMOUNT_MISMATCH: 422, BANK_VERIFICATION_REQUIRED: 422, DOCUMENTS_REQUIRED: 422, EVIDENCE_REQUIRED: 422, EVIDENCE_REVIEW_REQUIRED: 422, BAD_BANK_ACCOUNT: 422, BAD_FILE: 422, REASON_REQUIRED: 422, SPONSOR_BUDGET_NOT_FUNDED: 409, CAMPAIGN_BUDGET_EXHAUSTED: 409, CAMPAIGN_NOT_ACTIVE: 409, CHALLENGE_FULL: 409, ALREADY_SUBMITTED: 409, ALREADY_CHOSEN: 409, CHOICE_NOT_ALLOWED: 403, RECIPIENT_NOT_ALLOWED: 403, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 422, TARGET_REACHED: 409, CONFLICT_OF_INTEREST: 403, INSUFFICIENT_BUDGET: 409, BAD_EVENT: 400 };
   return http.createServer(async (req, res) => {
     try {
       if (req.method === 'OPTIONS') return send(res, 204, {});
@@ -27,6 +27,7 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         if (!verifyWebhook(provider, raw, req.headers['x-givana-signature'])) return send(res, 401, { error: 'BAD_SIGNATURE' });
         const ev = adapters[provider](body);
         if (ev.kind === 'POINT_PURCHASE') return PU ? send(res, 200, await PU.ingest(ev)) : send(res, 404, { error: 'NOT_FOUND' });
+        if (ev.kind === 'CAMPAIGN_BUDGET') return CP ? send(res, 200, await CP.ingestFunding(ev)) : send(res, 404, { error: 'NOT_FOUND' });
         return send(res, 200, await engine.ingestPaymentEvent(ev));
       }
       if (ACC && req.method === 'POST' && (m = /^\/auth\/(register|verify-email|login|logout|forgot-password|reset-password)$/.exec(p))) {
@@ -59,7 +60,7 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       if ((m = /^\/admin\/reverse\/(\d+)$/.exec(p)) && req.method === 'POST') return send(res, 200, await engine.reversePayment(+m[1], body.reason, actor));
       if (p === '/admin/grant' && req.method === 'POST') return send(res, 200, await engine.adminGrant(body, actor));
       if (p === '/admin/product' && req.method === 'POST') return send(res, 200, ((await engine.upsertProduct(body, actor)), { ok: true }));
-      if (p === '/sandbox/payment' && req.method === 'POST' && env !== 'production') { engine.authorize(actor, 'ADMIN'); const ev = adapters.sandbox({ ...body, status: body.status || 'SUCCEEDED' }); return send(res, 200, ev.kind === 'POINT_PURCHASE' && PU ? await PU.ingest(ev) : await engine.ingestPaymentEvent(ev)); }
+      if (p === '/sandbox/payment' && req.method === 'POST' && env !== 'production') { engine.authorize(actor, 'ADMIN'); const ev = adapters.sandbox({ ...body, status: body.status || 'SUCCEEDED' }); return send(res, 200, ev.kind === 'POINT_PURCHASE' && PU ? await PU.ingest(ev) : ev.kind === 'CAMPAIGN_BUDGET' && CP ? await CP.ingestFunding(ev) : await engine.ingestPaymentEvent(ev)); }
       // ---- Member Benefits: member side (the member id always comes from the token) ----
       if (p === '/me/benefits/overview' && req.method === 'GET') return send(res, 200, await B.overview(actor.id, actor));
       if (p === '/me/continuity' && req.method === 'GET') return send(res, 200, await B.continuitySummary(actor.id, actor));
@@ -142,6 +143,27 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         if (p === '/admin/payment-settlements' && req.method === 'GET') return send(res, 200, await engine.paymentSettlements(actor));
         if (p === '/admin/release-gates' && req.method === 'GET') return send(res, 200, await FN.releaseGates(actor));
         if (p === '/admin/release-gates/approve' && req.method === 'POST') return send(res, 200, await FN.approveReleaseGate(body.name, body.checklist, body.note, actor));
+      }
+      if (CP) {
+        const P = '/campaigns';
+        if (p === P + '/funding-intent' && req.method === 'POST') return send(res, 200, await CP.createFundingIntent(body, actor));
+        if (p === P + '/budget' && req.method === 'GET') return send(res, 200, await CP.sponsorSummary(actor));
+        if (p === P && req.method === 'GET') return send(res, 200, await CP.listCampaigns(actor));
+        if (p === P + '/create' && req.method === 'POST') return send(res, 200, await CP.createCampaign(body, actor));
+        if (p === P + '/challenge' && req.method === 'POST') return send(res, 200, await CP.addChallenge(body.campaignId, body, actor));
+        if (p === P + '/submit' && req.method === 'POST') return send(res, 200, await CP.submitCampaign(body.campaignId, actor));
+        if (p === P + '/decide' && req.method === 'POST') return send(res, 200, await CP.decideCampaign(body.campaignId, body.decision, body.note, actor));
+        if (p === P + '/activate' && req.method === 'POST') return send(res, 200, await CP.activateCampaign(body.campaignId, actor));
+        if (p === P + '/pause' && req.method === 'POST') return send(res, 200, await CP.pauseResume(body.campaignId, 'PAUSED', actor));
+        if (p === P + '/resume' && req.method === 'POST') return send(res, 200, await CP.pauseResume(body.campaignId, 'ACTIVE', actor));
+        if (p === P + '/close' && req.method === 'POST') return send(res, 200, await CP.closeCampaign(body.campaignId, actor));
+        if (p === P + '/completion' && req.method === 'POST') return send(res, 200, await CP.submitCompletion(body.challengeId, body, actor));
+        if (p === P + '/completions/pending' && req.method === 'GET') return send(res, 200, await CP.pendingCompletions(actor));
+        if (p === P + '/completions/decide' && req.method === 'POST') return send(res, 200, await CP.decideCompletion(body.completionId, body.decision, body.note, actor));
+        if (p === P + '/bonuses' && req.method === 'GET') return send(res, 200, await CP.myEntitlements(actor));
+        if (p === P + '/bonuses/choose' && req.method === 'POST') return send(res, 200, await CP.chooseBonus(body.entitlementId, body, actor));
+        if (p === P + '/refund' && req.method === 'POST') return send(res, 200, await CP.requestRefund(body, actor));
+        if (p === P + '/refund/decide' && req.method === 'POST') return send(res, 200, await CP.decideRefund(body.refundId, body, actor));
       }
       if (WD) {
         if (p === '/withdrawals/quote' && req.method === 'GET') return send(res, 200, await WD.quote(q.get('recipient'), Number(q.get('amountMinor'))));

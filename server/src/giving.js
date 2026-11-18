@@ -150,7 +150,8 @@ function attachGiving(engine, { hashKey } = {}) {
   }
   const raisedMinor = async id =>
     (await get("SELECT COALESCE(SUM(amount_minor),0) s FROM payments WHERE kind='HELP_DONATION' AND status='VERIFIED' AND case_id=?", id)).s +
-    (await get("SELECT COALESCE(SUM(etb_minor),0) s FROM giving_allocations WHERE recipient_id=? AND status IN ('OBLIGATED','PAID')", id)).s;
+    (await get("SELECT COALESCE(SUM(etb_minor),0) s FROM giving_allocations WHERE recipient_id=? AND status IN ('OBLIGATED','PAID')", id)).s +
+    (engine.sinks.extraRaised ? await engine.sinks.extraRaised(id) : 0);   // campaign bonuses directed to this recipient also count toward its target
 
   // Server-side ownership / related-party rules (never only a hidden button in the UI).
   async function relatedProblem(member, rec) {
