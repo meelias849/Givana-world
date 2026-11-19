@@ -140,7 +140,7 @@ async function attachPurchases(engine, wallet) {
   const prev = engine.sinks.extraChecks;
   engine.sinks.extraChecks = async chk => {
     if (prev) await prev(chk);
-    chk('Purchased points x 100 equals OBLIG_PURCHASED balance', (await wallet.categoryTotal(CATEGORY)) * 100 === (await engine.balance(ACCOUNT)), { points: await wallet.categoryTotal(CATEGORY) });
+    chk('Purchased points (members + platform-held fees) x 100 equals OBLIG_PURCHASED balance', ((await wallet.categoryTotal(CATEGORY)) + (await wallet.holdingTotal(CATEGORY))) * 100 === (await engine.balance(ACCOUNT)), { points: await wallet.categoryTotal(CATEGORY), held: await wallet.holdingTotal(CATEGORY) });
     chk('OBLIG_PURCHASED is not negative', (await engine.balance(ACCOUNT)) >= 0);
     const sums = await get("SELECT COALESCE(SUM(reward_commission_minor),0) r, COALESCE(SUM(edir_commission_minor),0) e FROM point_purchases WHERE status='VERIFIED'");
     chk('Purchase commission accounts equal the commissions of verified purchases', (await engine.balance(REWARD_ACC)) === sums.r && (await engine.balance(EDIR_ACC)) === sums.e, sums);

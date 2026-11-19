@@ -6,6 +6,7 @@ const { attachAccounts } = require('./accounts');
 const { attachWallet } = require('./wallet');
 const { attachReferrals } = require('./referrals');
 const { attachPurchases } = require('./purchases');
+const { attachTransfers } = require('./transfers');
 const { attachBeneficiaries } = require('./beneficiaries');
 const { attachWithdrawals } = require('./withdrawals');
 const { attachCampaigns } = require('./campaigns');
@@ -30,6 +31,7 @@ async function main() {
   const campaigns = await attachCampaigns(engine, wallet);   // sponsor prepaid budgets, challenge bonuses, direct support
   const referrals = await attachReferrals(engine, wallet, { baseUrl: process.env.GIVANA_PUBLIC_URL || '' });   // tracking on; bonuses stay off until a Super Admin activates an approved policy
   const purchases = await attachPurchases(engine, wallet);   // point purchases: OFF until a Super Admin enables them
+  const transfers = await attachTransfers(engine, wallet, accounts);   // member-to-member transfers of purchased points: OFF until a Super Admin enables them
 
   // Provider adapter: turn a verified provider payload into the engine's neutral event. Add Chapa/Telebirr/Stripe/PayPal here with their official verification.
   const adapters = {
@@ -37,7 +39,7 @@ async function main() {
       amountMinor: M.toMinor(body.amount), currency: body.currency, providerFeeMinor: body.providerFee == null ? undefined : M.toMinor(body.providerFee), settlementMinor: body.settlement == null ? undefined : M.toMinor(body.settlement),
       fx: body.fx ? { rate: body.fx.rate, rateTsMs: body.fx.rateTsMs, settlementEtbMinor: body.fx.settlementEtb == null ? undefined : M.toMinor(body.fx.settlementEtb), feeCurrency: body.fx.feeCurrency } : undefined, registrationComplete: body.registrationComplete, sandbox: true })
   };
-  buildServer({ engine, benefits, giving, accounts, referrals, purchases, beneficiaries, withdrawals, campaigns, wallet, secret: SECRET, env: ENV, origin: process.env.GIVANA_CORS_ORIGIN || '', adapters })
+  buildServer({ engine, benefits, giving, accounts, referrals, purchases, transfers, beneficiaries, withdrawals, campaigns, wallet, secret: SECRET, env: ENV, origin: process.env.GIVANA_CORS_ORIGIN || '', adapters })
     .listen(+process.env.PORT || 8787, () => console.log('givana-finance listening', ENV));
 }
 main().catch(e => { console.error(e); process.exit(1); });

@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS finance_transactions (
 CREATE INDEX IF NOT EXISTS ix_ledger_event ON ledger(event);
 CREATE TABLE IF NOT EXISTS allocation_rules (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  rule_type TEXT NOT NULL CHECK (rule_type IN ('REGISTRATION','MONTHLY','POINT_COMMISSION','REFERRAL','CAMPAIGN_FEE','POINT_VALUE','WITHDRAWAL_FEE')),
+  rule_type TEXT NOT NULL CHECK (rule_type IN ('REGISTRATION','MONTHLY','POINT_COMMISSION','REFERRAL','CAMPAIGN_FEE','POINT_VALUE','WITHDRAWAL_FEE','TRANSFER_FEE')),
   version INTEGER NOT NULL, params TEXT NOT NULL, effective_from_ms INTEGER NOT NULL,
   proposed_by TEXT NOT NULL, reason TEXT, created_ms INTEGER NOT NULL, legacy INTEGER NOT NULL DEFAULT 0,
   UNIQUE (rule_type, version)
@@ -92,6 +92,7 @@ const RULE_TYPES = {
     if (!['HOLD', 'REJECT'].includes(p.shortfall_policy)) throw M.err('BAD_RULE', 'shortfall_policy must be HOLD or REJECT');
   },
   CAMPAIGN_FEE: p => { intIn(p, 'fee_bps', 0, 10000); },   // a service fee, always separate from the prepaid budget
+  TRANSFER_FEE: p => { intIn(p, 'fee_bps', 0, 9999); intIn(p, 'min_points', 1, 1000000); },   // fee is rounded UP to a whole point and taken from what the recipient receives
   WITHDRAWAL_FEE: p => { intIn(p, 'fee_bps', 0, 9999); if (!['DEDUCTED_FROM_REQUEST', 'ADDED_TO_REQUEST'].includes(p.basis)) throw M.err('BAD_RULE', 'basis must be DEDUCTED_FROM_REQUEST or ADDED_TO_REQUEST'); },
   POINT_VALUE: p => { if (p.minor_per_point !== 100) throw M.err('BAD_RULE', '1 point = 1 ETB (100 minor units) is the approved conversion'); }
 };
@@ -120,13 +121,14 @@ const SEED_RULES = [
   ['REGISTRATION', { standard_bps: 9000, reserve_bps: 1000, reward_points: 10 }, 'LEGACY rule used before the 14 Nov owner decision; kept so earlier payments stay explainable', 1],
   ['POINT_VALUE', { minor_per_point: 100 }, '1 point = 1 ETB (owner approved 15 Nov)', 0],
   ['POINT_COMMISSION', { commission_bps: 1000, reward_share_bps: 5000, edir_badge_share_bps: 5000 }, 'development default 10% (the earlier approved purchase fee); the Super Admin sets the real rate; split fixed 50/50 Reward / Edir & Badge (owner 14-15 Nov)', 0],
-  ['WITHDRAWAL_FEE', { fee_bps: 500, basis: 'DEDUCTED_FROM_REQUEST' }, 'initial 5% withdrawal service fee (owner); the calculation basis is configurable and DEDUCTED_FROM_REQUEST is the development default pending owner confirmation', 0]
+  ['WITHDRAWAL_FEE', { fee_bps: 500, basis: 'DEDUCTED_FROM_REQUEST' }, 'initial 5% withdrawal service fee (owner); the calculation basis is configurable and DEDUCTED_FROM_REQUEST is the development default pending owner confirmation', 0],
+  ['TRANSFER_FEE', { fee_bps: 500, min_points: 20 }, 'owner approved: 5% transfer fee rounded up, minimum 20 points; the fee is deducted from the recipient (master spec 13 Nov)', 0]
 ];
 
 async function makeFoundation({ get, all, run, tx, err, clock, audit, authorize, actorId, cfg, db }) {
-  // Older databases created the rule table before WITHDRAWAL_FEE existed; rebuild it once, keeping every row and id (SQLite cannot alter a CHECK).
+  // Older databases created the rule table before TRANSFER_FEE existed; rebuild it once, keeping every row and id (SQLite cannot alter a CHECK).
   const old = await get("SELECT sql FROM sqlite_master WHERE type='table' AND name='allocation_rules'");
-  if (old && !old.sql.includes('WITHDRAWAL_FEE')) {
+  if (old && !old.sql.includes('TRANSFER_FEE')) {
     db.exec('PRAGMA foreign_keys=OFF'); db.exec('DROP TRIGGER IF EXISTS rules_no_update'); db.exec('DROP TRIGGER IF EXISTS rules_no_delete'); db.exec('ALTER TABLE allocation_rules RENAME TO allocation_rules_old');
     db.exec(SCHEMA.match(/CREATE TABLE IF NOT EXISTS allocation_rules \([\s\S]*?\n\);/)[0]); db.exec('INSERT INTO allocation_rules SELECT * FROM allocation_rules_old'); db.exec('DROP TABLE allocation_rules_old'); db.exec('PRAGMA foreign_keys=ON');
   }
