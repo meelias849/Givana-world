@@ -125,6 +125,7 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
   // The ONLY way money enters the books. `status` must come from backend verification (webhook signature / provider API),
   // never from the browser. Anything not SUCCEEDED allocates nothing and issues nothing.
   async function ingestPaymentEvent(e) {
+    if (e && e.sandbox && env === 'production') throw err('SANDBOX_NOT_ALLOWED', 'sandbox payments are refused in production');
     if (!e || !e.provider || !e.providerRef) throw err('BAD_EVENT');
     if (e.status !== 'SUCCEEDED') return await rejectEvent(e, 'NOT_SUCCEEDED');
     if (!['REGISTRATION', 'MONTHLY', 'SPONSOR', 'SUPPORT', 'HELP_DONATION'].includes(e.kind)) return await rejectEvent(e, 'BAD_KIND');

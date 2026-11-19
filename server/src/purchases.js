@@ -105,6 +105,7 @@ async function attachPurchases(engine, wallet) {
     await audit(SYS, 'PURCHASE_EVENT_REJECTED', e.intentRef || null, { reason, provider: e.provider, providerRef: e.providerRef }); return { credited: false, reason };
   };
   async function ingest(e) {
+    if (e && e.sandbox && engine.env === 'production') throw err('SANDBOX_NOT_ALLOWED', 'sandbox payments are refused in production');
     if (!e || !e.provider || !e.providerRef) throw err('BAD_EVENT');
     if (e.status !== 'SUCCEEDED') return await reject(e, 'NOT_SUCCEEDED');
     if (e.currency !== 'ETB') return await reject(e, 'CURRENCY_NOT_SUPPORTED');

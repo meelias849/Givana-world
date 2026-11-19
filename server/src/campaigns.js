@@ -90,6 +90,7 @@ async function attachCampaigns(engine, wallet) {
   }
   // Called only from the signature-checked webhook. Money enters the books only for a verified, matching ETB payment; any gap is held for Finance.
   async function ingestFunding(e) {
+    if (e && e.sandbox && engine.env === 'production') throw err('SANDBOX_NOT_ALLOWED', 'sandbox payments are refused in production');
     if (!e || !e.provider || !e.providerRef) throw err('BAD_EVENT');
     const rej = async reason => { await run('INSERT INTO payment_events_rejected(ts_ms,provider,provider_ref,status,reason) VALUES (?,?,?,?,?)', clock(), e.provider, e.providerRef, e.status || null, 'CAMPAIGN_BUDGET:' + reason); return { credited: false, reason }; };
     if (e.status !== 'SUCCEEDED') return await rej('NOT_SUCCEEDED');

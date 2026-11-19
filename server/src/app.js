@@ -7,6 +7,9 @@ const M = require('./money');
 function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, beneficiaries: BN, withdrawals: WD, campaigns: CP, wallet: W, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
+  // Behind a load balancer every request arrives from the proxy's address, so the per-IP limits would hit everyone at once. With GIVANA_TRUST_PROXY=1 the
+  // address the proxy appended (the right-most X-Forwarded-For entry) is used; it is off by default because anyone can send that header when there is no proxy.
+  const clientIp = req => { if (process.env.GIVANA_TRUST_PROXY === '1') { const x = String(req.headers['x-forwarded-for'] || '').split(',').map(v => v.trim()).filter(Boolean); if (x.length) return x[x.length - 1]; } return req.socket.remoteAddress || '?'; };
   const hits = new Map();
   const limit = (key, max, windowMs) => { const now = Date.now(), a = (hits.get(key) || []).filter(t => now - t < windowMs); if (a.length >= max) throw Object.assign(new Error('too many requests'), { code: 'RATE_LIMITED' }); a.push(now); hits.set(key, a); if (hits.size > 5000) for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] > windowMs) hits.delete(k); };
   const readRaw = (req, max = 8e6) => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > max) { no(Object.assign(new Error('too large'), { code: 'BODY_TOO_LARGE' })); req.destroy(); } }); req.on('end', async () => await ok(b)); req.on('error', no); });
@@ -16,7 +19,8 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       if (req.method === 'OPTIONS') return send(res, 204, {});
       const url = new URL(req.url, 'http://x'), p = url.pathname, q = url.searchParams;
       const bearer = (req.headers.authorization || '').replace(/^Bearer /, '');
-      const actor = verifyToken(bearer, secret) || (ACC ? await ACC.sessionActor(bearer) : null);
+      const legacyOk = env !== 'production' || process.env.GIVANA_ALLOW_LEGACY_TOKENS === '1';   // hand-minted tokens (tools/mint-token.js) are a sandbox aid; production uses real sessions
+      const actor = (legacyOk ? verifyToken(bearer, secret) : null) || (ACC ? await ACC.sessionActor(bearer) : null);
       const raw = req.method === 'POST' ? await readRaw(req) : '';
       let body = {}; try { body = raw ? JSON.parse(raw) : {}; } catch { return send(res, 400, { error: 'BAD_JSON' }); }
       let m;
@@ -31,7 +35,7 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         return send(res, 200, await engine.ingestPaymentEvent(ev));
       }
       if (ACC && req.method === 'POST' && (m = /^\/auth\/(register|verify-email|login|logout|forgot-password|reset-password)$/.exec(p))) {
-        const ip = req.socket.remoteAddress || '?'; limit('auth:' + ip, 30, 60e3);
+        const ip = clientIp(req); limit('auth:' + ip, 30, 60e3);
         if (m[1] === 'login') { limit('login:' + String(body.email || '').toLowerCase(), 10, 10 * 60e3); return send(res, 200, await ACC.login(body)); }
         if (m[1] === 'register') { limit('reg:' + ip, 10, 3600e3); return send(res, 200, await ACC.register(body)); }
         if (m[1] === 'forgot-password') { limit('fp:' + String(body.email || '').toLowerCase(), 5, 3600e3); return send(res, 200, await ACC.forgotPassword(body)); }
@@ -213,8 +217,11 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       }
       send(res, 404, { error: 'NOT_FOUND' });
     } catch (e) {
-      const status = e.code ? (STATUS[e.code] || 400) : 500;
-      send(res, status, { error: e.code || 'INTERNAL', message: e.code ? e.message : 'internal error', ...(e.reasons ? { reasons: e.reasons } : {}) });
+      // Only errors the application raised on purpose (or the transport codes mapped above) reach the client; anything else (database, runtime) is logged here and answered with a bare 500.
+      const known = e.isAppError || (e.code && STATUS[e.code] !== undefined);
+      if (!known) console.error('INTERNAL', req.method, req.url && req.url.split('?')[0], e && e.stack || e);
+      const status = known ? (STATUS[e.code] || 400) : 500;
+      send(res, status, { error: known ? e.code : 'INTERNAL', message: known ? e.message : 'internal error', ...(known && e.reasons ? { reasons: e.reasons } : {}) });
       if (!e.code) console.error(e);
     }
   });

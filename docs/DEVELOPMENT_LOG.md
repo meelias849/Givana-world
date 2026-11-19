@@ -124,3 +124,8 @@
 **Known limit:** funds checks rely on SQLite's single writer; PostgreSQL race protection depends on S3 (blocked: no server or driver here).
 
 **Next:** S11 purchased-points rebuild (stays disabled), then transfers, Network Points, queue and streaks, settlement and reconciliation, frontend wiring and the security review.
+
+## S12 and security pass 1 (19 Nov 2026)
+**S11** purchased points rebuilt (tag `phaseG-s11-v1`): commission from the versioned `POINT_COMMISSION` rule, split 50/50 Reward / Edir & Badge (odd unit to Reward), liability kept separate, nothing to Standard, still disabled. **S12** transfers by 8-digit Member ID (tag `phaseH-s12-v1`): `TRANSFER_FEE` rule 5% rounded up and deducted from the recipient, minimum 20, password re-confirmation, fee held in the Network Point Monthly Income account, disabled by default. **Security pass 1** (tag `phaseI-sec1-v1`): see `docs/SECURITY_REVIEW.md`.
+**Skipped for now:** Network Points, queue and streaks: the repository and the specs available in this chat do not define their rules, and no rules are invented. Needed: the Network Points earning/spending rules and the streak rules.
+**Next:** settlement and reconciliation, frontend wiring, final security review.

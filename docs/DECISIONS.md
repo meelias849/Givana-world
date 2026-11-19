@@ -45,3 +45,5 @@ Priority order used for every decision: (1) latest explicit owner decision, (2) 
 
 ## Open items still waiting for the relevant step (defaults to be chosen then, with reasons recorded)
 Settlement of cash between bank accounts (Q25), rounding of non-whole purchase nets (Q26), other splits' odd cents (Q24), campaign wallet permitted uses (Q28), campaign fee and refund rule (Q29), giving payout source (Q30), reward weights (Q15), continuity counter (Q16), donor reward points (Q18/Q3b), payment methods (Q19), withdrawal fee base and transfer fee (Q23).
+| DEC-0S1 | 19 Nov | DEV | Sandbox payments and hand-minted tokens are refused in production; unexpected errors are never described to clients. | Closes the findings in docs/SECURITY_REVIEW.md. |
+| DEC-0S2 | 19 Nov | DEV | A sub-1-ETB remainder that cannot buy a whole point joins the purchase commission; transfer fee is rounded up and deducted from the recipient. | Least invented behaviour; flagged for owner confirmation. |

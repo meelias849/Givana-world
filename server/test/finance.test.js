@@ -218,8 +218,10 @@ test('tokens and webhook signatures', () => {
 });
 test('production refuses to allocate until the accounting policy is approved', async () => {
   const e = await make(JAN, { env: 'production' });
-  await rejectsWith(async () => await pay(e, 'MONTHLY', 'a', 100), 'POLICY_NOT_APPROVED');
-  await e.approvePolicy('Finance Director', SUPER); assert.equal((await pay(e, 'MONTHLY', 'a', 100)).allocated, true);
+  const real = { provider: 'CHAPA', sandbox: false };   // a real provider's event: sandbox payments are refused outright in production
+  await rejectsWith(async () => await pay(e, 'MONTHLY', 'a', 100, real), 'POLICY_NOT_APPROVED');
+  await rejectsWith(async () => await pay(e, 'MONTHLY', 'a', 100), 'SANDBOX_NOT_ALLOWED');
+  await e.approvePolicy('Finance Director', SUPER); assert.equal((await pay(e, 'MONTHLY', 'a', 100, real)).allocated, true);
 });
 
 // ---------- help-request donations ----------

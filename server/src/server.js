@@ -34,7 +34,7 @@ async function main() {
   const transfers = await attachTransfers(engine, wallet, accounts);   // member-to-member transfers of purchased points: OFF until a Super Admin enables them
 
   // Provider adapter: turn a verified provider payload into the engine's neutral event. Add Chapa/Telebirr/Stripe/PayPal here with their official verification.
-  const adapters = {
+  const adapters = ENV === 'production' ? {} : {   // the sandbox provider does not exist in production; real providers are added here with their own verification
     sandbox: body => ({ provider: 'SANDBOX', providerRef: body.ref, status: body.status, kind: body.kind, intentRef: body.intentRef, member: body.member, caseId: body.caseId,
       amountMinor: M.toMinor(body.amount), currency: body.currency, providerFeeMinor: body.providerFee == null ? undefined : M.toMinor(body.providerFee), settlementMinor: body.settlement == null ? undefined : M.toMinor(body.settlement),
       fx: body.fx ? { rate: body.fx.rate, rateTsMs: body.fx.rateTsMs, settlementEtbMinor: body.fx.settlementEtb == null ? undefined : M.toMinor(body.fx.settlementEtb), feeCurrency: body.fx.feeCurrency } : undefined, registrationComplete: body.registrationComplete, sandbox: true })

@@ -1,7 +1,7 @@
 'use strict';
 // All authoritative money is INTEGER MINOR UNITS (1 ETB = 100 cents). No floating point.
 const MINOR = 100n;
-const err = (code, msg) => Object.assign(new Error(msg || code), { code });
+const err = (code, msg) => Object.assign(new Error(msg || code), { code, isAppError: true });
 
 // "100", "100.5", "100.50" -> 10000 / 10050. Rejects anything else (no floats, no exponents).
 function toMinor(v) {

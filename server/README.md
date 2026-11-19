@@ -188,3 +188,6 @@ Super Admin switches it on with `POST /admin/purchases/settings {enabled}`; the 
 
 ## Versioned rules and finance foundation (Phase A)
 Registration, monthly split, commission, referral and point value are **versioned rules** (`allocation_rules`), proposed and approved by a Super Admin with a reason, effective from a future time, never edited in place. Each payment uses the rule in force when it was verified. Routes: `GET /admin/rules`, `POST /admin/rules/propose`, `POST /admin/rules/approve`, `GET /admin/finance/accounts`, `GET|POST /admin/finance/bank-accounts`, `GET /admin/release-gates`. Every ledger account is registered, non-negative accounts cannot be overdrawn, every posting has an immutable header, and production refuses to enable purchased points or giving payouts until a release checklist is approved.
+
+## Security settings (production)
+`GIVANA_ALLOW_LEGACY_TOKENS=1` re-enables hand-minted tokens (not recommended); `GIVANA_TRUST_PROXY=1` takes the client address from the right-most `X-Forwarded-For` entry when the server sits behind exactly one trusted proxy. The sandbox provider is not registered in production. See `docs/SECURITY_REVIEW.md`.
