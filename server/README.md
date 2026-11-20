@@ -198,3 +198,6 @@ The software holds no bank credentials and moves no real money. **Finance** ente
 - `POST /admin/bank-movements {fromBank, toBank, amount, bankReference, idemKey}` (Finance) records cash moved between bank accounts (for example Collection to Donation payout); `POST /admin/bank-movements/:id/confirm|reject {note}` by a different Admin. Movements post nothing to the ledger.
 - `GET /admin/settlement/position`: per bank, what its home-banked ledger accounts should hold versus the latest statement plus confirmed movements since: the worklist for the next movement. Money in accounts with no home bank is reported as unassigned, never dropped.
 Assumptions to confirm: PAID_OUT accounts are treated as money that has left the banks; provider payments not yet settled into the bank show up as a difference until Finance explains them; all statements are entered together.
+
+## Web screens added in S17 (part 1)
+`web/givana.html` shows a Points and transfers panel on the wallet tab and a Bank settlement panel on the admin tab. They use the server address and token the page already asks for. `test/frontend.test.js` runs the shipped screen code against the real server. English only for now; no real browser testing yet.

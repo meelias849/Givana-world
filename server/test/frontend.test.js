@@ -1,0 +1,85 @@
+'use strict';
+// Runs the S17 screen code exactly as shipped in web/givana.html (extracted between its markers) against the REAL server over HTTP.
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path'), vm = require('vm');
+const { createEngine } = require('../src/engine'), { attachBenefits } = require('../src/benefits'), { attachAccounts } = require('../src/accounts');
+const { attachWallet } = require('../src/wallet'), { attachPurchases } = require('../src/purchases'), { attachTransfers } = require('../src/transfers'), { attachBankRecon } = require('../src/bankrecon');
+const { buildServer } = require('../src/app'), { signToken } = require('../src/auth');
+const HTML = fs.readFileSync(path.join(__dirname, '../../web/givana.html'), 'utf8');
+const SUP = { role: 'SUPER_ADMIN', id: 'sup1' }, PW = 'correct horse 7';
+const between = (a, b) => { const i = HTML.indexOf(a), j = HTML.indexOf(b, i); assert.ok(i > 0 && j > i, a); return HTML.slice(i, j); };
+const BNAPI = HTML.slice(HTML.indexOf('async function bnApi('), HTML.indexOf('const bnFile='));
+const S17 = between('/* ===== S17:', '/* ===== end S17 ===== */').replace(/\{const _w2=wallet;[^\n]*\n/, '').replace(/\{const _a2=admin;[^\n]*\n/, '');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function boot() {
+  let t = Date.UTC(2026, 0, 10, 9); const e = await createEngine({ clock: () => t });
+  const b = await attachBenefits(e, {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true }), w = attachWallet(e), pu = await attachPurchases(e, w), tr = await attachTransfers(e, w, a), br = await attachBankRecon(e);
+  const srv = buildServer({ engine: e, benefits: b, accounts: a, purchases: pu, transfers: tr, bankRecon: br, wallet: w, secret: 'sec', env: 'sandbox', adapters: {} }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const url = 'http://127.0.0.1:' + srv.address().port;
+  const signup = async email => { const x = await a.register({ email, password: PW }); await a.verifyEmail(x.devToken); const l = await a.login({ email, password: PW }); return { token: l.token, id: (await e.get('SELECT member FROM users WHERE email=?', email)).member }; };
+  const screen = (token, extra = {}) => { const ctx = { FIN: { url, token }, esc, fetch, crypto: require('crypto').webcrypto, Date, Number, String, encodeURIComponent, $: () => null, document: {}, tab: 'wallet', ...extra }; vm.createContext(ctx); vm.runInContext(BNAPI + '\n' + S17 + '\nthis.PT=PT;this.BK=BK;this.s17Err=s17Err;', ctx); return ctx; };
+  return { e, a, pu, tr, br, srv, url, signup, screen, adv: ms => { t += ms; }, now: () => t, F: e.foundation };
+}
+const fund = async (e, pu, member, amount, n) => { const i = await pu.createIntent({ member, amount, idemKey: 'fund-' + n + '-0000' }); await pu.ingest({ provider: 'SANDBOX', providerRef: 'fp' + n, status: 'SUCCEEDED', currency: 'ETB', amountMinor: i.grossMinor, intentRef: i.ref, sandbox: true }); };
+
+test('F1. the member screens work end to end against the real server: Member ID, balances, purchase quote, transfer, history', async () => {
+  const { e, pu, tr, srv, signup, screen } = await boot();
+  try {
+    const a = await signup('a@example.com'), b = await signup('b@example.com'); await pu.configure({ enabled: true }, SUP); await fund(e, pu, a.id, '100', 1);   // 90 points
+    const A = screen(a.token), B = screen(b.token);
+    const d = await A.s17Load(); assert.match(d.no, /^\d{8}$/); assert.deepEqual(d.bal.map(x => [x.category, x.points]), [['PURCHASED', 90]]);
+    A.PT.amount = '100'; await A.s17Quote(); assert.equal(A.PT.quote.points, 90); assert.equal(A.PT.quote.enabled, true);
+    Object.assign(A.PT, d); let html = A.s17MemberHtml(); assert.ok(html.includes(d.no) && html.includes('PURCHASED') && html.includes('90 points') && html.includes('Start purchase') && html.includes('90 points') && html.includes('10.00 ETB'));
+    await A.s17Buy(); assert.match(A.PT.intent.ref, /^PP-/); assert.equal(A.PT.key, null);
+    const bd = await B.s17Load(); await tr.configure({ enabled: true }, SUP);
+    A.PT.to = bd.no; A.PT.pts = '50'; await A.s17Fee(); assert.deepEqual([A.PT.tq.feePoints, A.PT.tq.receivedPoints], [3, 47]);
+    await A.s17Send('wrong password 1'); assert.equal(A.PT.ok, false); assert.equal(A.PT.msg, 'Your password was not accepted.'); assert.ok(A.PT.key, 'the same attempt key is kept for a retry');
+    const key = A.PT.key; await A.s17Send(PW); assert.equal(A.PT.ok, true); assert.match(A.PT.msg, /Sent 50 points to Member ID \d{8}\. They received 47; the fee was 3\./); assert.notEqual(A.PT.key, key);
+    Object.assign(A.PT, await A.s17Load()); html = A.s17MemberHtml(); assert.ok(html.includes('40 points') && html.includes('Sent 50 points to Member ID ' + bd.no));
+    Object.assign(B.PT, await B.s17Load()); html = B.s17MemberHtml(); assert.ok(html.includes('47 points') && html.includes('Received 47 points from Member ID ' + d.no) && !html.includes('fee'.concat(' 3')));
+    await A.s17Send(PW); assert.equal(A.PT.ok, false);   // a new request with 0 points left in the field: refused, nothing moves
+  } finally { srv.close(); }
+});
+test('F2. friendly messages when a feature is off or input is wrong; nothing is sent twice while a request is running', async () => {
+  const { e, pu, tr, srv, signup, screen } = await boot();
+  try {
+    const a = await signup('a@example.com'), b = await signup('b@example.com'), A = screen(a.token), bd = await screen(b.token).s17Load();
+    A.PT.amount = '100'; await A.s17Quote(); assert.equal(A.PT.quote.enabled, false); Object.assign(A.PT, await A.s17Load()); assert.ok(A.s17MemberHtml().includes('Point purchases are not available yet.') && !A.s17MemberHtml().includes('Start purchase'));
+    await A.s17Buy(); assert.equal(A.PT.msg, 'This is not available yet.');
+    A.PT.to = bd.no; A.PT.pts = '50'; await A.s17Fee(); assert.equal(A.PT.tq.enabled, false); assert.ok(/disabled/.test(A.s17MemberHtml().match(/id="ptssend"[^>]*>/)[0]));
+    await A.s17Send(PW); assert.equal(A.PT.msg, 'This is not available yet.');
+    await tr.configure({ enabled: true }, SUP); A.PT.pts = '5'; await A.s17Fee(); assert.match(A.PT.msg, /minimum/i); A.PT.pts = '30'; A.PT.to = '1234'; await A.s17Send(PW); assert.equal(A.PT.msg, 'A Member ID is exactly 8 digits.');
+    A.PT.to = bd.no; await A.s17Send(PW); assert.equal(A.PT.msg, 'You do not have enough points.');
+    A.PT.sending = true; A.PT.msg = 'x'; await A.s17Send(PW); assert.equal(A.PT.msg, 'x');   // a second click while one is running does nothing
+  } finally { srv.close(); }
+});
+test('F3. the bank screens work end to end: statements, difference, resolve by a different Admin, movement and confirmation', async () => {
+  const { e, pu, br, srv, signup, screen, F, adv, now } = await boot();
+  try {
+    await F.createBankAccount({ code: 'COLLECTION_1', label: 'Collection', type: 'COLLECTION', bankName: 'Bank A', last4: '1111' }, SUP); await F.createBankAccount({ code: 'PAYOUT_1', label: 'Donation payout', type: 'DONATION_PAYOUT', bankName: 'Bank B', last4: '2222' }, SUP);
+    const m = await signup('m@example.com'); await pu.configure({ enabled: true }, SUP); await fund(e, pu, m.id, '100', 2); adv(5000);
+    const fin = screen(signToken({ role: 'FINANCE', sub: 'fin1' }, 'sec'), { tab: 'admin' }), adm = screen(signToken({ role: 'ADMIN', sub: 'adm1' }, 'sec'), { tab: 'admin' });
+    Object.assign(fin.BK, await fin.s17BankLoad()); assert.ok(fin.s17BankHtml().includes('COLLECTION_1') && fin.s17BankHtml().includes('Record statements') && fin.s17BankHtml().includes('100.00 ETB'));
+    const iso = new Date(now()).toISOString().slice(0, 16).replace('T', ' ');
+    const r = await fin.s17BankStatements(iso, [{ bank: 'COLLECTION_1', balance: '90', reference: 'STMT-A-1' }, { bank: 'PAYOUT_1', balance: '0', reference: 'STMT-B-1' }], 'test');
+    assert.equal(r.status, 'OPEN'); assert.equal(r.difference_minor, -1000); assert.equal(fin.BK.keyR, null);
+    await assert.rejects(fin.s17BankStatements('not a time', [], ''), /YYYY-MM-DD/);
+    Object.assign(adm.BK, await adm.s17BankLoad()); assert.ok(adm.s17BankHtml().includes('data-bres="' + r.id + '"'));
+    await assert.rejects(adm.bnApi(`/admin/bank-reconciliations/${r.id}/resolve`, { method: 'POST', body: { note: 'short' } }), e2 => e2.code === 'BAD_REQUEST');
+    await adm.bnApi(`/admin/bank-reconciliations/${r.id}/resolve`, { method: 'POST', body: { note: 'Bank charge of 10.00 shown on the 9 Jan statement' } });
+    const mv = await fin.s17BankMove({ fromBank: 'COLLECTION_1', toBank: 'PAYOUT_1', amount: '25', bankReference: 'TRF-77' }); assert.equal(mv.status, 'RECORDED');
+    await assert.rejects(fin.bnApi(`/admin/bank-movements/${mv.id}/confirm`, { method: 'POST', body: { note: 'self confirm attempt' } }), e2 => e2.code === 'FORBIDDEN' || e2.code === 'SELF_APPROVAL');
+    await adm.bnApi(`/admin/bank-movements/${mv.id}/confirm`, { method: 'POST', body: { note: 'seen on both statements' } });
+    Object.assign(adm.BK, await adm.s17BankLoad()); const html = adm.s17BankHtml(); assert.ok(html.includes('RESOLVED') && html.includes('CONFIRMED') && html.includes('TRF-77'));
+    assert.equal(adm.s17Err({ code: 'SELF_APPROVAL' }), 'A different person must do this step.'); assert.equal((await e.reconcile({ role: 'ADMIN', id: 'adm1' })).ok, true);
+  } finally { srv.close(); }
+});
+test('F4. everything shown comes back escaped: a hostile name or reference cannot inject markup', async () => {
+  const { srv, screen } = await boot();
+  try {
+    const A = screen('x'); A.PT.no = '<img src=x onerror=alert(1)>'; A.PT.bal = [{ category: '<script>1</script>', points: 5 }]; A.PT.hist = [{ direction: 'SENT', createdMs: 1, points: 1, recipientMemberNo: '"><b>', feePoints: 0, receivedPoints: 1 }];
+    A.PT.msg = '<i>msg</i>'; const h = A.s17MemberHtml(); assert.equal(/<img|<script|<b>|<i>/.test(h.replace(/<b[ >]|<b>\d/g, '')), false, h.slice(0, 400));
+    A.BK.pos = { asOfMs: 1, heldTotalMinor: 0, unassignedEntitlementMinor: 0, lastReconciliation: null, banks: [{ bank: '<u>X</u>', label: '<s>', entitledMinor: 0, lastStatementMinor: null, movementsSinceMinor: 0, dueMinor: null }] }; A.BK.recs = []; A.BK.mvs = [{ id: 1, ref: '<q>', from_bank: 'A', to_bank: 'B', amount_minor: 1, bank_reference: '<em>', status: 'RECORDED' }];
+    const k = A.s17BankHtml(); assert.equal(/<u>|<s>|<q>|<em>/.test(k), false);
+  } finally { srv.close(); }
+});

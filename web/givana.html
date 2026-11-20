@@ -1815,6 +1815,98 @@ async function givOpen(id,keep){
   catch(e){GV.msg=e.message;$("gvgo").disabled=false;$("gvmsg").textContent=e.message}};
 }
 {const _w=wallet;wallet=function(){_w();givingPanel()}}
+/* ===== S17: points wallet, purchase quote, transfers (member) and bank reconciliation (Finance / Admin). Server-side only: this app never calculates or decides money; it shows what the server returns. ===== */
+const s17Etb=m=>(Number(m)/100).toFixed(2);
+const s17Utc=ms=>new Date(ms).toISOString().slice(0,16).replace("T"," ")+" UTC";
+const s17Key=()=>(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random()).replace(/[^\w-]/g,"");
+const s17Err=e=>({FEATURE_DISABLED:"This is not available yet.",INSUFFICIENT_POINTS:"You do not have enough points.",BELOW_MINIMUM:e.message,PASSWORD_INVALID:"Your password was not accepted.",TOO_MANY_ATTEMPTS:"Too many attempts. Please wait and try again.",NOT_FOUND:"No active member has that Member ID.",SELF_TRANSFER:"You cannot send points to yourself.",BAD_MEMBER_NO:"A Member ID is exactly 8 digits.",RATE_LIMITED:"Too many requests. Please wait a moment.",FORBIDDEN:"Your role cannot do this.",SELF_APPROVAL:"A different person must do this step."})[e.code]||e.message||"Something went wrong.";
+const PT={msg:"",ok:true,amount:"",quote:null,to:"",pts:"",tq:null,key:null,intent:null,no:"",bal:[],hist:[],sending:false};
+async function s17Load(){const d={};d.no=(await bnApi("/me/member-id")).memberNo;d.bal=(await bnApi("/me/wallet")).balances||[];try{d.hist=await bnApi("/me/points/transfers")}catch(e){d.hist=[]}return d}
+function s17MemberHtml(){
+ const bal=PT.bal.length?PT.bal.map(b=>`<div class="row"><div>${esc(b.category)}</div><b>${esc(b.points)} points</b></div>`).join(""):'<p class="mu">You have no points yet.</p>';
+ const q=PT.quote,tq=PT.tq;
+ const hist=PT.hist.length?PT.hist.slice(0,10).map(h=>h.direction==="SENT"?`<div class="row"><div>${esc(s17Utc(h.createdMs))} \u2022 Sent ${esc(h.points)} points to Member ID ${esc(h.recipientMemberNo)} (fee ${esc(h.feePoints)}, they received ${esc(h.receivedPoints)})</div></div>`:`<div class="row"><div>${esc(s17Utc(h.createdMs))} \u2022 Received ${esc(h.points)} points from Member ID ${esc(h.senderMemberNo)}</div></div>`).join(""):'<p class="mu">No transfers yet.</p>';
+ return `<div class="card"><h2>Points and transfers</h2>
+ <p class="mu">Your Member ID: <b id="ptsno" style="letter-spacing:.08em">${esc(PT.no)}</b>. Share it so another member can send you points. Never share your password.</p>
+ <h3>Your points</h3>${bal}
+ <h3 style="margin-top:14px">Buy points</h3><p class="mu">1 point = 1 ETB. A commission set by Givana is taken from what you pay; the rest becomes points. Any part under 1 ETB that cannot buy a whole point is part of the commission.</p>
+ <div class="grid"><div><label for="ptsamt">Amount to pay (ETB)</label><input id="ptsamt" inputmode="decimal" value="${esc(PT.amount)}"></div></div>
+ <p><button class="btn" id="ptsquote">Show quote</button></p>
+ ${q?`<p role="status">You pay <b>${esc(s17Etb(q.grossMinor))} ETB</b> \u2022 you receive <b>${esc(q.points)} points</b> \u2022 commission ${esc(s17Etb(q.commissionMinor))} ETB (${esc(q.commissionBps/100)}%).${q.enabled?"":" Point purchases are not available yet."}</p>${q.enabled?'<p><button class="btn pri" id="ptsbuy">Start purchase</button></p>':""}`:""}
+ ${PT.intent?`<p role="status">Purchase <b>${esc(PT.intent.ref)}</b> is waiting for payment. Points are added only after the payment provider confirms your payment.</p>`:""}
+ <h3 style="margin-top:14px">Send points</h3><p class="mu">Only purchased points can be sent. The fee is rounded up to a whole point and taken from what the other member receives. Minimum 20 points.</p>
+ <div class="grid"><div><label for="ptsto">Recipient Member ID (8 digits)</label><input id="ptsto" inputmode="numeric" maxlength="8" autocomplete="off" value="${esc(PT.to)}"></div>
+ <div><label for="ptspts">Points to send</label><input id="ptspts" inputmode="numeric" value="${esc(PT.pts)}"></div>
+ <div><label for="ptspw">Your password (to confirm)</label><input id="ptspw" type="password" autocomplete="current-password"></div></div>
+ <p><button class="btn" id="ptsfee">Show fee</button> <button class="btn pri" id="ptssend"${tq&&tq.enabled?"":" disabled"}>Send points</button></p>
+ ${tq?`<p role="status">You send <b>${esc(tq.points)}</b> \u2022 fee ${esc(tq.feePoints)} \u2022 the recipient receives <b>${esc(tq.receivedPoints)}</b>.${tq.enabled?"":" Transfers are not available yet."}</p>`:""}
+ <p id="ptsmsg" role="${PT.ok?"status":"alert"}">${esc(PT.msg)}</p>
+ <h3>Recent transfers</h3>${hist}</div>`}
+function s17Read(){const v=id=>($(id)||{}).value;if($("ptsamt"))PT.amount=v("ptsamt");if($("ptsto"))PT.to=v("ptsto");if($("ptspts"))PT.pts=v("ptspts")}
+async function s17Quote(){PT.intent=null;try{PT.quote=await bnApi("/points/purchase-quote?amount="+encodeURIComponent(PT.amount));PT.msg="";PT.ok=true}catch(e){PT.quote=null;PT.msg=s17Err(e);PT.ok=false}}
+async function s17Buy(){if(!PT.key)PT.key=s17Key();try{PT.intent=await bnApi("/me/points/purchase-intents",{method:"POST",body:{amount:PT.amount,idemKey:PT.key}});PT.key=null;PT.msg="";PT.ok=true}catch(e){PT.msg=s17Err(e);PT.ok=false}}
+async function s17Fee(){try{PT.tq=await bnApi("/points/transfer-quote?points="+encodeURIComponent(PT.pts));PT.msg="";PT.ok=true}catch(e){PT.tq=null;PT.msg=s17Err(e);PT.ok=false}}
+async function s17Send(password){
+ if(PT.sending)return;PT.sending=true;
+ try{if(!PT.key)PT.key=s17Key();
+  const r=await bnApi("/me/points/transfers",{method:"POST",body:{toMemberNo:PT.to,points:Number(PT.pts),password,idemKey:PT.key}});
+  PT.msg=`Sent ${r.points} points to Member ID ${r.recipientMemberNo}. They received ${r.receivedPoints}; the fee was ${r.feePoints}.${r.duplicate?" (This request had already been processed.)":""}`;PT.ok=true;PT.key=null;PT.pts="";PT.tq=null;
+ }catch(e){PT.msg=s17Err(e);PT.ok=false}finally{PT.sending=false}}
+async function ptsPanel(){
+ if(!FIN.url||!FIN.token||!$("app")||tab!=="wallet")return;
+ let d;try{d=await s17Load()}catch(e){return}
+ if(tab!=="wallet")return;Object.assign(PT,d);
+ let box=$("ptsbox");if(!box){box=document.createElement("div");box.id="ptsbox";$("app").appendChild(box)}
+ box.innerHTML=s17MemberHtml();
+ const redo=async f=>{s17Read();await f();ptsPanel()};
+ if($("ptsquote"))$("ptsquote").onclick=()=>redo(s17Quote);
+ if($("ptsbuy"))$("ptsbuy").onclick=()=>redo(s17Buy);
+ if($("ptsfee"))$("ptsfee").onclick=()=>redo(s17Fee);
+ if($("ptssend"))$("ptssend").onclick=()=>{s17Read();const pw=$("ptspw").value;if(!pw){PT.msg="Enter your password to confirm.";PT.ok=false;ptsPanel();return}redo(()=>s17Send(pw))};
+ ["ptsto","ptspts"].forEach(i=>{if($(i))$(i).oninput=()=>{PT.key=null}});
+}
+{const _w2=wallet;wallet=function(){_w2();ptsPanel()}}
+
+const BK={pos:null,recs:[],mvs:[],msg:"",ok:true,keyR:null,keyM:null};
+async function s17BankLoad(){const d={};d.pos=await bnApi("/admin/settlement/position");d.recs=await bnApi("/admin/bank-reconciliations");d.mvs=await bnApi("/admin/bank-movements");return d}
+function s17BankHtml(){
+ const p=BK.pos,last=p.lastReconciliation;
+ const rows=p.banks.map(b=>`<tr><td>${esc(b.bank)}</td><td>${esc(b.label)}</td><td>${esc(s17Etb(b.entitledMinor))}</td><td>${b.lastStatementMinor==null?"\u2014":esc(s17Etb(b.lastStatementMinor))}</td><td>${esc(s17Etb(b.movementsSinceMinor))}</td><td>${b.dueMinor==null?"\u2014":esc(s17Etb(b.dueMinor))}</td></tr>`).join("");
+ const recs=BK.recs.slice(0,8).map(r=>`<div class="card" style="margin:8px 0"><b>${esc(r.ref)}</b> \u2022 as at ${esc(s17Utc(r.as_of_ms))} \u2022 ledger ${esc(s17Etb(r.expected_total_minor))} \u2022 statements ${esc(s17Etb(r.statements_total_minor))} \u2022 difference ${esc(s17Etb(r.difference_minor))} \u2022 <b>${esc(r.status)}</b>${r.status==="OPEN"?`<div class="grid"><div><label for="rn-${r.id}">Resolution note (at least 20 characters)</label><input id="rn-${r.id}" maxlength="1000"></div></div><button class="btn" data-bres="${r.id}">Resolve difference</button>`:""}${r.resolution_note?`<p class="mu">${esc(r.resolution_note)}</p>`:""}</div>`).join("")||'<p class="mu">No reconciliations yet.</p>';
+ const mvs=BK.mvs.slice(0,10).map(m=>`<div class="row"><div>${esc(m.ref)} \u2022 ${esc(m.from_bank)} \u2192 ${esc(m.to_bank)} \u2022 ${esc(s17Etb(m.amount_minor))} ETB \u2022 bank ref ${esc(m.bank_reference)} \u2022 <b>${esc(m.status)}</b></div>${m.status==="RECORDED"?`<div><input id="mn-${m.id}" aria-label="Note" placeholder="Note" maxlength="500"> <button class="btn" data-bmv="confirm:${m.id}">Confirm</button> <button class="btn" data-bmv="reject:${m.id}">Reject</button></div>`:""}</div>`).join("")||'<p class="mu">No bank movements yet.</p>';
+ const stRows=p.banks.map((b,i)=>`<div class="grid"><div><label for="bs-${i}">${esc(b.bank)}: closing balance on the statement (ETB)</label><input id="bs-${i}" data-bank="${esc(b.bank)}" inputmode="decimal"></div><div><label for="br-${i}">Statement reference</label><input id="br-${i}" maxlength="80"></div></div>`).join("");
+ const opts=p.banks.map(b=>`<option value="${esc(b.bank)}">${esc(b.bank)}</option>`).join("");
+ return `<div class="card"><h2>Bank settlement and reconciliation</h2>
+ <p class="mu">This screen holds no bank access and moves no money. Finance types in what the bank statements say; the server compares it with the ledger. A difference turns the reconcile report red until a different Admin resolves it with a note.</p>
+ <p>Money the ledger holds now: <b>${esc(s17Etb(p.heldTotalMinor))} ETB</b>${p.unassignedEntitlementMinor?` \u2022 not yet assigned to a bank: ${esc(s17Etb(p.unassignedEntitlementMinor))} ETB`:""}${last?` \u2022 last reconciliation ${esc(last.ref)}: <b>${esc(last.status)}</b>`:" \u2022 no reconciliation recorded yet"}</p>
+ <div style="overflow:auto"><table><thead><tr><th>Bank</th><th>Name</th><th>Should hold</th><th>Last statement</th><th>Moved since</th><th>Still to move</th></tr></thead><tbody>${rows||'<tr><td colspan="6">No bank accounts registered.</td></tr>'}</tbody></table></div>
+ <h3 style="margin-top:14px">Record bank statements (Finance)</h3>
+ <div class="grid"><div><label for="bsasof">As at (UTC, YYYY-MM-DD HH:MM)</label><input id="bsasof" value="${esc(new Date(p.asOfMs).toISOString().slice(0,16).replace("T"," "))}"></div></div>${stRows}
+ <div class="grid"><div><label for="bsnote">Note (optional)</label><input id="bsnote" maxlength="500"></div></div><p><button class="btn pri" id="bsgo"${p.banks.length?"":" disabled"}>Record statements</button></p>
+ <h3>Reconciliations</h3>${recs}
+ <h3 style="margin-top:14px">Move cash between bank accounts (Finance records, a different Admin confirms)</h3>
+ <div class="grid"><div><label for="bmfrom">From</label><select id="bmfrom">${opts}</select></div><div><label for="bmto">To</label><select id="bmto">${opts}</select></div><div><label for="bmamt">Amount (ETB)</label><input id="bmamt" inputmode="decimal"></div><div><label for="bmref">Bank reference</label><input id="bmref" maxlength="80"></div></div>
+ <p><button class="btn pri" id="bmgo"${p.banks.length>1?"":" disabled"}>Record movement</button></p>${mvs}
+ <p id="bkmsg" role="${BK.ok?"status":"alert"}">${esc(BK.msg)}</p></div>`}
+async function s17BankStatements(asOfText,lines,note){
+ const tx=String(asOfText).trim();if(!/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}$/.test(tx))throw new Error("Enter the time as YYYY-MM-DD HH:MM (UTC).");const asOf=Date.parse(tx.replace(" ","T")+":00Z");if(!Number.isFinite(asOf))throw new Error("Enter the time as YYYY-MM-DD HH:MM (UTC).");
+ if(!BK.keyR)BK.keyR=s17Key();
+ const r=await bnApi("/admin/bank-reconciliations",{method:"POST",body:{asOf,statements:lines,note:note||undefined,idemKey:BK.keyR}});BK.keyR=null;return r}
+async function s17BankMove(o){if(!BK.keyM)BK.keyM=s17Key();const r=await bnApi("/admin/bank-movements",{method:"POST",body:Object.assign({idemKey:BK.keyM},o)});BK.keyM=null;return r}
+async function bankPanel(){
+ if(!FIN.url||!FIN.token||!$("app")||tab!=="admin")return;
+ let d;try{d=await s17BankLoad()}catch(e){return}
+ if(tab!=="admin")return;Object.assign(BK,d);
+ let box=$("bankbox");if(!box){box=document.createElement("div");box.id="bankbox";$("app").appendChild(box)}
+ box.innerHTML=s17BankHtml();
+ const go=async(f,ok)=>{try{await f();BK.msg=ok;BK.ok=true}catch(e){BK.msg=s17Err(e);BK.ok=false}bankPanel()};
+ if($("bsgo"))$("bsgo").onclick=()=>go(async()=>{const lines=[...box.querySelectorAll("[data-bank]")].map((el,i)=>({bank:el.dataset.bank,balance:el.value.trim(),reference:($("br-"+i)||{}).value||""}));const r=await s17BankStatements($("bsasof").value,lines,$("bsnote").value.trim());BK.msg=r.status==="MATCHED"?"Recorded: the statements match the ledger.":"Recorded: there is a difference of "+s17Etb(r.difference_minor)+" ETB. A different Admin must resolve it."},"");
+ if($("bmgo"))$("bmgo").onclick=()=>go(()=>s17BankMove({fromBank:$("bmfrom").value,toBank:$("bmto").value,amount:$("bmamt").value.trim(),bankReference:$("bmref").value.trim()}),"Movement recorded. A different Admin must confirm it.");
+ box.querySelectorAll("[data-bres]").forEach(b=>b.onclick=()=>go(()=>bnApi(`/admin/bank-reconciliations/${b.dataset.bres}/resolve`,{method:"POST",body:{note:($("rn-"+b.dataset.bres)||{}).value||""}}),"Difference resolved."));
+ box.querySelectorAll("[data-bmv]").forEach(b=>b.onclick=()=>{const[a,id]=b.dataset.bmv.split(":");go(()=>bnApi(`/admin/bank-movements/${id}/${a}`,{method:"POST",body:{note:($("mn-"+id)||{}).value||""}}),a==="confirm"?"Movement confirmed.":"Movement rejected.")});
+}
+{const _a2=admin;admin=function(){_a2();bankPanel()}}
+/* ===== end S17 ===== */
 
 async function bnUpload(kind,file,owner){if(!file)throw new Error("evidence file required");if(file.size>5*1024*1024)throw new Error("file larger than 5 MB");return(await bnApi("/evidence",{method:"POST",body:{kind,ownerMember:owner,base64:await bnFile(file)}})).id}
 async function bnOpenEvidence(id){try{const b=await bnApi("/evidence/"+id,{raw:true});window.open(URL.createObjectURL(b),"_blank")}catch(e){toast(e.message)}}
