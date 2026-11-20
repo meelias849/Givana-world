@@ -191,3 +191,10 @@ Registration, monthly split, commission, referral and point value are **versione
 
 ## Security settings (production)
 `GIVANA_ALLOW_LEGACY_TOKENS=1` re-enables hand-minted tokens (not recommended); `GIVANA_TRUST_PROXY=1` takes the client address from the right-most `X-Forwarded-For` entry when the server sits behind exactly one trusted proxy. The sandbox provider is not registered in production. See `docs/SECURITY_REVIEW.md`.
+
+## Bank settlement and reconciliation (S13)
+The software holds no bank credentials and moves no real money. **Finance** enters what the bank statements say and what cash was moved between the organisation's own bank accounts; the system checks it against the ledger.
+- `POST /admin/bank-reconciliations {asOf, statements:[{bank, balance, reference}], note, idemKey}` (Finance): one statement for EVERY active bank account as at one moment. The total is compared with the money the ledger held at that moment (every ledger account except paid-out ones and the EXTERNAL counter). A difference opens a case, turns `/admin/reconcile` red, and needs `POST /admin/bank-reconciliations/:id/resolve {note}` by a different Admin or Super Admin with a documented note of at least 20 characters. Records are never edited or deleted.
+- `POST /admin/bank-movements {fromBank, toBank, amount, bankReference, idemKey}` (Finance) records cash moved between bank accounts (for example Collection to Donation payout); `POST /admin/bank-movements/:id/confirm|reject {note}` by a different Admin. Movements post nothing to the ledger.
+- `GET /admin/settlement/position`: per bank, what its home-banked ledger accounts should hold versus the latest statement plus confirmed movements since: the worklist for the next movement. Money in accounts with no home bank is reported as unassigned, never dropped.
+Assumptions to confirm: PAID_OUT accounts are treated as money that has left the banks; provider payments not yet settled into the bank show up as a difference until Finance explains them; all statements are entered together.

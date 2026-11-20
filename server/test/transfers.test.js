@@ -33,7 +33,7 @@ test('T2. the fee always rounds up and the minimum is 20 points', async () => {
 test('T3. the sender must re-confirm the password; a wrong one moves nothing and counts toward lockout', async () => {
   const { e, w, signup, buy, send } = await make(); const a = await signup('a@example.com'), b = await signup('b@example.com'); await buy(a, '100');
   await assert.rejects(send(a, b, 30, { password: 'wrong password 1' }), code('PASSWORD_INVALID')); await assert.rejects(send(a, b, 30, { password: undefined }), code('PASSWORD_INVALID'));
-  assert.equal(await w.balance(a.id, 'PURCHASED'), 90); assert.equal((await e.get('SELECT COUNT(*) c FROM point_transfers')).c, 0);
+  assert.equal(await w.balance(a.id, 'PURCHASED'), 90); assert.equal((await e.get('SELECT COUNT(*) c FROM member_point_transfers')).c, 0);
   for (let i = 0; i < 6; i++) await send(a, b, 30, { password: 'wrong password ' + i }).catch(() => {});
   await assert.rejects(send(a, b, 30), code('TOO_MANY_ATTEMPTS'));                         // even the right password is refused while locked
 });
@@ -51,7 +51,7 @@ test('T4. cannot overspend, cannot send to yourself, unknown, malformed or inact
 test('T5. a repeated request (same key) is one transfer; the same key for a different transfer is refused', async () => {
   const { e, w, signup, buy, send } = await make(); const a = await signup('a@example.com'), b = await signup('b@example.com'), c = await signup('c@example.com'); await buy(a, '100');
   const x = await send(a, b, 30, { idemKey: 'same-key-0001' }), y = await send(a, b, 30, { idemKey: 'same-key-0001' });
-  assert.equal(x.ref, y.ref); assert.equal(y.duplicate, true); assert.equal(await w.balance(a.id, 'PURCHASED'), 60); assert.equal((await e.get('SELECT COUNT(*) c FROM point_transfers')).c, 1);
+  assert.equal(x.ref, y.ref); assert.equal(y.duplicate, true); assert.equal(await w.balance(a.id, 'PURCHASED'), 60); assert.equal((await e.get('SELECT COUNT(*) c FROM member_point_transfers')).c, 1);
   await assert.rejects(send(a, c, 30, { idemKey: 'same-key-0001' }), code('IDEM_CONFLICT')); await assert.rejects(send(a, b, 40, { idemKey: 'same-key-0001' }), code('IDEM_CONFLICT'));
 });
 test('T6. concurrent transfers can never overspend', async () => {
@@ -71,7 +71,7 @@ test('T7. off until a Super Admin enables it; the fee comes from a versioned Sup
 });
 test('T8. the transfer record and wallet rows are append-only; reconciliation catches tampering', async () => {
   const { e, signup, buy, send } = await make(); const a = await signup('a@example.com'), b = await signup('b@example.com'); await buy(a, '100'); await send(a, b, 50);
-  await assert.rejects(e.run('UPDATE point_transfers SET points=1'), /append-only/); await assert.rejects(e.run('DELETE FROM point_transfers'), /append-only/);
+  await assert.rejects(e.run('UPDATE member_point_transfers SET points=1'), /append-only/); await assert.rejects(e.run('DELETE FROM member_point_transfers'), /append-only/);
   await assert.rejects(e.run('DELETE FROM platform_point_holdings'), /append-only/);
   e.db.exec('DROP TRIGGER holdings_no_update'); await e.run('UPDATE platform_point_holdings SET amount = amount + 1');
   assert.equal((await e.reconcile(ADM)).ok, false);

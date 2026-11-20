@@ -48,3 +48,9 @@ test('S4. per-IP limits use the real client address only behind a trusted proxy'
     assert.notEqual((await call('POST', '/auth/login', { email: 'd@example.com', password: 'x' }, null, { 'x-forwarded-for': '7.7.7.7' })).status, 404);   // header ignored: still counted as the single local address
   } finally { delete process.env.GIVANA_TRUST_PROXY; srv.close(); }
 });
+test('S5. every module loads together without clashing table, index or trigger names (the real server attaches them all on one database)', async () => {
+  const { liveSchema } = require('../tools/lib-schema'); const { rows } = await liveSchema(); const seen = new Map();
+  for (const r of rows) seen.set(r.name, (seen.get(r.name) || 0) + 1);
+  assert.deepEqual([...seen].filter(([, n]) => n > 1), []);
+  for (const t of ['member_point_transfers', 'point_transfers', 'bank_reconciliations', 'bank_movements', 'platform_point_holdings']) assert.ok(seen.has(t), t);   // two different transfer tables, both present
+});
