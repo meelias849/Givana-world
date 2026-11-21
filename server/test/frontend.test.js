@@ -2,23 +2,24 @@
 // Runs the S17 screen code exactly as shipped in web/givana.html (extracted between its markers) against the REAL server over HTTP.
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path'), vm = require('vm');
 const { createEngine } = require('../src/engine'), { attachBenefits } = require('../src/benefits'), { attachAccounts } = require('../src/accounts');
+const { attachReferrals } = require('../src/referrals'), { attachMarketplace } = require('../src/marketplace');
 const { attachWallet } = require('../src/wallet'), { attachPurchases } = require('../src/purchases'), { attachTransfers } = require('../src/transfers'), { attachBankRecon } = require('../src/bankrecon');
 const { buildServer } = require('../src/app'), { signToken } = require('../src/auth');
 const HTML = fs.readFileSync(path.join(__dirname, '../../web/givana.html'), 'utf8');
 const SUP = { role: 'SUPER_ADMIN', id: 'sup1' }, PW = 'correct horse 7';
 const between = (a, b) => { const i = HTML.indexOf(a), j = HTML.indexOf(b, i); assert.ok(i > 0 && j > i, a); return HTML.slice(i, j); };
 const BNAPI = HTML.slice(HTML.indexOf('async function bnApi('), HTML.indexOf('const bnFile='));
-const S17 = between('/* ===== S17:', '/* ===== end S17 ===== */').replace(/\{const _w2=wallet;[^\n]*\n/, '').replace(/\{const _a2=admin;[^\n]*\n/, '');
+const S17 = between('/* ===== S17:', '/* ===== end S17 ===== */').replace(/\{const _w2=wallet;[^\n]*\n/, '').replace(/\{const _a2=admin;[^\n]*\n/, '') + '\n' + between('/* ===== S18:', '/* ===== end S18 ===== */').replace(/\{const _n2=network;[^\n]*\n/, '');
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 async function boot() {
   let t = Date.UTC(2026, 0, 10, 9); const e = await createEngine({ clock: () => t });
-  const b = await attachBenefits(e, {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true }), w = attachWallet(e), pu = await attachPurchases(e, w), tr = await attachTransfers(e, w, a), br = await attachBankRecon(e);
-  const srv = buildServer({ engine: e, benefits: b, accounts: a, purchases: pu, transfers: tr, bankRecon: br, wallet: w, secret: 'sec', env: 'sandbox', adapters: {} }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const b = await attachBenefits(e, {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true }), w = attachWallet(e), pu = await attachPurchases(e, w), tr = await attachTransfers(e, w, a), br = await attachBankRecon(e); await attachReferrals(e, w, {}); const mk = await attachMarketplace(e, w);
+  const srv = buildServer({ engine: e, benefits: b, accounts: a, purchases: pu, transfers: tr, marketplace: mk, bankRecon: br, wallet: w, secret: 'sec', env: 'sandbox', adapters: {} }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
   const url = 'http://127.0.0.1:' + srv.address().port;
   const signup = async email => { const x = await a.register({ email, password: PW }); await a.verifyEmail(x.devToken); const l = await a.login({ email, password: PW }); return { token: l.token, id: (await e.get('SELECT member FROM users WHERE email=?', email)).member }; };
-  const screen = (token, extra = {}) => { const ctx = { FIN: { url, token }, esc, fetch, crypto: require('crypto').webcrypto, Date, Number, String, encodeURIComponent, $: () => null, document: {}, tab: 'wallet', ...extra }; vm.createContext(ctx); vm.runInContext(BNAPI + '\n' + S17 + '\nthis.PT=PT;this.BK=BK;this.s17Err=s17Err;', ctx); return ctx; };
-  return { e, a, pu, tr, br, srv, url, signup, screen, adv: ms => { t += ms; }, now: () => t, F: e.foundation };
+  const screen = (token, extra = {}) => { const ctx = { FIN: { url, token }, esc, fetch, crypto: require('crypto').webcrypto, Date, Number, String, encodeURIComponent, $: () => null, document: {}, tab: 'wallet', ...extra }; vm.createContext(ctx); vm.runInContext(BNAPI + '\n' + S17 + '\nthis.PT=PT;this.BK=BK;this.s17Err=s17Err;this.s18NetHtml=s18NetHtml;', ctx); return ctx; };
+  return { e, a, pu, tr, br, mk, srv, url, signup, screen, adv: ms => { t += ms; }, now: () => t, F: e.foundation };
 }
 const fund = async (e, pu, member, amount, n) => { const i = await pu.createIntent({ member, amount, idemKey: 'fund-' + n + '-0000' }); await pu.ingest({ provider: 'SANDBOX', providerRef: 'fp' + n, status: 'SUCCEEDED', currency: 'ETB', amountMinor: i.grossMinor, intentRef: i.ref, sandbox: true }); };
 
@@ -82,4 +83,23 @@ test('F4. everything shown comes back escaped: a hostile name or reference canno
     A.BK.pos = { asOfMs: 1, heldTotalMinor: 0, unassignedEntitlementMinor: 0, lastReconciliation: null, banks: [{ bank: '<u>X</u>', label: '<s>', entitledMinor: 0, lastStatementMinor: null, movementsSinceMinor: 0, dueMinor: null }] }; A.BK.recs = []; A.BK.mvs = [{ id: 1, ref: '<q>', from_bank: 'A', to_bank: 'B', amount_minor: 1, bank_reference: '<em>', status: 'RECORDED' }];
     const k = A.s17BankHtml(); assert.equal(/<u>|<s>|<q>|<em>/.test(k), false);
   } finally { srv.close(); }
+});
+
+test('F5. the Network Points panel shows only what the server created (own rewards, cap, flags), escaped, with no buyer details', async () => {
+  const { e, mk, srv, signup, screen } = await boot();
+  try {
+    const A = await signup('buyer@example.com'), B = await signup('lvl1@example.com'); await mk.configure({ enabled: true }, SUP);
+    await e.run("INSERT INTO referrals(referrer,referred,code,registered_ms,status) VALUES (?,?,?,?,'QUALIFIED')", B.id, A.id, 'C1', 1);
+    await e.ingestPaymentEvent({ provider: 'SANDBOX', providerRef: 'm1', status: 'SUCCEEDED', kind: 'MONTHLY', member: B.id, amountMinor: 10000, currency: 'ETB', sandbox: true });
+    await mk.ingestSale({ provider: 'SANDBOX', providerRef: 'sale-f5', status: 'SUCCEEDED', currency: 'ETB', amountMinor: 1000000, member: A.id, sponsor: 'Secret Sponsor', productRef: 'Secret Product', sandbox: true });
+    const S = screen(B.token), d = await S.bnApi('/me/network'), html = S.s18NetHtml(d);
+    assert.ok(html.includes('50 points') && html.includes('50 / 5000') && html.includes('4950 left') && html.includes('Level 1') && html.includes('cannot yet be transferred, spent or withdrawn') && html.includes('monthly income is not active'));
+    assert.equal(/Secret|@example|MS-|buyer@/i.test(html), false);   // no sponsor, product, sale reference or buyer identity
+    assert.ok(S.s18NetHtml({ totalPoints: '<img>', period: '<b>', earnedThisMonth: 0, monthlyCapPoints: 1, remainingThisMonth: 1, recent: [{ createdMs: 1, level: '<i>', points: 1 }] }).includes('&lt;img&gt;'));
+  } finally { srv.close(); }
+});
+test('F6. the page carries no Base Points and no browser-side Network reward maths', () => {
+  assert.equal(/Base points|base points|lvbase|S\.lv\.base|S\.net\b|Monthly base points|"ncap"|id="nb/i.test(HTML.replace(/delete S\.lv\.base;/g, '')), false);   // the only mention left purges an old saved value
+  assert.equal(/postAs\([^)]*"NETWORK_REWARD"/.test(HTML), false);                       // nothing in the page creates Network Points
+  assert.ok(HTML.includes('S18: Network Points'));
 });

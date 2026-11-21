@@ -6,6 +6,6 @@
   "engines": { "node": ">=22.5" },
   "scripts": {
     "start": "node --no-warnings src/server.js",
-    "test": "node --no-warnings --test test/finance.test.js test/benefits.test.js test/giving.test.js test/migration.test.js test/db.test.js test/concurrency.test.js test/accounts.test.js test/referrals.test.js test/purchases.test.js test/foundation.test.js test/payments_fx.test.js test/beneficiaries.test.js test/withdrawals.test.js test/campaigns.test.js test/transfers.test.js test/security.test.js test/bankrecon.test.js test/frontend.test.js"
+    "test": "node --no-warnings --test test/finance.test.js test/benefits.test.js test/giving.test.js test/migration.test.js test/db.test.js test/concurrency.test.js test/accounts.test.js test/referrals.test.js test/purchases.test.js test/foundation.test.js test/payments_fx.test.js test/beneficiaries.test.js test/withdrawals.test.js test/campaigns.test.js test/transfers.test.js test/security.test.js test/bankrecon.test.js test/frontend.test.js test/marketplace.test.js"
   }
 }

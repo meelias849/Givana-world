@@ -228,8 +228,8 @@ function impactBase(){if(guard())return;const items=impactItems(),pc=COUNTRIES[U
    const cs=S.cases.find(c=>c.id===id);if(cs&&S.raised[id]>=cs.amount){cs.status="COMPLETED";cs.history.push({s:"COMPLETED",t:new Date().toISOString()})}save();render();toast("Thank you. "+a+" points sent.")}})}
 
 S.queue=S.queue||{};S.revealed=S.revealed||{};S.payments=S.payments||[];
-S.lv=S.lv||{rewards:{A:0,B:0,C:0,D:0,E:0,F:0},budget:5000000,base:2};if(S.lv.base===undefined){S.lv.base=2;S.lv.rewards={A:0,B:0,C:0,D:0,E:0,F:0}}
-S.net=S.net||{bps:[500,300,100],cap:5000};
+S.lv=S.lv||{rewards:{A:0,B:0,C:0,D:0,E:0,F:0},budget:5000000};delete S.lv.base;
+
 const LVL=[["A",10],["B",100],["C",1000],["D",10000],["E",100000],["F",1000000]];
 const levelOf=pos=>{let u=0;for(let i=0;i<LVL.length-1;i++){u+=LVL[i][1];if(pos<=u)return LVL[i][0]}return"F"};
 const ymOf=ms=>new Date(ms).toISOString().slice(0,7);
@@ -255,11 +255,7 @@ function runEngine(p){const c=COUNTRIES[S.users[p.email].country],local=p.cur===
   const first=!S.payments.some(o=>o!==p&&o.email===p.email&&o.purpose==="MEMBERSHIP"&&(o.status==="SUCCEEDED"||o.status==="REFUNDED"));
   if(first&&before>=S.rules.threshold&&postAs(p.email,"MEMBERSHIP_BONUS",S.rules.bonus,"First membership payment after reaching "+S.rules.threshold+" points","membership-bonus"))p.bonus=S.rules.bonus;
  }else if(p.purpose==="PRODUCT"){
-  const pts=Math.floor(local),ym=ymOf(p.paidMs);let w=p.email;
-  for(let l=0;l<S.net.bps.length;l++){const up=S.users[w]&&S.users[w].ref;if(!up||!S.users[up])break;w=up;
-   if(!inQueue(up,ym))continue; // upline must be a paying member this month
-   let c2=Math.floor(pts*S.net.bps[l]/10000);c2=Math.min(c2,S.net.cap-monthSum(up,e=>e.type==="NETWORK_REWARD",ym));
-   if(c2>0)postAs(up,"NETWORK_REWARD",c2,"Team purchase (level "+(l+1)+") by "+nm(p.email),"net-"+p.id+"-"+up)}}}
+  /* Network Points are created only by the server, from Givana's commission on a sold marketplace product. This page calculates nothing. */}}
 function confirmPayment(id){const p=S.payments.find(x=>x.id===id);if(!p||p.status!=="PENDING")return;
  p.status="SUCCEEDED";p.paidMs=Date.now();audit("PAYMENT_CONFIRMED",p.provider+" "+p.purpose);runEngine(p);save();
  if(co&&co.pid===id)co.step=4;render();toast("Payment confirmed.");
@@ -270,7 +266,7 @@ function refundPay(id){const p=S.payments.find(x=>x.id===id);if(!p||p.status!=="
  Object.keys(S.ledger).forEach(w=>(S.ledger[w]||[]).filter(e=>e.key.startsWith("net-"+p.id+"-")).forEach(e=>postAs(w,"REVERSAL",-e.amt,"Team purchase refunded","net-claw-"+p.id+"-"+w)));
  if(p.purpose==="MEMBERSHIP"){const q=S.queue[ymOf(p.paidMs)]||[];const e=q.find(x=>x.pid===p.id);if(e&&!S.revealed[ymOf(p.paidMs)])e.voided=true}
  p.status="REFUNDED";audit("PAYMENT_REFUNDED",p.id);save();render();toast("Refunded. Points taken back.")}
-const lvTotal=l=>Math.max(S.lv.rewards[l]||0,S.lv.base);
+const lvTotal=l=>S.lv.rewards[l]||0;
 function levelCost(n){let left=n,c=0;LVL.forEach(([l,sz],i)=>{const k=i===LVL.length-1?left:Math.min(left,sz);c+=k*lvTotal(l);left-=k});return c}
 function levelsPanel(){const rng=[[1,10],[11,110],[111,1110],[1111,11110],[11111,111110],[111111,null]];
  return`<div class="panel"><h3>Levels and points</h3><p class="mu">Your level is decided by the order of payment this month and stays hidden until the reveal. The list starts fresh every month.</p><div class="tw"><table><tr><th>Level</th><th>Positions</th><th>Points per member</th></tr>${LVL.map(([l],i)=>`<tr><td><b>${l}</b></td><td>${rng[i][0].toLocaleString()}${rng[i][1]?" to "+rng[i][1].toLocaleString():" and later"}</td><td>${lvTotal(l).toLocaleString()}${S.lv.rewards[l]?"":" (base)"}</td></tr>`).join("")}</table></div><p class="mu">Points are program credits, not cash. Amounts are set by Givana and are paid only within the approved monthly budget.</p></div>`}
@@ -278,10 +274,10 @@ function capCost(){return LVL.reduce((a,[l,sz])=>a+sz*lvTotal(l),0)}
 function revealMonth(ym){if(S.revealed[ym])return toast("This month is already revealed.");
  const q=(S.queue[ym]||[]).filter(e=>!e.voided);if(!q.length)return toast("No contributions this month.");
  const cost=levelCost(q.length);if(cost>S.lv.budget)return toast("Level rewards ("+cost+") exceed the budget ("+S.lv.budget+"). Reveal stopped.");
- const out={};q.forEach(e=>{if(S.lv.base>0)postAs(e.email,"EARNED",S.lv.base,"Monthly base points ("+ym+")","base-"+ym+"-"+e.email);const lv=levelOf(e.pos),rw=Math.max(0,(lv?S.lv.rewards[lv]||0:0)-S.lv.base);if(rw>0)postAs(e.email,"LEVEL_REWARD",rw,"Level "+lv+" reward ("+ym+")","level-"+ym+"-"+e.email);
+ const out={};q.forEach(e=>{const lv=levelOf(e.pos),rw=lv?S.lv.rewards[lv]||0:0;if(rw>0)postAs(e.email,"LEVEL_REWARD",rw,"Level "+lv+" reward ("+ym+")","level-"+ym+"-"+e.email);
   const base=monthSum(e.email,x=>x.type==="EARNED"||x.key.startsWith("refund-base"),ym),network=monthSum(e.email,x=>x.type==="NETWORK_REWARD"||x.key.startsWith("net-claw"),ym),
   bonus=monthSum(e.email,x=>x.type.endsWith("_BONUS")||x.type==="LEVEL_REWARD"||x.key.startsWith("refund-bonus"),ym);
-  out[e.email]={level:lv,rank:e.pos,base,network,bonus,total:base+network+bonus,reward:monthSum(e.email,x=>x.key.startsWith("base-"+ym)||x.key.startsWith("level-"+ym)||x.type==="NETWORK_REWARD",ym)}});
+  out[e.email]={level:lv,rank:e.pos,base,network,bonus,total:base+network+bonus,reward:monthSum(e.email,x=>x.key.startsWith("level-"+ym)||x.type==="NETWORK_REWARD",ym)}});
  S.revealed[ym]=out;audit("MONTH_REVEALED",ym+" ("+q.length+")");save();render();toast("Revealed "+q.length+" members for "+ym+".")}
 function rankCard(){const k=Object.keys(S.revealed).sort().reverse().find(x=>S.revealed[x][S.session]);
  if(!k)return`<div class="sc" style="--c:#f2c14e"><div>${t("dash.rank")} 🔒</div><div class="v">--</div><div class="mu">${t("dash.rank_next")}</div></div>`;
@@ -310,12 +306,12 @@ function pay(){if(guard())return;if(!co){tab="wallet";return render()}
   setTimeout(()=>confirmPayment(id),2600)}}
 function network(){if(guard())return;if(!U().code){U().code=genCode();save()}
  const me=S.session,ym=ymOf(Date.now());let tiers=[[]];Object.keys(S.users).forEach(k=>{if(S.users[k].ref===me)tiers[0].push(k)});
- for(let i=1;i<S.net.bps.length;i++){tiers[i]=[];tiers[i-1].forEach(a=>Object.keys(S.users).forEach(k=>{if(S.users[k].ref===a)tiers[i].push(k)}))}
- const all=(S.ledger[me]||[]).filter(e=>e.type==="NETWORK_REWARD").reduce((a,e)=>a+e.amt,0),mth=monthSum(me,e=>e.type==="NETWORK_REWARD",ym);
+ for(let i=1;i<3;i++){tiers[i]=[];tiers[i-1].forEach(a=>Object.keys(S.users).forEach(k=>{if(S.users[k].ref===a)tiers[i].push(k)}))}
+ 
  $("app").innerHTML=`<div class="card"><h2>My Network</h2><p class="mu">Share your code. When someone joins with it, they become part of your team. You earn network points when team members buy products with money. Joining and membership fees never earn network points. You must have paid this month's membership to earn.</p>
  <div class="row"><div><div class="mu">Your referral code</div><div class="big" style="font-size:34px">${esc(U().code)}</div></div><button id="cp">Copy code</button></div></div>
- <div class="st"><div class="sc" style="--c:#7c5cff"><div>Team size</div><div class="v">${tiers.reduce((a,t)=>a+t.length,0)}</div></div><div class="sc" style="--c:#16c79a"><div>Network points (all time)</div><div class="v">${all}</div></div><div class="sc" style="--c:#f2c14e"><div>This month</div><div class="v">${mth} / ${S.net.cap}</div><div class="mu">Monthly cap</div></div></div>
- <div class="card"><h3>Your team</h3><div class="tw"><table><tr><th>Level</th><th>Reward rate</th><th>Members</th></tr>${tiers.map((t,i)=>`<tr><td>Level ${i+1}</td><td>${(S.net.bps[i]/100).toFixed(1)}% of purchase</td><td>${t.map(k=>esc(nm(k))+(inQueue(k,ym)?"":" (not paid this month)")).join(", ")||"—"}</td></tr>`).join("")}</table></div></div>`;
+ <div class="st"><div class="sc" style="--c:#7c5cff"><div>Team size</div><div class="v">${tiers.reduce((a,t)=>a+t.length,0)}</div></div></div>
+ <div class="card"><h3>Your team</h3><div class="tw"><table><tr><th>Level</th><th>Reward source</th><th>Members</th></tr>${tiers.map((t,i)=>`<tr><td>Level ${i+1}</td><td>From Givana's commission on a sold marketplace product</td><td>${t.map(k=>esc(nm(k))+(inQueue(k,ym)?"":" (not paid this month)")).join(", ")||"—"}</td></tr>`).join("")}</table></div></div>`;
  $("cp").onclick=()=>{try{navigator.clipboard.writeText(U().code)}catch{}toast("Code copied: "+U().code)}}
 
 const LANGS=[["am","🇪🇹 አማርኛ"],["en","🇬🇧 English"],["fr","🇫🇷 Français"],["es","🇪🇸 Español"],["ar","🇸🇦 العربية"]];
@@ -423,7 +419,7 @@ function wallet(){if(guard())return;const b=bal(),th=S.rules.threshold,c=COUNTRI
  <p class="mu">${qualified()?"Reward eligible. You reached "+(th+S.rules.bonus)+" points.":"Reach "+th+" points, then pay your first membership ("+c.fee+" "+c.cur+") for +"+S.rules.bonus+" bonus points."}</p>
  <div class="row"><span class="pill ${inQueue()?"ok":"go"}">${inQueue()?"This month: paid and listed":"This month: not paid"}</span>
  <button class="pri" id="pay" ${inQueue()?"disabled":""}>Pay this month's membership</button></div></div>
- <div class="st"><div class="sc" style="--c:#7c5cff"><div>Base points</div><div class="v">${L().filter(e=>e.type==="EARNED").reduce((a,e)=>a+e.amt,0)}</div><div class="mu">From confirmed contributions</div></div><div class="sc" style="--c:#16c79a"><div>Network points</div><div class="v">${L().filter(e=>e.type==="NETWORK_REWARD").reduce((a,e)=>a+e.amt,0)}</div><div class="mu">From team product purchases</div></div><div class="sc" style="--c:#f2c14e"><div>Bonus points</div><div class="v">${L().filter(e=>e.amt>0&&e.type.endsWith("BONUS")).reduce((a,e)=>a+e.amt,0)}</div><div class="mu">Registration, tasks, membership</div></div></div>
+ <div class="st"><div class="sc" style="--c:#7c5cff"><div>Contribution points</div><div class="v">${L().filter(e=>e.type==="EARNED").reduce((a,e)=>a+e.amt,0)}</div><div class="mu">From confirmed contributions</div></div><div class="sc" style="--c:#16c79a"><div>Network points</div><div class="v">${L().filter(e=>e.type==="NETWORK_REWARD").reduce((a,e)=>a+e.amt,0)}</div><div class="mu">From team product purchases</div></div><div class="sc" style="--c:#f2c14e"><div>Bonus points</div><div class="v">${L().filter(e=>e.amt>0&&e.type.endsWith("BONUS")).reduce((a,e)=>a+e.amt,0)}</div><div class="mu">Registration, tasks, membership</div></div></div>
  <div class="card"><h3>Point history</h3><div class="tw"><table><tr><th>Date</th><th>Type</th><th>Why</th><th>Points</th></tr>${L().map(e=>`<tr><td>${new Date(e.t).toLocaleDateString()}</td><td>${esc(e.type)}</td><td>${esc(e.reason)}</td><td class="${e.amt>0?"pos":"neg"}">${e.amt>0?"+":""}${e.amt}</td></tr>`).join("")||"<tr><td colspan=4>No activity yet.</td></tr>"}</table></div></div>
  ${payCard()}`;
  $("pay").onclick=()=>openCheckout("MEMBERSHIP");document.querySelectorAll("[data-rf]").forEach(b=>b.onclick=()=>refundPay(b.dataset.rf))}
@@ -449,16 +445,16 @@ const rbac=()=>({...RDEF,...(S.rbac||{}),SUPER_ADMIN:RPERMS});
 function admin(){const r=S.rules;
  $("app").innerHTML=`<div class="card"><h2>Business rules</h2><p class="mu">Qualification is configurable, not hard-coded.</p><div class="grid"><div><label>Points threshold</label><input id="th" type="number" min="1" value="${r.threshold}"></div><div><label>Membership bonus</label><input id="bo" type="number" min="0" value="${r.bonus}"></div></div><br><button class="pri" id="sv">Save rules</button></div>
  <div class="card"><h3>Countries</h3><div class="tw"><table><tr><th>Country</th><th>Currency</th><th>Registration bonus</th><th>Membership fee</th><th>Rate to USD</th></tr>${Object.values(COUNTRIES).map(c=>`<tr><td>${c.name}</td><td>${c.cur}</td><td>${c.bonus}</td><td>${c.fee}</td><td>${c.usd}</td></tr>`).join("")}</table></div></div>
- <div class="card"><h3>Monthly queue &amp; levels</h3><p class="mu">First paid, first listed. The queue starts fresh every month. Positions: A first 10, B next 100, C next 1,000, D next 10,000, E next 100,000, F next 1,000,000. Every ranked member gets the base points below. Level amounts default to 0 and are optional. The reveal stops if the total would exceed the budget.</p>
-<p>This month: <b>${(S.queue[ymOf(Date.now())]||[]).filter(e=>!e.voided).length}</b> listed · Points if revealed now: <b>${(()=>{const n=(S.queue[ymOf(Date.now())]||[]).filter(e=>!e.voided).length;return levelCost(n)+n*S.lv.base})()}</b></p>
-<div class="grid">${LVL.map(([l,n])=>`<div><label>Level ${l} (next ${n.toLocaleString()}) reward points</label><input id="lv-${l}" type="number" min="0" value="${S.lv.rewards[l]||0}"></div>`).join("")}<div><label>Base points per ranked member</label><input id="lvbase" type="number" min="0" value="${S.lv.base}"></div><div><label>Monthly reward budget (points)</label><input id="lvb" type="number" min="0" value="${S.lv.budget}"></div></div>
-<h3 style="margin-top:14px">Network rewards (on team product purchases)</h3><div class="grid">${S.net.bps.map((b,i)=>`<div><label>Level ${i+1} rate (basis points)</label><input id="nb${i}" type="number" min="0" value="${b}"></div>`).join("")}<div><label>Monthly cap per member (points)</label><input id="ncap" type="number" min="0" value="${S.net.cap}"></div></div><br>
+ <div class="card"><h3>Monthly queue &amp; levels</h3><p class="mu">First paid, first listed. The queue starts fresh every month. Positions: A first 10, B next 100, C next 1,000, D next 10,000, E next 100,000, F next 1,000,000. Level amounts default to 0 and are optional. The reveal stops if the total would exceed the budget.</p>
+<p>This month: <b>${(S.queue[ymOf(Date.now())]||[]).filter(e=>!e.voided).length}</b> listed · Points if revealed now: <b>${(()=>{const n=(S.queue[ymOf(Date.now())]||[]).filter(e=>!e.voided).length;return levelCost(n)})()}</b></p>
+<div class="grid">${LVL.map(([l,n])=>`<div><label>Level ${l} (next ${n.toLocaleString()}) reward points</label><input id="lv-${l}" type="number" min="0" value="${S.lv.rewards[l]||0}"></div>`).join("")}<div><label>Monthly reward budget (points)</label><input id="lvb" type="number" min="0" value="${S.lv.budget}"></div></div>
+<p class="mu">Network Points rates and the monthly cap are server rules set by a Super Admin; they apply to Givana's commission on marketplace sales.</p>
 <button class="pri" id="lvs">Save</button> <button id="rev">Run reveal for this month (demo)</button>
 <p class="mu">Revealed months: ${Object.keys(S.revealed).join(", ")||"none"}. In production the reveal runs on the 1st of the next month (UTC).</p></div>
 <div class="card"><h3>Roles &amp; access</h3><p class="mu">Choose what each role can do. Guardrails: SUPER_ADMIN always has everything, and only SUPER_ADMIN can hold system settings. Changes are audited. (Prototype: no password step.)</p><div class="tw"><table><tr><th>Permission</th>${RROLES.map(r=>`<th>${r.replace("_"," ")}</th>`).join("")}</tr>${RPERMS.map(p=>`<tr><td>${p}</td>${RROLES.map(r=>{const on=rbac()[r].includes(p),lock=r==="SUPER_ADMIN"||p==="system:settings";return`<td><input type="checkbox" style="width:auto" data-rb="${r}|${p}" ${on?"checked":""} ${lock?"disabled":""} aria-label="${r} ${p}"></td>`}).join("")}</tr>`).join("")}</table></div><br><button class="pri" id="rbs">Save role access</button> <button id="rbr">Reset to defaults</button></div>
  <div class="card"><h3>Audit log</h3><div class="tw"><table><tr><th>Time</th><th>Who</th><th>Action</th><th>Ref</th></tr>${S.audit.slice(0,40).map(a=>`<tr><td>${new Date(a.t).toLocaleString()}</td><td>${esc(a.who)}</td><td>${esc(a.a)}</td><td>${esc(a.ref||"")}</td></tr>`).join("")||"<tr><td colspan=4>Empty.</td></tr>"}</table></div></div>`;
- $("lvs").onclick=()=>{const r={};LVL.forEach(([l])=>{r[l]=Math.max(0,parseInt($("lv-"+l).value,10)||0)});const b=parseInt($("lvb").value,10),cp=parseInt($("ncap").value,10),bp=S.net.bps.map((_,i)=>Math.max(0,parseInt($("nb"+i).value,10)||0));
-  if(!(b>=0)||!(cp>=0))return toast("Enter valid numbers.");S.lv={rewards:r,budget:b,base:Math.max(0,parseInt($("lvbase").value,10)||0)};S.net={bps:bp,cap:cp};audit("LEVEL_NETWORK_CONFIG_UPDATED","saved");save();render();toast("Saved.")};
+ $("lvs").onclick=()=>{const r={};LVL.forEach(([l])=>{r[l]=Math.max(0,parseInt($("lv-"+l).value,10)||0)});const b=parseInt($("lvb").value,10);
+  if(!(b>=0))return toast("Enter valid numbers.");S.lv={rewards:r,budget:b};audit("LEVEL_NETWORK_CONFIG_UPDATED","saved");save();render();toast("Saved.")};
  $("rev").onclick=()=>revealMonth(ymOf(Date.now()));
  $("rbs").onclick=()=>{const n={};RROLES.forEach(r=>n[r]=[]);document.querySelectorAll("[data-rb]").forEach(c=>{const[r,p]=c.dataset.rb.split("|");if(c.checked&&r!=="SUPER_ADMIN"&&p!=="system:settings")n[r].push(p)});delete n.SUPER_ADMIN;S.rbac=n;audit("RBAC_UPDATED","role permissions");save();render();toast("Role access saved.")};
  $("rbr").onclick=()=>{S.rbac=null;audit("RBAC_RESET","defaults");save();render();toast("Reset to defaults.")};
@@ -623,9 +619,9 @@ function admin(){if(guard())return;const r=S.rules,o=opsCounts(),ym=ymOf(Date.no
   h+=`<div class="card"><h3>Currency &amp; exchange rates</h3><p class="mu">Rates are units per 1 USD. New rates are added to the history; old rows are never overwritten, and each payment keeps the rate it used.</p><div class="tw"><table><tr><th>Currency</th><th>Rate</th><th>Provider</th><th>Effective</th></tr>${S.fx.slice().sort((a,b)=>b.at.localeCompare(a.at)).map(x=>`<tr><td>${x.q}</td><td>${x.rate}</td><td>${esc(x.provider)}</td><td>${x.at.replace("T"," ").slice(0,16)}</td></tr>`).join("")}</table></div>
   <div class="row" style="justify-content:flex-start"><select id="fxq" aria-label="Currency"><option>ETB</option><option>KES</option></select><input id="fxr" type="number" step="0.01" min="0" aria-label="Rate per USD" placeholder="Rate per USD" style="max-width:160px"><input id="fxp" aria-label="Rate provider" placeholder="Provider" value="DEMO manual" style="max-width:180px"><button id="fxadd">Add rate</button></div></div>`}
  if(can("monthly:reveal")||can("system:settings")){const n=(S.queue[ym]||[]).filter(e=>!e.voided).length;
-  h+=`<div class="card"><h3>Monthly queue &amp; levels</h3><p class="mu">First paid, first listed; the queue restarts every month. Levels are A to F only: A first 10, B next 100, C next 1,000, D next 10,000, E next 100,000, F everyone after that. There is no upper limit on payers. Every ranked member gets the base points.</p>${rewardPreviewHtml(n)}
-  ${can("system:settings")?`<div class="grid"><div><label for="lvmode">Reward mode</label><select id="lvmode"><option value="POOL" selected>A–F pool: ${S.lv.poolPct}% of this month's contributions (fixed-total mode retired)</option></select></div><div><label for="lvpct">Pool percentage of what this month's payers paid</label><input id="lvpct" type="number" min="0" max="100" value="${S.lv.poolPct||25}"></div>${LVL.map(([l])=>`<div><label for="lw-${l}">Pool weight, level ${l} (relative share per member)</label><input id="lw-${l}" type="number" min="0" value="${(S.lv.weights||{})[l]||0}"></div>`).join("")}</div><div class="grid">${LVL.map(([l,sz])=>`<input id="lv-${l}" type="hidden" value="0">`).join("")}<div><label for="lvbase">Base points per ranked member (not paid from the pool; keep 0)</label><input id="lvbase" type="number" min="0" value="${S.lv.base}"></div><div><label for="lvb">Hard cap on the monthly pool or budget (0 = no cap in pool mode)</label><input id="lvb" type="number" min="0" value="${S.lv.budget}"></div></div>
-  <p class="mu">Pool mode never pays more than the pool: each level's amount is the pool times its weight, divided by the weighted number of payers (rounded down). Fixed mode: a completely full month would cost <b>${capCost().toLocaleString()}</b> points and the reveal stops if the budget is lower.</p><h4 style="margin:14px 0 6px">Network rewards (team product purchases only)</h4><div class="grid">${S.net.bps.map((b,i)=>`<div><label for="nb${i}">Level ${i+1} rate (basis points)</label><input id="nb${i}" type="number" min="0" value="${b}"></div>`).join("")}<div><label for="ncap">Monthly cap per member (points)</label><input id="ncap" type="number" min="0" value="${S.net.cap}"></div></div><br><button class="pri" id="lvs">Save</button> `:""}
+  h+=`<div class="card"><h3>Monthly queue &amp; levels</h3><p class="mu">First paid, first listed; the queue restarts every month. Levels are A to F only: A first 10, B next 100, C next 1,000, D next 10,000, E next 100,000, F everyone after that. There is no upper limit on payers.</p>${rewardPreviewHtml(n)}
+  ${can("system:settings")?`<div class="grid"><div><label for="lvmode">Reward mode</label><select id="lvmode"><option value="POOL" selected>A–F pool: ${S.lv.poolPct}% of this month's contributions (fixed-total mode retired)</option></select></div><div><label for="lvpct">Pool percentage of what this month's payers paid</label><input id="lvpct" type="number" min="0" max="100" value="${S.lv.poolPct||25}"></div>${LVL.map(([l])=>`<div><label for="lw-${l}">Pool weight, level ${l} (relative share per member)</label><input id="lw-${l}" type="number" min="0" value="${(S.lv.weights||{})[l]||0}"></div>`).join("")}</div><div class="grid">${LVL.map(([l,sz])=>`<input id="lv-${l}" type="hidden" value="0">`).join("")}<div><label for="lvb">Hard cap on the monthly pool or budget (0 = no cap in pool mode)</label><input id="lvb" type="number" min="0" value="${S.lv.budget}"></div></div>
+  <p class="mu">Pool mode never pays more than the pool: each level's amount is the pool times its weight, divided by the weighted number of payers (rounded down). Fixed mode: a completely full month would cost <b>${capCost().toLocaleString()}</b> points and the reveal stops if the budget is lower.</p><p class="mu">Network Points rates and the monthly cap are server rules set by a Super Admin; they apply to Givana's commission on marketplace sales.</p><button class="pri" id="lvs">Save</button> `:""}
   ${can("monthly:reveal")?`<button id="rev">Run reveal for this month (demo)</button>`:""}<p class="mu">Revealed months: ${Object.keys(S.revealed).join(", ")||"none"}. Production runs the reveal on the 1st (UTC).</p></div>`}
  if(can("system:settings")){h+=`<div class="card"><h3>Roles &amp; access</h3><p class="mu">SUPER_ADMIN always has everything; only SUPER_ADMIN can hold system settings.</p><div class="tw"><table><tr><th>Permission</th>${RROLES.map(x=>`<th>${x.replace("_"," ")}</th>`).join("")}</tr>${RPERMS.map(p=>`<tr><td>${p}</td>${RROLES.map(x=>{const on=rbac()[x].includes(p),lock=x==="SUPER_ADMIN"||p==="system:settings";return`<td><input type="checkbox" style="width:auto" data-rb="${x}|${p}" ${on?"checked":""} ${lock?"disabled":""} aria-label="${x} ${p}"></td>`}).join("")}</tr>`).join("")}</table></div><br><button class="pri" id="rbs">Save role access</button> <button id="rbr">Reset to defaults</button></div>`}
  h+=`<div class="card"><h3>Audit log</h3><div class="tw"><table><tr><th>Time</th><th>Actor</th><th>Action</th><th>Record</th></tr>${S.audit.slice(0,50).map(a=>`<tr><td>${new Date(a.t).toLocaleString()}</td><td>${esc(a.who)}</td><td>${esc(a.a)}</td><td>${esc(a.ref||"")}</td></tr>`).join("")||"<tr><td colspan=4>Empty.</td></tr>"}</table></div></div>`;
@@ -642,8 +638,8 @@ function admin(){if(guard())return;const r=S.rules,o=opsCounts(),ym=ymOf(Date.no
   const cc={};for(const k of Object.keys(COUNTRIES)){const b=parseInt($("cb-"+k).value,10),f=parseInt($("cf-"+k).value,10);if(!(b>=0)||!(f>=0))return toast("Enter valid numbers.");cc[k]={bonus:b,fee:f}}
   S.rules={threshold:tt,bonus:bb};S.cfg.drPct=dp;S.cfgC=cc;applyCfg();audit("SETTINGS_UPDATED","rules and countries");save();render();toast("Saved.")};
  const fa=$("fxadd");if(fa&&can("system:settings"))fa.onclick=()=>{const rt=parseFloat($("fxr").value);if(!(rt>0&&rt<1e6))return toast("Enter a valid rate.");S.fx.push({q:$("fxq").value,rate:rt,provider:($("fxp").value||"manual").trim().slice(0,40),at:new Date().toISOString()});audit("FX_RATE_ADDED",$("fxq").value+" "+rt);save();render();toast("Rate added to history.")};
- const lv=$("lvs");if(lv&&can("system:settings"))lv.onclick=()=>{const rw={};LVL.forEach(([l])=>{rw[l]=Math.max(0,parseInt($("lv-"+l).value,10)||0)});const b=parseInt($("lvb").value,10),cp=parseInt($("ncap").value,10),bp=S.net.bps.map((_,i)=>Math.max(0,parseInt($("nb"+i).value,10)||0));
-  if(!(b>=0)||!(cp>=0))return toast("Enter valid numbers.");const nl=readLv(rw,b);if(!nl)return;S.lv=nl;S.net={bps:bp,cap:cp};audit("LEVEL_NETWORK_CONFIG_UPDATED","saved");save();render();toast("Saved.")};
+ const lv=$("lvs");if(lv&&can("system:settings"))lv.onclick=()=>{const rw={};LVL.forEach(([l])=>{rw[l]=Math.max(0,parseInt($("lv-"+l).value,10)||0)});const b=parseInt($("lvb").value,10);
+  if(!(b>=0))return toast("Enter valid numbers.");const nl=readLv(rw,b);if(!nl)return;S.lv=nl;audit("LEVEL_NETWORK_CONFIG_UPDATED","saved");save();render();toast("Saved.")};
  const rv=$("rev");if(rv&&can("monthly:reveal"))rv.onclick=()=>revealMonth(ym);
  const rs=$("rbs");if(rs&&can("system:settings")){rs.onclick=()=>{const n={};RROLES.forEach(x=>n[x]=[]);document.querySelectorAll("[data-rb]").forEach(c=>{const[x,p]=c.dataset.rb.split("|");if(c.checked&&x!=="SUPER_ADMIN"&&p!=="system:settings")n[x].push(p)});delete n.SUPER_ADMIN;S.rbac=n;audit("RBAC_UPDATED","role permissions");save();render();toast("Role access saved.")};$("rbr").onclick=()=>{S.rbac=null;audit("RBAC_RESET","defaults");save();render();toast("Reset to defaults.")}}}
 
@@ -807,7 +803,7 @@ function submitSponsorCampaign(sp,title,pts,cap,end){if(title.length<3||title.le
 async function init(){await seedDemo();seedCampaigns();render()}
 
 // ================= v4 layer: pool-share rewards, product images, Platinum stores, sponsor verification & renewal =================
-S.lv.mode="POOL";if(!S.lv.fin1){S.lv.poolPct=25;S.lv.weights={A:6,B:5,C:4,D:3,E:2,F:1};S.lv.base=0;S.lv.fin1=1}
+S.lv.mode="POOL";if(!S.lv.fin1){S.lv.poolPct=25;S.lv.weights={A:6,B:5,C:4,D:3,E:2,F:1};delete S.lv.base;S.lv.fin1=1}
 if(!S.lv.poolPct)S.lv.poolPct=25;
 if(!S.lv.weights)S.lv.weights={A:6,B:5,C:4,D:3,E:2,F:1};
 S.lvmeta=S.lvmeta||{};
@@ -826,24 +822,24 @@ function revealMonth(ym){if(S.revealed[ym])return toast("This month is already r
  const mode="POOL";let extra={},info;
  if(mode==="POOL"){const pc=poolCalc(q);extra=pc.extra;info={mode,pct:S.lv.poolPct,members:pc.n,collected:pc.collected,pool:pc.pool,paid:pc.paid,left:pc.left}}
  else{const cost=levelCost(q.length);if(cost>S.lv.budget)return toast("Level rewards ("+cost+") exceed the budget ("+S.lv.budget+"). Reveal stopped.");
-  LVL.forEach(([l])=>{extra[l]=Math.max(0,(S.lv.rewards[l]||0)-S.lv.base)});info={mode,members:q.length,budget:S.lv.budget,cost}}
- const out={};q.forEach(e=>{if(S.lv.base>0)postAs(e.email,"EARNED",S.lv.base,"Monthly base points ("+ym+")","base-"+ym+"-"+e.email);
+  LVL.forEach(([l])=>{extra[l]=S.lv.rewards[l]||0});info={mode,members:q.length,budget:S.lv.budget,cost}}
+ const out={};q.forEach(e=>{
   const lv=levelOf(e.pos),rw=extra[lv]||0;if(rw>0)postAs(e.email,"LEVEL_REWARD",rw,"Level "+lv+" reward ("+ym+")","level-"+ym+"-"+e.email);
   const base=monthSum(e.email,x=>x.type==="EARNED"||x.key.startsWith("refund-base"),ym),network=monthSum(e.email,x=>x.type==="NETWORK_REWARD"||x.key.startsWith("net-claw"),ym),
   bonus=monthSum(e.email,x=>x.type.endsWith("_BONUS")||x.type==="LEVEL_REWARD"||x.key.startsWith("refund-bonus"),ym);
-  out[e.email]={level:lv,rank:e.pos,base,network,bonus,total:base+network+bonus,reward:monthSum(e.email,x=>x.key.startsWith("base-"+ym)||x.key.startsWith("level-"+ym)||x.type==="NETWORK_REWARD",ym)}});
+  out[e.email]={level:lv,rank:e.pos,base,network,bonus,total:base+network+bonus,reward:monthSum(e.email,x=>x.key.startsWith("level-"+ym)||x.type==="NETWORK_REWARD",ym)}});
  S.revealed[ym]=out;S.lvmeta[ym]=info;audit("MONTH_REVEALED",ym+" ("+q.length+")");save();render();toast("Revealed "+q.length+" members for "+ym+".")}
 function rewardPreviewHtml(n){const q=(S.queue[ymOf(Date.now())]||[]).filter(e=>!e.voided);
  if(false)return`<p>This month: <b>${n}</b> listed · Points if revealed now: <b>${levelCost(n)}</b></p>`;
- const pc=poolCalc(q);return`<p>This month: <b>${n}</b> payers · paid in: <b>${pc.collected.toLocaleString()}</b> points · reward pool (${S.lv.poolPct}%): <b>${pc.pool.toLocaleString()}</b></p><p class="mu">If revealed now: ${LVL.filter(([l])=>pc.counts[l]).map(([l])=>`${l} ${pc.counts[l].toLocaleString()} members × ${(S.lv.base+pc.extra[l]).toLocaleString()}`).join(" · ")||"nobody yet"}. Paid from the pool: ${pc.paid.toLocaleString()}; left unallocated: ${pc.left.toLocaleString()}. The pool can never be exceeded.</p>`}
+ const pc=poolCalc(q);return`<p>This month: <b>${n}</b> payers · paid in: <b>${pc.collected.toLocaleString()}</b> points · reward pool (${S.lv.poolPct}%): <b>${pc.pool.toLocaleString()}</b></p><p class="mu">If revealed now: ${LVL.filter(([l])=>pc.counts[l]).map(([l])=>`${l} ${pc.counts[l].toLocaleString()} members × ${(pc.extra[l]).toLocaleString()}`).join(" · ")||"nobody yet"}. Paid from the pool: ${pc.paid.toLocaleString()}; left unallocated: ${pc.left.toLocaleString()}. The pool can never be exceeded.</p>`}
 function readLv(rw,b){const mode="POOL",pct=parseInt($("lvpct").value,10),w={};
  for(const[l]of LVL){const v=parseInt($("lw-"+l).value,10);if(!(v>=0&&v<=1000000))return toast("Weights must be whole numbers from 0 to 1,000,000."),null;w[l]=v}
  if(!(pct>=0&&pct<=100))return toast("The pool percentage must be 0 to 100."),null;if(mode==="POOL"&&!LVL.some(([l])=>w[l]>0))return toast("At least one weight must be above 0."),null;
- return{mode,poolPct:pct,weights:w,rewards:rw,budget:b,fin1:1,base:Math.max(0,parseInt($("lvbase").value,10)||0)}}
+ return{mode,poolPct:pct,weights:w,rewards:rw,budget:b,fin1:1}}
 function levelsPanel(){const rng=[[1,10],[11,110],[111,1110],[1111,11110],[11111,111110],[111111,null]],pool=true,q=(S.queue[ymOf(Date.now())]||[]).filter(e=>!e.voided),pc=poolCalc(q);
- const pts=l=>pool?S.lv.base+(pc.extra[l]||0):lvTotal(l);
+ const pts=l=>pool?(pc.extra[l]||0):lvTotal(l);
  return`<div class="panel"><h3>Levels and points</h3><p class="mu">Your level is decided by the order of payment this month and stays hidden until the reveal. The list starts fresh every month. There is no upper limit on the number of members; everyone after position 111,110 is level F.</p><div class="tw"><table><tr><th>Level</th><th>Positions</th><th>${pool?"Points per member (estimate now)":"Points per member"}</th></tr>${LVL.map(([l],i)=>`<tr><td><b>${l}</b></td><td>${rng[i][0].toLocaleString()}${rng[i][1]?" to "+rng[i][1].toLocaleString():" and later"}</td><td>${pts(l).toLocaleString()}</td></tr>`).join("")}</table></div>
- <p class="mu">${pool?`The reward pool is ${S.lv.poolPct}% of what this month's payers paid in, shared between levels by fixed weights, on top of the base points. The amounts above are an estimate from the ${pc.n.toLocaleString()} payers so far and change as more members pay. Final amounts are set at the reveal.`:"Amounts are set by Givana and are paid only within the approved monthly budget."} Points are program credits, not cash.</p></div>`}
+ <p class="mu">${pool?`The reward pool is ${S.lv.poolPct}% of what this month's payers paid in, shared between levels by fixed weights. The amounts above are an estimate from the ${pc.n.toLocaleString()} payers so far and change as more members pay. Final amounts are set at the reveal.`:"Amounts are set by Givana and are paid only within the approved monthly budget."} Points are program credits, not cash.</p></div>`}
 // ---- product images (demo: generated illustrations and small resized uploads; production uses scanned object storage + CDN)
 const hashStr=s=>{let h=0;for(const c of String(s))h=(h*31+c.charCodeAt(0))>>>0;return h};
 function genImg(name){const h=hashStr(name),h1=h%360,h2=(h1+55)%360;let ch=(String(name||"?").trim()[0]||"?").toUpperCase();if(!/[A-Za-z0-9\u1200-\u137F\u0600-\u06FF]/.test(ch))ch="•";
@@ -1907,6 +1903,22 @@ async function bankPanel(){
 }
 {const _a2=admin;admin=function(){_a2();bankPanel()}}
 /* ===== end S17 ===== */
+
+/* ===== S18: Network Points (member). Shows what the server created from Givana's commission; this page never calculates them. ===== */
+async function netPanel(){
+ if(!FIN.url||!FIN.token||!$("app")||tab!=="network")return;
+ let d;try{d=await bnApi("/me/network")}catch(e){return}
+ if(tab!=="network")return;
+ let box=$("netbox");if(!box){box=document.createElement("div");box.id="netbox";$("app").appendChild(box)}
+ box.innerHTML=s18NetHtml(d)}
+function s18NetHtml(d){
+ const rows=(d.recent||[]).map(r=>`<div class="row"><div>${esc(s17Utc(r.createdMs))} \u2022 Level ${esc(r.level)} \u2022 <b>${esc(r.points)} points</b></div></div>`).join("")||'<p class="mu">No Network Points yet.</p>';
+ return `<div class="card"><h2>Network Points (from the server)</h2>
+ <p class="mu">Network Points come only from the commission Givana earns when a product is sold through the Sponsor Marketplace, for members up to three levels above the buyer who paid this month's contribution. They are not calculated from the product price, and they cannot yet be transferred, spent or withdrawn. Network Point monthly income is not active.</p>
+ <div class="st"><div class="sc" style="--c:#16c79a"><div>Your Network Points</div><div class="v">${esc(d.totalPoints)}</div></div><div class="sc" style="--c:#f2c14e"><div>This month (${esc(d.period)})</div><div class="v">${esc(d.earnedThisMonth)} / ${esc(d.monthlyCapPoints)}</div><div class="mu">${esc(d.remainingThisMonth)} left under the monthly cap</div></div></div>
+ <h3>Recent rewards</h3>${rows}</div>`}
+{const _n2=network;network=function(){_n2();netPanel()}}
+/* ===== end S18 ===== */
 
 async function bnUpload(kind,file,owner){if(!file)throw new Error("evidence file required");if(file.size>5*1024*1024)throw new Error("file larger than 5 MB");return(await bnApi("/evidence",{method:"POST",body:{kind,ownerMember:owner,base64:await bnFile(file)}})).id}
 async function bnOpenEvidence(id){try{const b=await bnApi("/evidence/"+id,{raw:true});window.open(URL.createObjectURL(b),"_blank")}catch(e){toast(e.message)}}

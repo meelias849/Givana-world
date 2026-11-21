@@ -48,7 +48,7 @@ Each level's reward = floor(budget × weight ÷ total weight) in whole points; t
 - Multi-currency: only ETB payments are allocated; USD/USDT need an approved FX/conversion policy.
 - One queue place per member per month (the first verified monthly payment); extra payments count as money only.
 - Refunds after points were spent are refused if they would overspend a pool; resolve by an authorized adjustment.
-- Existing "Base points per ranked member" in the web app was not funded by any pool; its default is now 0.
+- The old per-member base-points idea no longer exists: it was permanently deleted (20 Nov 2026) and replaced by the A to F weighting 6:5:4:3:2:1. The web page no longer has it.
 - Web app weights were A100/B20/C3/D1/E1/F1 before; defaults now 6/5/4/3/2/1 per the specification.
 
 ## Not done yet (honest status)
@@ -201,3 +201,13 @@ Assumptions to confirm: PAID_OUT accounts are treated as money that has left the
 
 ## Web screens added in S17 (part 1)
 `web/givana.html` shows a Points and transfers panel on the wallet tab and a Bank settlement panel on the admin tab. They use the server address and token the page already asks for. `test/frontend.test.js` runs the shipped screen code against the real server. English only for now; no real browser testing yet.
+
+## Sponsor Marketplace sales and Network Points (S14, off by default)
+Owner decisions of 20 Nov 2026. A sale is recorded only from a backend-verified, SUCCEEDED, ETB payment event with `kind: "MARKETPLACE_SALE"` (`member` = the buyer, `sponsor`, `productRef`, `amountMinor` = the product price), through `/webhooks/:provider` or, outside production, `/sandbox/payment`. Nothing is recorded unless the product is sold; repeated events (same provider reference) are ignored; refunds and reversals are PENDING_APPROVAL and refused.
+- **Commission:** the versioned `MARKETPLACE_COMMISSION` rule (10%). Only the commission enters the books (EXTERNAL to Standard and the Network liability); the product price never does.
+- **Network Points:** only from that commission, never from the price, registration fees or membership fees. The versioned `NETWORK_REWARD` rule: level 1 / 2 / 3 = the buyer's referrer chain (qualified referrals only) at 5% / 3% / 1% of the commission, a monthly cap of 5,000 points per member (calendar month, UTC). Points are whole (1 point = 1 ETB, rounded down).
+- **Eligibility:** the upline member must have a server-verified monthly contribution payment for the month of the sale, made at or before the sale. This is separate from the Edir six-month continuity rule.
+- **Not credited to a member:** no upline, upline not eligible, cap reached, or a share under 1 point. That share goes to Givana's Standard Account (owner decision), recorded per level with its reason in `network_rewards`.
+- **Accounting:** credited points are funded from the commission into `OBLIG_NETWORK` (liability, never income); reconciliation checks that Network Points x 100 equal it, each sale adds up, the cap holds, and Network Points are never transferable or spendable. Network Points are their own wallet category (`NETWORK`): transfers, withdrawals, conversion, spending and expiry are PENDING_APPROVAL and off. Network Point Monthly Income stays disabled.
+- **Routes:** `GET /me/network` (own points, cap, recent rewards, never who bought what), `GET /admin/marketplace/report`, `POST /admin/marketplace/settings {enabled}` (Super Admin). Rates and the cap are changed only through the versioned rules (`/admin/rules/propose` and `/approve`).
+- **Development defaults awaiting your confirmation:** qualified referrals form the level chain; eligibility is checked at the sale time; a cap-limited or sub-point remainder goes to Standard; the remaining 91% of the commission goes to Standard.

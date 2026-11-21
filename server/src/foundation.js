@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS finance_transactions (
 CREATE INDEX IF NOT EXISTS ix_ledger_event ON ledger(event);
 CREATE TABLE IF NOT EXISTS allocation_rules (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  rule_type TEXT NOT NULL CHECK (rule_type IN ('REGISTRATION','MONTHLY','POINT_COMMISSION','REFERRAL','CAMPAIGN_FEE','POINT_VALUE','WITHDRAWAL_FEE','TRANSFER_FEE')),
+  rule_type TEXT NOT NULL CHECK (rule_type IN ('REGISTRATION','MONTHLY','POINT_COMMISSION','REFERRAL','CAMPAIGN_FEE','POINT_VALUE','WITHDRAWAL_FEE','TRANSFER_FEE','MARKETPLACE_COMMISSION','NETWORK_REWARD')),
   version INTEGER NOT NULL, params TEXT NOT NULL, effective_from_ms INTEGER NOT NULL,
   proposed_by TEXT NOT NULL, reason TEXT, created_ms INTEGER NOT NULL, legacy INTEGER NOT NULL DEFAULT 0,
   UNIQUE (rule_type, version)
@@ -75,6 +75,7 @@ const SEED_ACCOUNTS = [
   ['SPONSOR_REFUND_PAYABLE', 'Sponsor budget refunds reserved for payment', 'SPONSOR', 'OBLIGATION', 0],
   ['SPONSOR_REFUNDED', 'Sponsor budget refunds paid', 'SPONSOR', 'PAID_OUT', 0],
   ['OBLIG_PURCHASED', 'Purchased-points liability (never income)', 'REWARD_ACCOUNT', 'LIABILITY', 0],
+  ['OBLIG_NETWORK', 'Network Points liability: cash set aside from the commission for points held by members (never income)', 'REWARD_ACCOUNT', 'LIABILITY', 0],
   ['PURCHASE_COMMISSION_REWARD', 'Point-purchase commission: 50% share of the Reward Account (owner decision 14-15 Nov)', 'REWARD_ACCOUNT', 'INCOME', 0],
   ['PURCHASE_COMMISSION_EDIR', 'Point-purchase commission: 50% share of the Edir & Badge Account (owner decision 14-15 Nov)', 'EDIR_BADGE', 'INCOME', 0]
 ];
@@ -92,6 +93,9 @@ const RULE_TYPES = {
     if (!['HOLD', 'REJECT'].includes(p.shortfall_policy)) throw M.err('BAD_RULE', 'shortfall_policy must be HOLD or REJECT');
   },
   CAMPAIGN_FEE: p => { intIn(p, 'fee_bps', 0, 10000); },   // a service fee, always separate from the prepaid budget
+  MARKETPLACE_COMMISSION: p => { intIn(p, 'commission_bps', 0, 10000); },   // Givana's commission on a product sold through the Sponsor Marketplace (owner: 10%, only when the product is sold)
+  NETWORK_REWARD: p => { intIn(p, 'level1_bps', 0, 10000); intIn(p, 'level2_bps', 0, 10000); intIn(p, 'level3_bps', 0, 10000); intIn(p, 'monthly_cap_points', 0, 1e9);
+    if (p.level1_bps + p.level2_bps + p.level3_bps > 10000) throw M.err('BAD_RULE', 'the three levels together cannot exceed 100% of the commission'); },   // rates apply to Givana's eligible commission, never to the product price
   TRANSFER_FEE: p => { intIn(p, 'fee_bps', 0, 9999); intIn(p, 'min_points', 1, 1000000); },   // fee is rounded UP to a whole point and taken from what the recipient receives
   WITHDRAWAL_FEE: p => { intIn(p, 'fee_bps', 0, 9999); if (!['DEDUCTED_FROM_REQUEST', 'ADDED_TO_REQUEST'].includes(p.basis)) throw M.err('BAD_RULE', 'basis must be DEDUCTED_FROM_REQUEST or ADDED_TO_REQUEST'); },
   POINT_VALUE: p => { if (p.minor_per_point !== 100) throw M.err('BAD_RULE', '1 point = 1 ETB (100 minor units) is the approved conversion'); }
@@ -122,15 +126,25 @@ const SEED_RULES = [
   ['POINT_VALUE', { minor_per_point: 100 }, '1 point = 1 ETB (owner approved 15 Nov)', 0],
   ['POINT_COMMISSION', { commission_bps: 1000, reward_share_bps: 5000, edir_badge_share_bps: 5000 }, 'development default 10% (the earlier approved purchase fee); the Super Admin sets the real rate; split fixed 50/50 Reward / Edir & Badge (owner 14-15 Nov)', 0],
   ['WITHDRAWAL_FEE', { fee_bps: 500, basis: 'DEDUCTED_FROM_REQUEST' }, 'initial 5% withdrawal service fee (owner); the calculation basis is configurable and DEDUCTED_FROM_REQUEST is the development default pending owner confirmation', 0],
+  ['MARKETPLACE_COMMISSION', { commission_bps: 1000 }, 'owner confirmed 20 Nov: Givana earns 10% commission on products sold through the Sponsor Marketplace, only when the product is sold', 0],
+  ['NETWORK_REWARD', { level1_bps: 500, level2_bps: 300, level3_bps: 100, monthly_cap_points: 5000 }, 'owner confirmed 20 Nov: 5% / 3% / 1% of Givana\'s eligible commission (9% in total), previously approved monthly cap of 5,000 points', 0],
   ['TRANSFER_FEE', { fee_bps: 500, min_points: 20 }, 'owner approved: 5% transfer fee rounded up, minimum 20 points; the fee is deducted from the recipient (master spec 13 Nov)', 0]
 ];
 
 async function makeFoundation({ get, all, run, tx, err, clock, audit, authorize, actorId, cfg, db }) {
-  // Older databases created the rule table before TRANSFER_FEE existed; rebuild it once, keeping every row and id (SQLite cannot alter a CHECK).
+  // Older databases created the rule table before NETWORK_REWARD existed; rebuild it once, keeping every row and id (SQLite cannot alter a CHECK).
   const old = await get("SELECT sql FROM sqlite_master WHERE type='table' AND name='allocation_rules'");
-  if (old && !old.sql.includes('TRANSFER_FEE')) {
-    db.exec('PRAGMA foreign_keys=OFF'); db.exec('DROP TRIGGER IF EXISTS rules_no_update'); db.exec('DROP TRIGGER IF EXISTS rules_no_delete'); db.exec('ALTER TABLE allocation_rules RENAME TO allocation_rules_old');
-    db.exec(SCHEMA.match(/CREATE TABLE IF NOT EXISTS allocation_rules \([\s\S]*?\n\);/)[0]); db.exec('INSERT INTO allocation_rules SELECT * FROM allocation_rules_old'); db.exec('DROP TABLE allocation_rules_old'); db.exec('PRAGMA foreign_keys=ON');
+  if (old && !old.sql.includes('NETWORK_REWARD')) {
+    // One transaction, so a failure leaves the old table untouched. legacy_alter_table keeps other tables' references pointing at the NAME allocation_rules
+    // (without it SQLite rewrites them to allocation_rules_old, which is then dropped and breaks every table that references a rule).
+    db.exec('PRAGMA foreign_keys=OFF'); db.exec('PRAGMA legacy_alter_table=ON');
+    try {
+      db.exec('BEGIN'); db.exec('DROP TRIGGER IF EXISTS rules_no_update'); db.exec('DROP TRIGGER IF EXISTS rules_no_delete'); db.exec('ALTER TABLE allocation_rules RENAME TO allocation_rules_old');
+      db.exec(SCHEMA.match(/CREATE TABLE IF NOT EXISTS allocation_rules \([\s\S]*?\n\);/)[0]); db.exec('INSERT INTO allocation_rules SELECT * FROM allocation_rules_old'); db.exec('DROP TABLE allocation_rules_old');
+      for (const t of ['rules_no_update', 'rules_no_delete']) db.exec(SCHEMA.match(new RegExp('CREATE TRIGGER IF NOT EXISTS ' + t + '[^\\n]*'))[0]);   // the rebuild drops them; they must come back or rule versions would stop being append-only
+      db.exec('COMMIT');
+    } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
+    finally { db.exec('PRAGMA legacy_alter_table=OFF'); db.exec('PRAGMA foreign_keys=ON'); }
   }
   const now = () => clock();
   // ---------- registry and balances ----------

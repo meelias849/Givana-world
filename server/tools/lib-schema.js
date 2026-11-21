@@ -12,11 +12,12 @@ const { attachWithdrawals } = require('../src/withdrawals');
 const { attachCampaigns } = require('../src/campaigns');
 const { attachTransfers } = require('../src/transfers');
 const { attachBankRecon } = require('../src/bankrecon');
+const { attachMarketplace } = require('../src/marketplace');
 async function liveSchema(path = ':memory:') {
   const e = await createEngine({ path });
   await attachBenefits(e, {}); attachGiving(e, { hashKey: 'schema-only' }); attachAccounts(e, null, {}); { const w = attachWallet(e); await attachReferrals(e, w, {}); await attachPurchases(e, w); }
   await attachBeneficiaries(e); await attachWithdrawals(e, {}); await attachCampaigns(e, attachWallet(e));
-  await attachTransfers(e, attachWallet(e), null); await attachBankRecon(e);
+  await attachTransfers(e, attachWallet(e), null); await attachBankRecon(e); await attachMarketplace(e, attachWallet(e));
   return { e, rows: await e.all("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL ORDER BY rowid") };
 }
 module.exports = { liveSchema };

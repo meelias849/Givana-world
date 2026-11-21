@@ -48,4 +48,9 @@ Settlement of cash between bank accounts (Q25), rounding of non-whole purchase n
 | DEC-0S1 | 19 Nov | DEV | Sandbox payments and hand-minted tokens are refused in production; unexpected errors are never described to clients. | Closes the findings in docs/SECURITY_REVIEW.md. |
 | DEC-0S2 | 19 Nov | DEV | A sub-1-ETB remainder that cannot buy a whole point joins the purchase commission; transfer fee is rounded up and deducted from the recipient. | Least invented behaviour; flagged for owner confirmation. |
 | DEC-0S3 | 19 Nov | DEV | Bank reconciliation: statements for every active bank are entered together by Finance; a total difference needs a documented resolution by a different Admin; PAID_OUT accounts are treated as money that has left the banks. | No bank feed exists; assumptions flagged for Finance to confirm. |
+| DEC-0N1 | 20 Nov | OWNER | Eligible commission is the 10% Givana earns on products sold through the Sponsor Marketplace, only when the product is sold. | Owner answer to question 2. |
+| DEC-0N2 | 20 Nov | OWNER | Network Points: levels 1 to 3 at 5% / 3% / 1% of that commission, monthly cap 5,000 points; points are whole, as previously decided. | Owner confirmed document of 20 Nov and answer 3. |
+| DEC-0N3 | 20 Nov | OWNER | A level share that is not paid to a member is calculated and credited to Givana income in the Standard Account. | Owner answer to question 5. |
+| DEC-0N4 | 20 Nov | DEV | Level chain = qualified referral chain; eligibility checked at the sale time; remainder under 1 point and cap excess go to Standard; credited points are funded into OBLIG_NETWORK; refunds refused. | Needed to build without asking again; to be confirmed. |
+| DEC-0N5 | 20 Nov | OWNER | Base Points are permanently deleted (replaced by the 6:5:4:3:2:1 weighting); removed from the web page. | Confirmed business rules document. |
 
