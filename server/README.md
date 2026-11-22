@@ -214,3 +214,6 @@ Owner decisions of 20 Nov 2026. A sale is recorded only from a backend-verified,
 
 ## Account screens in the web page (S17 part 2)
 `web/givana.html` now has a "Server account" card (shown on the wallet, network and admin tabs): create an account, enter the verification code from the email, sign in, forgot password and reset with the emailed code, sign out. It uses `/auth/register`, `/auth/verify-email`, `/auth/login`, `/auth/forgot-password`, `/auth/reset-password` and `/auth/logout`. The password is sent once and never kept in the page (the fields are cleared after every attempt); the session token is held in memory only, so reloading the page signs the person out. Registration and password-reset answers are the same whether or not an address exists. After sign-in the Points, Network Points and bank panels load with the real session. The verification and reset codes are typed in: the email wording and link format belong to the email service, which is not chosen yet (the server only hands the code to the configured mailer).
+
+## Assembly
+`src/assemble.js` builds the whole application (engine, every module, provider adapters, HTTP server) from one options object; `src/server.js` only reads the environment and listens. Tests use the same function, so they exercise exactly what runs in production.

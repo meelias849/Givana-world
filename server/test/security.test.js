@@ -54,3 +54,58 @@ test('S5. every module loads together without clashing table, index or trigger n
   assert.deepEqual([...seen].filter(([, n]) => n > 1), []);
   for (const t of ['member_point_transfers', 'point_transfers', 'bank_reconciliations', 'bank_movements', 'platform_point_holdings']) assert.ok(seen.has(t), t);   // two different transfer tables, both present
 });
+
+// ---------- generated checks over EVERY route in src/app.js, built with the same assembly the real server uses ----------
+const fs = require('fs'), nodePath = require('path'), { assemble } = require('../src/assemble');
+function routeTable() {
+  const src = fs.readFileSync(nodePath.join(__dirname, '../src/app.js'), 'utf8'), routes = [];
+  for (const m of src.matchAll(/p === '([^']+)'\s*&&\s*req\.method === '(GET|POST|PUT|DELETE)'/g)) routes.push({ method: m[2], path: m[1] });
+  for (const m of src.matchAll(/\(m = (\/\^.*?\$\/)\.exec\(p\)\)\s*&&\s*req\.method === '(GET|POST|PUT|DELETE)'/g)) {
+    const p = m[1].slice(1, -1).replace(/^\^/, '').replace(/\$$/, '').replace(/\\\//g, '/').replace(/\(\\d\{4\}-\\d\{2\}\)/g, '2026-01').replace(/\(\\d\+\)/g, '1').replace(/\(\[0-9a-f\]\{32\}\)/g, '0'.repeat(32)).replace(/\(\\w\+\)/g, 'x').replace(/\(\[\\w-\]\+\)/g, 'x').replace(/\(([a-z-]+)(\|[a-z-|]+)\)/g, '$1');
+    routes.push({ method: m[2], path: p });
+  }
+  return routes;
+}
+async function bootAll() {
+  const a = await assemble({ env: 'sandbox', secret: 'sec', scryptN: 1024 }); await new Promise(r => a.server.listen(0, '127.0.0.1', r)); const base = 'http://127.0.0.1:' + a.server.address().port;
+  const call = async (method, path, tok, body) => { const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) }, body: method === 'POST' ? (body === undefined ? '{}' : body) : undefined }); const text = await r.text(); let j = null; try { j = JSON.parse(text); } catch (_) {} return { status: r.status, j, text }; };
+  const x = await a.accounts.register({ email: 'm@example.com', password: PW }); await a.accounts.verifyEmail(x.devToken); const member = (await a.accounts.login({ email: 'm@example.com', password: PW })).token;
+  return { ...a, call, base, member, tok: role => signToken({ role, sub: role.toLowerCase() + '1' }, 'sec') };
+}
+test('S6. the route list is complete, every route needs a login except the deliberately public ones, and members and partners cannot reach /admin or /system', async () => {
+  const t = await bootAll(), routes = routeTable();
+  try {
+    assert.ok(routes.length >= 100, 'route extraction found ' + routes.length);
+    const open = []; for (const r of routes) { const x = await t.call(r.method, r.path); if (x.status !== 401) open.push(`${r.method} ${r.path} ${x.status}`); }
+    assert.deepEqual(open, ['GET /public/policy 200']);                                          // a new public route must be added here on purpose
+    const wrong = [];
+    for (const r of routes.filter(r => /^\/(admin|system)\//.test(r.path))) for (const [who, tok] of [['member session', t.member], ['SPONSOR', t.tok('SPONSOR')], ['CHARITY_PARTNER', t.tok('CHARITY_PARTNER')]]) {
+      const x = await t.call(r.method, r.path, tok); if (x.status !== 403) wrong.push(`${who} ${r.method} ${r.path} -> ${x.status}`);
+    }
+    assert.deepEqual(wrong, []);
+  } finally { t.server.close(); }
+});
+test('S7. malformed or hostile request bodies never crash a route (no 500) and every refusal is a JSON error', async () => {
+  const t = await bootAll(), routes = routeTable().filter(r => r.method === 'POST').concat(['/auth/register', '/auth/verify-email', '/auth/login', '/auth/logout', '/auth/forgot-password', '/auth/reset-password', '/webhooks/sandbox', '/sandbox/payment'].map(path => ({ method: 'POST', path })));
+  const bodies = ['null', '[]', '"x"', '123', 'true', '{}', '{', '{"__proto__":{"role":"SUPER_ADMIN"}}', '{"constructor":{"prototype":{"role":"SUPER_ADMIN"}}}', JSON.stringify({ amount: 1e308, points: 1e300, amountMinor: 1e300, idemKey: 'k'.repeat(5000), note: 'n'.repeat(5000), email: 'e'.repeat(5000), toMemberNo: [1], password: { a: 1 } }),
+    JSON.stringify({ amount: '9'.repeat(400), points: -5, id: -1, asOf: 'x', statements: 'x', members: 5, items: null }), JSON.stringify({ a: { b: { c: { d: { e: [1, [2, [3]]] } } } } }), JSON.stringify({ amount: { toString: 1 }, points: [], email: {}, token: [], status: {}, kind: {} })];
+  const crashes = [];
+  try {
+    for (const [name, tok] of [['SUPER_ADMIN', t.tok('SUPER_ADMIN')], ['FINANCE', t.tok('FINANCE')], ['member', t.member], ['none', null]]) for (const r of routes) for (const b of bodies) {
+      const x = await t.call('POST', r.path, tok, b); if (x.status >= 500 || (x.status >= 400 && !x.j)) crashes.push(`${name} POST ${r.path} ${b.slice(0, 40)} -> ${x.status} ${x.text.slice(0, 80)}`);
+    }
+    assert.deepEqual([...new Set(crashes.map(c => c.split(' ').slice(1, 3).join(' ') + ' -> ' + c.split('-> ')[1].slice(0, 60)))].slice(0, 25), []);
+  } finally { t.server.close(); }
+});
+test('S8. responses carry hardening headers (HSTS only in production); slow clients are cut off; huge point counts are refused before any arithmetic', async () => {
+  const t = await bootAll();
+  try {
+    const x = await fetch(t.base + '/public/policy'); const h = k => x.headers.get(k);
+    assert.equal(h('x-content-type-options'), 'nosniff'); assert.equal(h('cache-control'), 'no-store'); assert.equal(h('content-security-policy'), "default-src 'none'; frame-ancestors 'none'"); assert.equal(h('x-frame-options'), 'DENY'); assert.equal(h('referrer-policy'), 'no-referrer'); assert.equal(h('strict-transport-security'), null);
+    assert.deepEqual([t.server.headersTimeout, t.server.requestTimeout, t.server.keepAliveTimeout, t.server.maxHeadersCount], [15e3, 30e3, 5e3, 50]);
+    const q = await t.call('GET', '/points/transfer-quote?points=' + 2 ** 60, t.member); assert.equal(q.status, 422); assert.equal(q.j.error, 'BAD_AMOUNT');
+    assert.equal((await t.call('GET', '/points/transfer-quote?points=1000000000', t.member)).status, 200);
+  } finally { t.server.close(); }
+  const { buildServer } = require('../src/app'); const e = await createEngine({ env: 'production' }); const srv = buildServer({ engine: e, secret: 'sec', env: 'production', adapters: {} }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  try { const y = await fetch('http://127.0.0.1:' + srv.address().port + '/public/policy'); assert.equal(y.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains'); } finally { srv.close(); }
+});

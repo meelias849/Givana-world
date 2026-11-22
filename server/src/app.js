@@ -5,7 +5,7 @@ const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
 function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, marketplace: MK, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, wallet: W, secret, env = 'sandbox', origin = '', adapters }) {
-  const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
+  const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', ...(env === 'production' ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' } : {}), 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   // Behind a load balancer every request arrives from the proxy's address, so the per-IP limits would hit everyone at once. With GIVANA_TRUST_PROXY=1 the
   // address the proxy appended (the right-most X-Forwarded-For entry) is used; it is off by default because anyone can send that header when there is no proxy.
@@ -14,7 +14,7 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
   const limit = (key, max, windowMs) => { const now = Date.now(), a = (hits.get(key) || []).filter(t => now - t < windowMs); if (a.length >= max) throw Object.assign(new Error('too many requests'), { code: 'RATE_LIMITED' }); a.push(now); hits.set(key, a); if (hits.size > 5000) for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] > windowMs) hits.delete(k); };
   const readRaw = (req, max = 8e6) => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > max) { no(Object.assign(new Error('too large'), { code: 'BODY_TOO_LARGE' })); req.destroy(); } }); req.on('end', async () => await ok(b)); req.on('error', no); });
   const STATUS = { REFUND_RULE_PENDING: 409, NO_RULE: 503, MISSING_STATEMENTS: 422, NO_BANK_ACCOUNTS: 409, ALREADY_DECIDED: 409, DUPLICATE_BANK_REFERENCE: 409, BELOW_MINIMUM: 422, SELF_TRANSFER: 422, NOT_TRANSFERABLE: 422, IDEM_CONFLICT: 409, NO_TRANSFER_RULE: 503, BAD_POLICY: 422, SELF_APPROVAL: 403, BAD_STATE: 409, BAD_AMOUNT: 422, UNKNOWN_CATEGORY: 422, INVALID_CREDENTIALS: 401, TOO_MANY_ATTEMPTS: 429, RATE_LIMITED: 429, EMAIL_NOT_VERIFIED: 403, INVALID_TOKEN: 400, WEAK_PASSWORD: 422, BAD_EMAIL: 422, PASSWORD_INVALID: 403, ACCOUNT_DISABLED: 403, EMAIL_TAKEN: 409, BAD_MEMBER_NO: 422, SELF_LOOKUP: 422, FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 409, TARGET_REACHED: 409, RECIPIENT_NOT_ELIGIBLE: 422, FEATURE_DISABLED: 403, RATE_NOT_APPROVED: 409, ALREADY_CONFIRMED: 409, ALLOCATION_TOTAL_MISMATCH: 422, OVER_ALLOCATION: 422, RECIPIENT_REQUIRED: 422, BANK_REVIEW_REQUIRED: 409, PAYOUTS_DISABLED: 403, AMOUNT_MISMATCH: 422, ALLOCATION_ALREADY_PAID: 409, IDEMPOTENCY_CONFLICT: 409, BAD_REQUEST: 400, BAD_CONFIG: 422, BAD_RULE: 422, UNKNOWN_ACCOUNT: 500, SECOND_APPROVER_REQUIRED: 403, CHECKLIST_INCOMPLETE: 422, RELEASE_GATE_NOT_APPROVED: 403, ALREADY_APPROVED: 409, ALREADY_RESOLVED: 409, INVALID_STATE: 409, SELF_APPROVAL: 403, INSUFFICIENT_BENEFICIARY_FUNDS: 409, RECIPIENT_NOT_ELIGIBLE: 409, DUPLICATE_BANK_REFERENCE: 409, AMOUNT_MISMATCH: 422, BANK_VERIFICATION_REQUIRED: 422, DOCUMENTS_REQUIRED: 422, EVIDENCE_REQUIRED: 422, EVIDENCE_REVIEW_REQUIRED: 422, BAD_BANK_ACCOUNT: 422, BAD_FILE: 422, REASON_REQUIRED: 422, SPONSOR_BUDGET_NOT_FUNDED: 409, CAMPAIGN_BUDGET_EXHAUSTED: 409, CAMPAIGN_NOT_ACTIVE: 409, CHALLENGE_FULL: 409, ALREADY_SUBMITTED: 409, ALREADY_CHOSEN: 409, CHOICE_NOT_ALLOWED: 403, RECIPIENT_NOT_ALLOWED: 403, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 422, TARGET_REACHED: 409, CONFLICT_OF_INTEREST: 403, INSUFFICIENT_BUDGET: 409, BAD_EVENT: 400 };
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     try {
       if (req.method === 'OPTIONS') return send(res, 204, {});
       const url = new URL(req.url, 'http://x'), p = url.pathname, q = url.searchParams;
@@ -23,6 +23,7 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       const actor = (legacyOk ? verifyToken(bearer, secret) : null) || (ACC ? await ACC.sessionActor(bearer) : null);
       const raw = req.method === 'POST' ? await readRaw(req) : '';
       let body = {}; try { body = raw ? JSON.parse(raw) : {}; } catch { return send(res, 400, { error: 'BAD_JSON' }); }
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) return send(res, 400, { error: 'BAD_JSON', message: 'a JSON object is required' });   // null, arrays and bare values would crash handlers that read fields
       let m;
       if (p === '/health') return send(res, 200, { ok: true, env });
       if (p === '/public/policy' && req.method === 'GET') return send(res, 200, await B.publicPolicy());   // non-sensitive: amounts, thresholds, limits
@@ -233,6 +234,8 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       send(res, 404, { error: 'NOT_FOUND' });
     } catch (e) {
       // Only errors the application raised on purpose (or the transport codes mapped above) reach the client; anything else (database, runtime) is logged here and answered with a bare 500.
+      // A missing or wrongly typed field that reaches the database layer is the caller's mistake, not a server fault: answer 400 without describing the query.
+      if (e instanceof TypeError && /cannot be bound to SQLite parameter/.test(e.message)) return send(res, 400, { error: 'BAD_REQUEST', message: 'a required field is missing or has the wrong type' });
       const known = e.isAppError || (e.code && STATUS[e.code] !== undefined);
       if (!known) console.error('INTERNAL', req.method, req.url && req.url.split('?')[0], e && e.stack || e);
       const status = known ? (STATUS[e.code] || 400) : 500;
@@ -240,5 +243,8 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       if (!e.code) console.error(e);
     }
   });
+  // Slow or stalled clients are cut off so they cannot hold connections open.
+  server.headersTimeout = 15e3; server.requestTimeout = 30e3; server.keepAliveTimeout = 5e3; server.maxHeadersCount = 50;
+  return server;
 }
 module.exports = { buildServer };

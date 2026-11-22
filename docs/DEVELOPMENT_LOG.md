@@ -155,3 +155,7 @@ Register, verify email, sign in, forgot and reset password, and sign out in `web
 **Limits:** no real browser was available (layout, keyboard and screen-reader behaviour unchecked); English only; verification and reset codes are typed in because no email service is chosen; no "change password while signed in" or account-deletion screen; the older demo sign-in inside the page is unchanged.
 **Next:** the final security review (login throttling, session handling, token exposure in the page, CORS and headers for a real deployment), then the remaining screens.
 
+## Final security review pass 2 (21 Nov 2026)
+Generated route-matrix and hostile-body tests over all 120 routes, built on a new shared `src/assemble.js` (the real server and the tests now assemble the application in one place). Fixed: non-object bodies, unbindable fields (400 instead of 500 on eight routes), object and huge amounts in `toMinor`, unbounded transfer point counts, missing hardening headers and connection timeouts. Details and the open list before real money are in `docs/SECURITY_REVIEW.md`. 254 tests pass on SQLite.
+**Remaining roadmap:** Network Points spending and withdrawal rules, refunds of marketplace sales, Network Point Monthly Income, explicit PENDING_REVEAL and automatic reveal, remaining member and admin screens (referrals, withdrawals, campaigns, beneficiaries, benefits), translations, PostgreSQL run, real email service. All of these wait for decisions or outside services.
+

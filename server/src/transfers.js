@@ -33,7 +33,7 @@ async function attachTransfers(engine, wallet, accounts) {
 
   // Fee rounds UP, so a transfer can never be free by splitting it into tiny pieces and the platform never rounds in the sender's favour.
   function price(points, r) {
-    if (!Number.isSafeInteger(points) || points <= 0) throw err('BAD_AMOUNT', 'points must be a positive whole number');
+    if (!Number.isSafeInteger(points) || points <= 0 || points > 1e9) throw err('BAD_AMOUNT', 'points must be a positive whole number of at most 1,000,000,000');   // also keeps the fee arithmetic exact
     if (points < r.params.min_points) throw err('BELOW_MINIMUM', `the minimum transfer is ${r.params.min_points} points`);
     const fee = Math.ceil(points * r.params.fee_bps / 10000), received = points - fee;
     if (received < 1) throw err('BAD_AMOUNT', 'amount is too small to leave at least 1 point after the fee');

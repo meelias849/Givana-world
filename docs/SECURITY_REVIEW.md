@@ -20,3 +20,34 @@ Sessions and email tokens are stored only as SHA-256 hashes and expire; password
 4. The login throttle by email can be used to lock a victim out for the lockout period; consider CAPTCHA or per-IP plus per-account tuning.
 5. Backups, key rotation for `GIVANA_DATA_KEY` and secret management belong to the hosting setup (provider not chosen).
 6. A full review is still due at the end of the roadmap, after settlement, Network Points and the frontend wiring.
+
+# Pass 2 (final review of this roadmap, 21 Nov 2026)
+Scope: everything built since pass 1 (purchases, transfers, bank reconciliation, marketplace and Network Points, account and finance screens in the web page) plus a generated check of every route. Still a read-and-test review of this repository: no penetration test, no dependency or container scan, nothing run against PostgreSQL, no real browser.
+
+## Method that found the most
+Two generated tests now run over every route in `src/app.js` using the same assembly as the real server (`src/assemble.js`, used by `server.js` and the tests, so tests can no longer differ from production):
+- **S6:** the route list is complete (120 routes found), every route answers 401 without a login except `GET /public/policy`, and members, sponsors and charity partners get 403 on every `/admin` and `/system` route.
+- **S7:** 13 malformed or hostile bodies (null, arrays, bare values, broken JSON, `__proto__`, huge numbers, objects where text is expected, very long text) are sent to every POST route as Super Admin, Finance, member and anonymous: no route may crash, and every refusal must be a JSON error.
+
+## Fixed in this pass
+| # | Finding | Fix |
+|---|---------|-----|
+| 5 | A JSON body that was `null`, an array or a bare value crashed any route that read a field (500). | Rejected with 400 at the HTTP layer. |
+| 6 | A missing or wrongly typed field reached the database layer and ended as a 500 on eight routes (products, account home, rule approval, deceased-member deactivation, beneficiary, sandbox payments and others). | The HTTP layer answers 400 without describing the query. |
+| 7 | An object passed as an amount crashed `toMinor`; a huge digit string became `Infinity`. | Only strings and safe integers are accepted; too-large amounts are refused. |
+| 8 | Transfers accepted point counts large enough to lose precision in the fee arithmetic. | At most 1,000,000,000 points. |
+| 9 | No content-security-policy, framing or referrer headers on API answers; no connection timeouts. | Added `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `X-Frame-Options`, `Referrer-Policy`, HSTS in production; header and request timeouts, keep-alive and header-count limits. |
+| 10 | (found earlier during upgrade testing) rebuilding the rule table on an older database broke references and dropped its append-only triggers. | Fixed in S14 (test N10). |
+
+## Checked and found sound (additions)
+New money flows are append-only and idempotent, tie to the ledger in reconciliation, and cannot be edited; the web screens escape everything they show, never keep the password or show other people's identity, and keep the session token in memory only; the per-IP limiter already prunes stale keys; unknown and known email addresses get the same registration and reset answers.
+
+## Open items before real money (not fixed here)
+1. Shared rate limiting for several instances; CAPTCHA or similar on registration and password reset.
+2. A hosting-level content-security-policy and TLS for the web page (it is a single file with inline script: serve it with a hash-based policy, or move the script to a file); HSTS, CORS origin (`GIVANA_CORS_ORIGIN`) and `GIVANA_TRUST_PROXY` set for the real deployment.
+3. External penetration test, dependency and container scan, secret management and rotation for `GIVANA_DATA_KEY` and `GIVANA_TOKEN_SECRET`, backups and restore drills.
+4. Run the suite and the migration on PostgreSQL (transaction isolation, locking for the concurrent-send and duplicate-event cases).
+5. A real email service (verification and reset messages), account lockout tuning, change-password and account-deletion screens.
+6. Real-browser accessibility and layout checks of every new screen; translations of the new screens.
+7. Legal and financial review of the accounting assumptions listed in `docs/DECISIONS.md` (DEV rows) and of the PENDING_APPROVAL items.
+

@@ -9,9 +9,12 @@ function toMinor(v) {
     if (!Number.isSafeInteger(v)) throw err('BAD_AMOUNT', 'amount must be an integer number of minor units or a decimal string');
     return v; // numbers are treated as minor units
   }
-  const m = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(v).trim());
+  if (typeof v !== 'string') throw err('BAD_AMOUNT', 'amount must look like 100 or 100.50');   // objects and arrays would otherwise crash the conversion
+  const m = /^(\d+)(?:\.(\d{1,2}))?$/.exec(v.trim());
   if (!m) throw err('BAD_AMOUNT', 'amount must look like 100 or 100.50');
-  return Number(m[1]) * 100 + Number((m[2] || '').padEnd(2, '0') || 0);
+  const minor = Number(m[1]) * 100 + Number((m[2] || '').padEnd(2, '0') || 0);
+  if (!Number.isSafeInteger(minor)) throw err('BAD_AMOUNT', 'amount is too large');
+  return minor;
 }
 const fmt = minor => (minor < 0 ? '-' : '') + Math.floor(Math.abs(minor) / 100) + '.' + String(Math.abs(minor) % 100).padStart(2, '0');
 
