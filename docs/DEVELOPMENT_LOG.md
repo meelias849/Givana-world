@@ -150,3 +150,8 @@ Applied the owner's "Confirmed business rules: Network Points, Queue and Streaks
 **Still PENDING_APPROVAL:** transfers, withdrawals, conversion and expiry of Network Points; refunds of marketplace sales; Network Point Monthly Income (disabled); where Level Reward and Task Points live as wallet categories; automatic reveal on the 1st and the PENDING_REVEAL status.
 249 tests pass on SQLite; PostgreSQL still not exercised.
 
+## S17 (part 2) account screens (21 Nov 2026)
+Register, verify email, sign in, forgot and reset password, and sign out in `web/givana.html` against the existing `/auth/*` routes; the signed-in session feeds the S17 and S18 panels. Tests F7 and F8 run the shipped code against the real server (register, wrong inputs, unverified sign-in, verify with the emailed code, wrong and right password, using the session, sign out and the server refusing the old token, reset flow with the mailed code, the same answer for unknown addresses, escaping, labels, busy state). 251 tests pass on SQLite.
+**Limits:** no real browser was available (layout, keyboard and screen-reader behaviour unchecked); English only; verification and reset codes are typed in because no email service is chosen; no "change password while signed in" or account-deletion screen; the older demo sign-in inside the page is unchanged.
+**Next:** the final security review (login throttling, session handling, token exposure in the page, CORS and headers for a real deployment), then the remaining screens.
+

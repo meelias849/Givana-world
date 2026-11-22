@@ -9,17 +9,18 @@ const HTML = fs.readFileSync(path.join(__dirname, '../../web/givana.html'), 'utf
 const SUP = { role: 'SUPER_ADMIN', id: 'sup1' }, PW = 'correct horse 7';
 const between = (a, b) => { const i = HTML.indexOf(a), j = HTML.indexOf(b, i); assert.ok(i > 0 && j > i, a); return HTML.slice(i, j); };
 const BNAPI = HTML.slice(HTML.indexOf('async function bnApi('), HTML.indexOf('const bnFile='));
-const S17 = between('/* ===== S17:', '/* ===== end S17 ===== */').replace(/\{const _w2=wallet;[^\n]*\n/, '').replace(/\{const _a2=admin;[^\n]*\n/, '') + '\n' + between('/* ===== S18:', '/* ===== end S18 ===== */').replace(/\{const _n2=network;[^\n]*\n/, '');
+const S17 = between('/* ===== S17:', '/* ===== end S17 ===== */').replace(/\{const _w2=wallet;[^\n]*\n/, '').replace(/\{const _a2=admin;[^\n]*\n/, '') + '\n' + between('/* ===== S18:', '/* ===== end S18 ===== */').replace(/\{const _n2=network;[^\n]*\n/, '') + '\n' + between('/* ===== S19:', '/* ===== end S19 ===== */').replace(/^\{const _[a-z0-9]+=(wallet|network|admin);.*$/gm, '');
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 async function boot() {
+  const mails = [];
   let t = Date.UTC(2026, 0, 10, 9); const e = await createEngine({ clock: () => t });
-  const b = await attachBenefits(e, {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true }), w = attachWallet(e), pu = await attachPurchases(e, w), tr = await attachTransfers(e, w, a), br = await attachBankRecon(e); await attachReferrals(e, w, {}); const mk = await attachMarketplace(e, w);
+  const b = await attachBenefits(e, {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true, mailer: async m => { mails.push(m); } }), w = attachWallet(e), pu = await attachPurchases(e, w), tr = await attachTransfers(e, w, a), br = await attachBankRecon(e); await attachReferrals(e, w, {}); const mk = await attachMarketplace(e, w);
   const srv = buildServer({ engine: e, benefits: b, accounts: a, purchases: pu, transfers: tr, marketplace: mk, bankRecon: br, wallet: w, secret: 'sec', env: 'sandbox', adapters: {} }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
   const url = 'http://127.0.0.1:' + srv.address().port;
   const signup = async email => { const x = await a.register({ email, password: PW }); await a.verifyEmail(x.devToken); const l = await a.login({ email, password: PW }); return { token: l.token, id: (await e.get('SELECT member FROM users WHERE email=?', email)).member }; };
-  const screen = (token, extra = {}) => { const ctx = { FIN: { url, token }, esc, fetch, crypto: require('crypto').webcrypto, Date, Number, String, encodeURIComponent, $: () => null, document: {}, tab: 'wallet', ...extra }; vm.createContext(ctx); vm.runInContext(BNAPI + '\n' + S17 + '\nthis.PT=PT;this.BK=BK;this.s17Err=s17Err;this.s18NetHtml=s18NetHtml;', ctx); return ctx; };
-  return { e, a, pu, tr, br, mk, srv, url, signup, screen, adv: ms => { t += ms; }, now: () => t, F: e.foundation };
+  const screen = (token, extra = {}) => { const ctx = { FIN: { url, token }, esc, fetch, crypto: require('crypto').webcrypto, Date, Number, String, encodeURIComponent, $: () => null, document: {}, tab: 'wallet', store: { set() {}, get() { return ''; } }, render() {}, ...extra }; vm.createContext(ctx); vm.runInContext(BNAPI + '\n' + S17 + '\nthis.PT=PT;this.BK=BK;this.s17Err=s17Err;this.s18NetHtml=s18NetHtml;this.AC=AC;this.s19Html=s19Html;this.s19Err=s19Err;this.s19Login=s19Login;this.s19Register=s19Register;this.s19Verify=s19Verify;this.s19Forgot=s19Forgot;this.s19Reset=s19Reset;this.s19Logout=s19Logout;', ctx); return ctx; };
+  return { mails, e, a, pu, tr, br, mk, srv, url, signup, screen, adv: ms => { t += ms; }, now: () => t, F: e.foundation };
 }
 const fund = async (e, pu, member, amount, n) => { const i = await pu.createIntent({ member, amount, idemKey: 'fund-' + n + '-0000' }); await pu.ingest({ provider: 'SANDBOX', providerRef: 'fp' + n, status: 'SUCCEEDED', currency: 'ETB', amountMinor: i.grossMinor, intentRef: i.ref, sandbox: true }); };
 
@@ -102,4 +103,44 @@ test('F6. the page carries no Base Points and no browser-side Network reward mat
   assert.equal(/Base points|base points|lvbase|S\.lv\.base|S\.net\b|Monthly base points|"ncap"|id="nb/i.test(HTML.replace(/delete S\.lv\.base;/g, '')), false);   // the only mention left purges an old saved value
   assert.equal(/postAs\([^)]*"NETWORK_REWARD"/.test(HTML), false);                       // nothing in the page creates Network Points
   assert.ok(HTML.includes('S18: Network Points'));
+});
+
+test('F7. account screens end to end against the real server: register, verify, sign in, use the token, sign out, reset the password', async () => {
+  const { mails, srv, url, screen } = await boot();
+  try {
+    const P = screen('', {}); P.FIN.url = ''; const PW1 = 'correct horse 7', PW2 = 'another horse 99';
+    assert.equal(await P.s19Register(url, 'new@example.com', PW1, 'different', ''), false); assert.equal(P.AC.msg, 'The two passwords are not the same.');
+    assert.equal(await P.s19Register('not a url', 'new@example.com', PW1, PW1, ''), false); assert.match(P.AC.msg, /server address/);
+    assert.equal(await P.s19Register(url, 'new@example.com', 'short', 'short', ''), false); assert.match(P.AC.msg, /at least 10 characters/);
+    assert.equal(await P.s19Register(url, 'not-an-email', PW1, PW1, ''), false); assert.equal(P.AC.msg, 'Enter a valid email address.');
+    assert.equal(await P.s19Register(url, 'new@example.com', PW1, PW1, ''), true); assert.equal(P.AC.mode, 'verify'); assert.match(P.AC.msg, /If this email address can be registered/);   // the same words whether or not the address exists
+    assert.equal(await P.s19Login(url, 'new@example.com', PW1), false); assert.equal(P.AC.mode, 'verify'); assert.equal(P.AC.msg, 'Please verify your email address first.');
+    assert.equal(await P.s19Verify(url, 'wrong-code'), false); assert.match(P.AC.msg, /invalid or has expired/);
+    const verifyMail = mails.find(m => m.to === 'new@example.com' && /verif/i.test(m.kind)); assert.ok(verifyMail, JSON.stringify(mails.map(m => m.kind)));
+    assert.equal(await P.s19Verify(url, ' ' + verifyMail.token + ' '), true); assert.equal(P.AC.mode, 'signin'); assert.match(P.AC.msg, /verified/);
+    assert.equal(await P.s19Login(url, 'new@example.com', 'wrong password 1'), false); assert.equal(P.AC.msg, 'Email or password is wrong.'); assert.equal(P.FIN.token, '');
+    assert.equal(await P.s19Login(url, 'new@example.com', PW1), true); assert.ok(P.FIN.token); assert.equal(P.AC.session.role, 'MEMBER');
+    assert.match((await P.bnApi('/me/member-id')).memberNo, /^\d{8}$/);                          // the signed-in session works for the real screens
+    assert.equal(JSON.stringify(P.AC).includes(PW1), false); assert.equal(P.s19Html().includes(PW1), false); assert.ok(P.s19Html().includes('Sign out'));
+    const old = P.FIN.token; assert.equal(await P.s19Logout(), true); assert.equal(P.FIN.token, ''); assert.equal(P.AC.session, null);
+    await assert.rejects(P.bnApi('/me/member-id', { token: old }), () => true); const hdr = await fetch(url + '/me/member-id', { headers: { authorization: 'Bearer ' + old } }); assert.equal(hdr.status, 401);   // the server ended it too
+    assert.equal(await P.s19Forgot(url, 'new@example.com'), true); assert.equal(P.AC.mode, 'reset'); assert.match(P.AC.msg, /If an account exists/);
+    const resetMail = mails.filter(m => m.to === 'new@example.com').pop(); assert.ok(/reset|forgot/i.test(resetMail.kind));
+    assert.equal(await P.s19Reset(url, resetMail.token, PW2, 'nope nope nope'), false); assert.equal(await P.s19Reset(url, resetMail.token, 'short', 'short'), false);
+    assert.equal(await P.s19Reset(url, resetMail.token, PW2, PW2), true); assert.equal(P.AC.mode, 'signin');
+    assert.equal(await P.s19Login(url, 'new@example.com', PW1), false); assert.equal(await P.s19Login(url, 'new@example.com', PW2), true);
+    assert.equal(await P.s19Forgot(url, 'nobody-here@example.com'), true); assert.match(P.AC.msg, /If an account exists/);   // an unknown address gets the same answer
+  } finally { srv.close(); }
+});
+test('F8. the account screens: every field is labelled, passwords are password fields with the right autocomplete, nothing is echoed, a second click while busy does nothing', async () => {
+  const { srv, url, screen } = await boot();
+  try {
+    const P = screen(''); P.FIN.url = url; const modes = {};
+    for (const m of ['signin', 'register', 'verify', 'forgot', 'reset']) { P.AC.mode = m; modes[m] = P.s19Html(); }
+    for (const [m, h] of Object.entries(modes)) { for (const id of [...h.matchAll(/<input id="([a-z0-9]+)"/g)].map(x => x[1])) assert.ok(h.includes('<label for="' + id + '">'), m + ' ' + id); assert.ok(/id="acgo"/.test(h)); assert.ok(h.includes('id="acmsg" role="status"')); }
+    assert.ok(modes.signin.includes('id="acpw" type="password" autocomplete="current-password"')); assert.ok(modes.register.includes('id="acpw2" type="password" autocomplete="new-password"')); assert.ok(modes.reset.includes('autocomplete="one-time-code"'));
+    P.AC.msg = '<img src=x onerror=1>'; P.AC.ok = false; P.AC.email = '"><script>'; P.AC.mode = 'signin'; const h = P.s19Html(); assert.equal(/<img|<script/.test(h), false); assert.ok(h.includes('role="alert"'));
+    P.AC.busy = true; assert.equal(await P.s19Login(url, 'a@example.com', 'x'), false); assert.equal(P.AC.msg, '<img src=x onerror=1>'); assert.ok(/id="acgo"[^>]*disabled/.test(P.s19Html()));   // busy: nothing is sent
+    assert.equal(P.s19Err({ code: 'TOO_MANY_ATTEMPTS' }).includes('Too many attempts'), true);
+  } finally { srv.close(); }
 });

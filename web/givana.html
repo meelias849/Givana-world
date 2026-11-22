@@ -1919,6 +1919,51 @@ function s18NetHtml(d){
  <h3>Recent rewards</h3>${rows}</div>`}
 {const _n2=network;network=function(){_n2();netPanel()}}
 /* ===== end S18 ===== */
+/* ===== S19: server account (register, verify email, sign in, reset password, sign out). The password is sent once to the server and is never kept in this page; the session token lives in memory only. ===== */
+const AC={mode:"signin",msg:"",ok:true,busy:false,email:"",session:null};
+const s19Err=e=>({INVALID_CREDENTIALS:"Email or password is wrong.",TOO_MANY_ATTEMPTS:"Too many attempts. Please wait a few minutes or reset your password.",EMAIL_NOT_VERIFIED:"Please verify your email address first.",ACCOUNT_DISABLED:"This account is disabled. Please contact support.",BAD_EMAIL:"Enter a valid email address.",INVALID_TOKEN:"That code is invalid or has expired. Request a new one.",RATE_LIMITED:"Too many requests. Please wait a moment.",UNAUTHENTICATED:"Your session has ended. Please sign in again."})[e.code]||s17Err(e);
+function s19Url(u){u=String(u||"").trim().replace(/\/$/,"");if(!/^https?:\/\/[^\s/]+/.test(u))throw Object.assign(new Error("Enter the server address, for example https://api.givana.example"),{code:"BAD_URL"});FIN.url=u;store.set("givana.fin.url",u);return u}
+async function s19Do(f){if(AC.busy)return false;AC.busy=true;try{await f();return true}catch(e){AC.msg=s19Err(e);AC.ok=false;if(e.code==="EMAIL_NOT_VERIFIED")AC.mode="verify";return false}finally{AC.busy=false}}
+const s19Said=(m,mode)=>{AC.msg=m;AC.ok=true;if(mode)AC.mode=mode};
+const s19Same=(a,b)=>{if(a!==b)throw Object.assign(new Error("The two passwords are not the same."),{code:"MISMATCH"})};
+const s19Post=(p,body)=>bnApi(p,{method:"POST",body});
+const s19Login=(url,email,password)=>s19Do(async()=>{s19Url(url);AC.email=String(email||"").trim();const r=await s19Post("/auth/login",{email:AC.email,password});FIN.token=r.token;AC.session={role:r.role,member:r.member,expiresMs:r.expiresMs};AC.msg="";AC.ok=true});
+const s19Register=(url,email,password,again,referralCode)=>s19Do(async()=>{s19Url(url);s19Same(password,again);AC.email=String(email||"").trim();await s19Post("/auth/register",{email:AC.email,password,referralCode:String(referralCode||"").trim()||undefined});s19Said("If this email address can be registered, a verification code has been sent to it. Enter the code below.","verify")});
+const s19Verify=(url,token)=>s19Do(async()=>{s19Url(url);await s19Post("/auth/verify-email",{token:String(token||"").trim()});s19Said("Your email address is verified. You can sign in now.","signin")});
+const s19Forgot=(url,email)=>s19Do(async()=>{s19Url(url);AC.email=String(email||"").trim();await s19Post("/auth/forgot-password",{email:AC.email});s19Said("If an account exists for this email address, a reset code has been sent to it. Enter the code and a new password below.","reset")});
+const s19Reset=(url,token,password,again)=>s19Do(async()=>{s19Url(url);s19Same(password,again);await s19Post("/auth/reset-password",{token:String(token||"").trim(),newPassword:password});s19Said("Your password is changed and every other device was signed out. Sign in with the new password.","signin")});
+const s19Logout=()=>s19Do(async()=>{try{await s19Post("/auth/logout",{})}finally{FIN.token="";AC.session=null}s19Said("You are signed out.","signin")});
+function s19Html(){
+ const u=`<div><label for="acurl">Server address</label><input id="acurl" value="${esc(FIN.url)}" placeholder="https://api.givana.example" autocomplete="url"></div>`;
+ const em=`<div><label for="acemail">Email address</label><input id="acemail" type="email" autocomplete="username" value="${esc(AC.email)}"></div>`;
+ const pw=(id,label,ac)=>`<div><label for="${id}">${label}</label><input id="${id}" type="password" autocomplete="${ac}"></div>`;
+ const tok=l=>`<div><label for="actok">${l}</label><input id="actok" autocomplete="one-time-code" inputmode="text"></div>`;
+ const link=(m,l)=>`<button class="btn" type="button" data-acmode="${m}">${l}</button>`;
+ const msg=`<p id="acmsg" role="${AC.ok?"status":"alert"}">${esc(AC.msg)}</p>`, dis=AC.busy?" disabled":"";
+ if(AC.session)return `<div class="card"><h2>Server account</h2><p>Signed in as <b>${esc(AC.session.role)}</b>. Your session is kept in this page's memory only and ends when you close or reload it.</p><p><button class="btn" id="aclogout" type="button"${dis}>Sign out</button></p>${msg}</div>`;
+ const form={
+  signin:`<h3>Sign in</h3><div class="grid">${u}${em}${pw("acpw","Password","current-password")}</div><p><button class="btn pri" id="acgo" type="button"${dis}>Sign in</button></p><p>${link("register","Create an account")} ${link("forgot","Forgot password")} ${link("verify","I have a verification code")}</p>`,
+  register:`<h3>Create an account</h3><div class="grid">${u}${em}${pw("acpw","Password (at least 10 characters, not only digits)","new-password")}${pw("acpw2","Repeat the password","new-password")}<div><label for="acref">Referral code (optional)</label><input id="acref" autocomplete="off"></div></div><p><button class="btn pri" id="acgo" type="button"${dis}>Create account</button></p><p>${link("signin","I already have an account")}</p>`,
+  verify:`<h3>Verify your email address</h3><div class="grid">${u}${tok("Verification code from the email")}</div><p><button class="btn pri" id="acgo" type="button"${dis}>Verify</button></p><p>${link("signin","Back to sign in")}</p>`,
+  forgot:`<h3>Reset your password</h3><div class="grid">${u}${em}</div><p><button class="btn pri" id="acgo" type="button"${dis}>Send a reset code</button></p><p>${link("reset","I have a reset code")} ${link("signin","Back to sign in")}</p>`,
+  reset:`<h3>Choose a new password</h3><div class="grid">${u}${tok("Reset code from the email")}${pw("acpw","New password (at least 10 characters, not only digits)","new-password")}${pw("acpw2","Repeat the new password","new-password")}</div><p><button class="btn pri" id="acgo" type="button"${dis}>Change password</button></p><p>${link("signin","Back to sign in")}</p>`
+ }[AC.mode]||"";
+ return `<div class="card"><h2>Server account</h2><p class="mu">Sign in to see your real points, Member ID and transfers from the Givana server. Your password is sent to the server once and is not stored in this page.</p>${form}${msg}</div>`}
+function s19Wire(box,after){
+ const v=id=>($(id)||{}).value||"",clear=()=>["acpw","acpw2"].forEach(i=>{if($(i))$(i).value=""});
+ const run=async f=>{const ok=await f();clear();after(ok)};
+ box.querySelectorAll("[data-acmode]").forEach(b=>b.onclick=()=>{AC.mode=b.dataset.acmode;AC.msg="";AC.ok=true;if($("acemail"))AC.email=v("acemail");after(true)});
+ if($("aclogout"))$("aclogout").onclick=()=>run(()=>s19Logout());
+ if($("acgo"))$("acgo").onclick=()=>run(()=>({signin:()=>s19Login(v("acurl"),v("acemail"),v("acpw")),register:()=>s19Register(v("acurl"),v("acemail"),v("acpw"),v("acpw2"),v("acref")),verify:()=>s19Verify(v("acurl"),v("actok")),forgot:()=>s19Forgot(v("acurl"),v("acemail")),reset:()=>s19Reset(v("acurl"),v("actok"),v("acpw"),v("acpw2"))})[AC.mode]())}
+function acctPanel(){
+ if(!["wallet","network","admin"].includes(tab)||!$("app"))return;
+ let box=$("acctbox");if(!box){box=document.createElement("div");box.id="acctbox";$("app").appendChild(box)}
+ box.innerHTML=s19Html();
+ s19Wire(box,()=>{if(AC.session||!FIN.token){["ptsbox","bankbox","netbox"].forEach(i=>{const x=$(i);if(x)x.remove()})}render()})}
+{const _w3=wallet;wallet=function(){_w3();acctPanel()}}
+{const _n3=network;network=function(){_n3();acctPanel()}}
+{const _a3=admin;admin=function(){_a3();acctPanel()}}
+/* ===== end S19 ===== */
 
 async function bnUpload(kind,file,owner){if(!file)throw new Error("evidence file required");if(file.size>5*1024*1024)throw new Error("file larger than 5 MB");return(await bnApi("/evidence",{method:"POST",body:{kind,ownerMember:owner,base64:await bnFile(file)}})).id}
 async function bnOpenEvidence(id){try{const b=await bnApi("/evidence/"+id,{raw:true});window.open(URL.createObjectURL(b),"_blank")}catch(e){toast(e.message)}}
