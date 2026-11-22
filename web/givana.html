@@ -1816,15 +1816,16 @@ const s17Etb=m=>(Number(m)/100).toFixed(2);
 const s17Utc=ms=>new Date(ms).toISOString().slice(0,16).replace("T"," ")+" UTC";
 const s17Key=()=>(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random()).replace(/[^\w-]/g,"");
 const s17Err=e=>({FEATURE_DISABLED:"This is not available yet.",INSUFFICIENT_POINTS:"You do not have enough points.",BELOW_MINIMUM:e.message,PASSWORD_INVALID:"Your password was not accepted.",TOO_MANY_ATTEMPTS:"Too many attempts. Please wait and try again.",NOT_FOUND:"No active member has that Member ID.",SELF_TRANSFER:"You cannot send points to yourself.",BAD_MEMBER_NO:"A Member ID is exactly 8 digits.",RATE_LIMITED:"Too many requests. Please wait a moment.",FORBIDDEN:"Your role cannot do this.",SELF_APPROVAL:"A different person must do this step."})[e.code]||e.message||"Something went wrong.";
-const PT={msg:"",ok:true,amount:"",quote:null,to:"",pts:"",tq:null,key:null,intent:null,no:"",bal:[],hist:[],sending:false};
-async function s17Load(){const d={};d.no=(await bnApi("/me/member-id")).memberNo;d.bal=(await bnApi("/me/wallet")).balances||[];try{d.hist=await bnApi("/me/points/transfers")}catch(e){d.hist=[]}return d}
+const PT={msg:"",ok:true,amount:"",quote:null,to:"",pts:"",tq:null,key:null,intent:null,no:"",w:null,hist:[],sending:false};
+async function s17Load(){const d={};d.no=(await bnApi("/me/member-id")).memberNo;d.w=await bnApi("/me/wallet");try{d.hist=await bnApi("/me/points/transfers")}catch(e){d.hist=[]}return d}
 function s17MemberHtml(){
- const bal=PT.bal.length?PT.bal.map(b=>`<div class="row"><div>${esc(b.category)}</div><b>${esc(b.points)} points</b></div>`).join(""):'<p class="mu">You have no points yet.</p>';
+ const W=PT.w,act=s=>[s.spendable?"can be spent":"cannot be spent yet",s.transferable?"can be sent to another member":"cannot be sent to another member"].join(" \u2022 ");
+ const wal=W?`<p>Total: <b id="ptstotal">${esc(W.total)} points</b></p><p class="mu">${esc(W.note)}</p>`+W.sources.map(s=>`<div class="row"><div><b>${esc(s.label)}</b><div class="mu">${esc(s.earnedFrom)}</div><div class="mu">${esc(act(s))}${s.pendingApproval&&s.pendingApproval.length?" \u2022 waiting for approval: "+esc(s.pendingApproval.join(", ")):""}</div></div><b>${esc(s.points)} points</b></div>`).join("")+`<h3 style="margin-top:14px">Recent activity</h3>`+(W.recent.length?W.recent.slice(0,15).map(r=>`<div class="row"><div>${esc(s17Utc(r.ts))} \u2022 ${esc(r.sourceLabel)} \u2022 ${esc(r.typeLabel)}</div><b>${r.points>0?"+":""}${esc(r.points)}</b></div>`).join(""):'<p class="mu">No activity yet.</p>'):'<p class="mu">Your points are not loaded.</p>';
  const q=PT.quote,tq=PT.tq;
  const hist=PT.hist.length?PT.hist.slice(0,10).map(h=>h.direction==="SENT"?`<div class="row"><div>${esc(s17Utc(h.createdMs))} \u2022 Sent ${esc(h.points)} points to Member ID ${esc(h.recipientMemberNo)} (fee ${esc(h.feePoints)}, they received ${esc(h.receivedPoints)})</div></div>`:`<div class="row"><div>${esc(s17Utc(h.createdMs))} \u2022 Received ${esc(h.points)} points from Member ID ${esc(h.senderMemberNo)}</div></div>`).join(""):'<p class="mu">No transfers yet.</p>';
- return `<div class="card"><h2>Points and transfers</h2>
+ return `<div class="card"><h2>Your points wallet</h2>
  <p class="mu">Your Member ID: <b id="ptsno" style="letter-spacing:.08em">${esc(PT.no)}</b>. Share it so another member can send you points. Never share your password.</p>
- <h3>Your points</h3>${bal}
+ ${wal}
  <h3 style="margin-top:14px">Buy points</h3><p class="mu">1 point = 1 ETB. A commission set by Givana is taken from what you pay; the rest becomes points. Any part under 1 ETB that cannot buy a whole point is part of the commission.</p>
  <div class="grid"><div><label for="ptsamt">Amount to pay (ETB)</label><input id="ptsamt" inputmode="decimal" value="${esc(PT.amount)}"></div></div>
  <p><button class="btn" id="ptsquote">Show quote</button></p>

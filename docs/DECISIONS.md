@@ -53,4 +53,6 @@ Settlement of cash between bank accounts (Q25), rounding of non-whole purchase n
 | DEC-0N3 | 20 Nov | OWNER | A level share that is not paid to a member is calculated and credited to Givana income in the Standard Account. | Owner answer to question 5. |
 | DEC-0N4 | 20 Nov | DEV | Level chain = qualified referral chain; eligibility checked at the sale time; remainder under 1 point and cap excess go to Standard; credited points are funded into OBLIG_NETWORK; refunds refused. | Needed to build without asking again; to be confirmed. |
 | DEC-0N5 | 20 Nov | OWNER | Base Points are permanently deleted (replaced by the 6:5:4:3:2:1 weighting); removed from the web page. | Confirmed business rules document. |
+| DEC-0W1 | 22 Nov | OWNER | Unified Points Wallet: one member-facing wallet with a combined total and a breakdown by source; internal accounting, rules and ledgers stay separate; types are not assumed interchangeable, transferable or withdrawable. | Supersedes any earlier idea of separate visible wallets. |
+| DEC-0W2 | 22 Nov | DEV | Per-source capability flags and the pending-approval lists in the wallet response, the RESERVE label, and the Task points type without earning rules. | Needed to show the wallet without inventing rules; to be confirmed. |
 

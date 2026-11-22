@@ -4,7 +4,7 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, marketplace: MK, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, wallet: W, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, marketplace: MK, unified: UW, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, wallet: W, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', ...(env === 'production' ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' } : {}), 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   // Behind a load balancer every request arrives from the proxy's address, so the per-IP limits would hit everyone at once. With GIVANA_TRUST_PROXY=1 the
@@ -133,6 +133,7 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         if ((m = /^\/admin\/referrals\/policies\/(\d+)\/(approve|reject)$/.exec(p)) && req.method === 'POST') return send(res, 200, m[2] === 'approve' ? await RF.approvePolicy(+m[1], actor) : await RF.rejectPolicy(+m[1], actor));
         if (p === '/admin/referrals/disable' && req.method === 'POST') return send(res, 200, await RF.deactivatePolicy(actor));
       }
+      if (UW && p === '/me/wallet' && req.method === 'GET') return send(res, 200, await UW.myWallet(actor, { source: q.get('source'), limit: q.get('limit') }));
       if (W && p === '/me/wallet' && req.method === 'GET') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); return send(res, 200, { balances: await W.balances(actor.id) }); }
       {   // ---- finance foundation: accounts, bank accounts, versioned rates, release gates (role checks live in the functions) ----
         const FN = engine.foundation;

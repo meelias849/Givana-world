@@ -2,7 +2,7 @@
 // Runs the S17 screen code exactly as shipped in web/givana.html (extracted between its markers) against the REAL server over HTTP.
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path'), vm = require('vm');
 const { createEngine } = require('../src/engine'), { attachBenefits } = require('../src/benefits'), { attachAccounts } = require('../src/accounts');
-const { attachReferrals } = require('../src/referrals'), { attachMarketplace } = require('../src/marketplace');
+const { attachUnifiedWallet } = require('../src/unified'), { attachReferrals } = require('../src/referrals'), { attachMarketplace } = require('../src/marketplace');
 const { attachWallet } = require('../src/wallet'), { attachPurchases } = require('../src/purchases'), { attachTransfers } = require('../src/transfers'), { attachBankRecon } = require('../src/bankrecon');
 const { buildServer } = require('../src/app'), { signToken } = require('../src/auth');
 const HTML = fs.readFileSync(path.join(__dirname, '../../web/givana.html'), 'utf8');
@@ -15,8 +15,8 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 async function boot() {
   const mails = [];
   let t = Date.UTC(2026, 0, 10, 9); const e = await createEngine({ clock: () => t });
-  const b = await attachBenefits(e, {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true, mailer: async m => { mails.push(m); } }), w = attachWallet(e), pu = await attachPurchases(e, w), tr = await attachTransfers(e, w, a), br = await attachBankRecon(e); await attachReferrals(e, w, {}); const mk = await attachMarketplace(e, w);
-  const srv = buildServer({ engine: e, benefits: b, accounts: a, purchases: pu, transfers: tr, marketplace: mk, bankRecon: br, wallet: w, secret: 'sec', env: 'sandbox', adapters: {} }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const b = await attachBenefits(e, {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true, mailer: async m => { mails.push(m); } }), w = attachWallet(e), pu = await attachPurchases(e, w), tr = await attachTransfers(e, w, a), br = await attachBankRecon(e); await attachReferrals(e, w, {}); const mk = await attachMarketplace(e, w); const uw = await attachUnifiedWallet(e, w);
+  const srv = buildServer({ engine: e, benefits: b, accounts: a, purchases: pu, transfers: tr, marketplace: mk, unified: uw, bankRecon: br, wallet: w, secret: 'sec', env: 'sandbox', adapters: {} }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
   const url = 'http://127.0.0.1:' + srv.address().port;
   const signup = async email => { const x = await a.register({ email, password: PW }); await a.verifyEmail(x.devToken); const l = await a.login({ email, password: PW }); return { token: l.token, id: (await e.get('SELECT member FROM users WHERE email=?', email)).member }; };
   const screen = (token, extra = {}) => { const ctx = { FIN: { url, token }, esc, fetch, crypto: require('crypto').webcrypto, Date, Number, String, encodeURIComponent, $: () => null, document: {}, tab: 'wallet', store: { set() {}, get() { return ''; } }, render() {}, ...extra }; vm.createContext(ctx); vm.runInContext(BNAPI + '\n' + S17 + '\nthis.PT=PT;this.BK=BK;this.s17Err=s17Err;this.s18NetHtml=s18NetHtml;this.AC=AC;this.s19Html=s19Html;this.s19Err=s19Err;this.s19Login=s19Login;this.s19Register=s19Register;this.s19Verify=s19Verify;this.s19Forgot=s19Forgot;this.s19Reset=s19Reset;this.s19Logout=s19Logout;', ctx); return ctx; };
@@ -29,9 +29,9 @@ test('F1. the member screens work end to end against the real server: Member ID,
   try {
     const a = await signup('a@example.com'), b = await signup('b@example.com'); await pu.configure({ enabled: true }, SUP); await fund(e, pu, a.id, '100', 1);   // 90 points
     const A = screen(a.token), B = screen(b.token);
-    const d = await A.s17Load(); assert.match(d.no, /^\d{8}$/); assert.deepEqual(d.bal.map(x => [x.category, x.points]), [['PURCHASED', 90]]);
+    const d = await A.s17Load(); assert.match(d.no, /^\d{8}$/); assert.equal(d.w.total, 90); assert.deepEqual(d.w.sources.filter(x => x.points).map(x => [x.source, x.points]), [['PURCHASED', 90]]);
     A.PT.amount = '100'; await A.s17Quote(); assert.equal(A.PT.quote.points, 90); assert.equal(A.PT.quote.enabled, true);
-    Object.assign(A.PT, d); let html = A.s17MemberHtml(); assert.ok(html.includes(d.no) && html.includes('PURCHASED') && html.includes('90 points') && html.includes('Start purchase') && html.includes('90 points') && html.includes('10.00 ETB'));
+    Object.assign(A.PT, d); let html = A.s17MemberHtml(); assert.ok(html.includes(d.no) && html.includes('Purchased points') && html.includes('Total: <b id="ptstotal">90 points</b>') && html.includes('Task points') && html.includes('waiting for approval') && html.includes('90 points') && html.includes('Start purchase') && html.includes('90 points') && html.includes('10.00 ETB'));
     await A.s17Buy(); assert.match(A.PT.intent.ref, /^PP-/); assert.equal(A.PT.key, null);
     const bd = await B.s17Load(); await tr.configure({ enabled: true }, SUP);
     A.PT.to = bd.no; A.PT.pts = '50'; await A.s17Fee(); assert.deepEqual([A.PT.tq.feePoints, A.PT.tq.receivedPoints], [3, 47]);
@@ -79,7 +79,7 @@ test('F3. the bank screens work end to end: statements, difference, resolve by a
 test('F4. everything shown comes back escaped: a hostile name or reference cannot inject markup', async () => {
   const { srv, screen } = await boot();
   try {
-    const A = screen('x'); A.PT.no = '<img src=x onerror=alert(1)>'; A.PT.bal = [{ category: '<script>1</script>', points: 5 }]; A.PT.hist = [{ direction: 'SENT', createdMs: 1, points: 1, recipientMemberNo: '"><b>', feePoints: 0, receivedPoints: 1 }];
+    const A = screen('x'); A.PT.no = '<img src=x onerror=alert(1)>'; A.PT.w = { total: '<img>', note: '<b>n</b>', sources: [{ label: '<script>1</script>', earnedFrom: '<u>x</u>', points: 5, spendable: true, transferable: false, pendingApproval: ['<s>'] }], recent: [{ ts: 1, sourceLabel: '<q>', typeLabel: '<em>', points: 1 }] }; A.PT.hist = [{ direction: 'SENT', createdMs: 1, points: 1, recipientMemberNo: '"><b>', feePoints: 0, receivedPoints: 1 }];
     A.PT.msg = '<i>msg</i>'; const h = A.s17MemberHtml(); assert.equal(/<img|<script|<b>|<i>/.test(h.replace(/<b[ >]|<b>\d/g, '')), false, h.slice(0, 400));
     A.BK.pos = { asOfMs: 1, heldTotalMinor: 0, unassignedEntitlementMinor: 0, lastReconciliation: null, banks: [{ bank: '<u>X</u>', label: '<s>', entitledMinor: 0, lastStatementMinor: null, movementsSinceMinor: 0, dueMinor: null }] }; A.BK.recs = []; A.BK.mvs = [{ id: 1, ref: '<q>', from_bank: 'A', to_bank: 'B', amount_minor: 1, bank_reference: '<em>', status: 'RECORDED' }];
     const k = A.s17BankHtml(); assert.equal(/<u>|<s>|<q>|<em>/.test(k), false);
