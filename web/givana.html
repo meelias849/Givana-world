@@ -1816,7 +1816,7 @@ const s17Etb=m=>(Number(m)/100).toFixed(2);
 const s17Utc=ms=>new Date(ms).toISOString().slice(0,16).replace("T"," ")+" UTC";
 const s17Key=()=>(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random()).replace(/[^\w-]/g,"");
 const s17Err=e=>({FEATURE_DISABLED:"This is not available yet.",INSUFFICIENT_POINTS:"You do not have enough points.",BELOW_MINIMUM:e.message,PASSWORD_INVALID:"Your password was not accepted.",TOO_MANY_ATTEMPTS:"Too many attempts. Please wait and try again.",NOT_FOUND:"No active member has that Member ID.",SELF_TRANSFER:"You cannot send points to yourself.",BAD_MEMBER_NO:"A Member ID is exactly 8 digits.",RATE_LIMITED:"Too many requests. Please wait a moment.",FORBIDDEN:"Your role cannot do this.",SELF_APPROVAL:"A different person must do this step."})[e.code]||e.message||"Something went wrong.";
-const PT={msg:"",ok:true,amount:"",quote:null,to:"",pts:"",tq:null,key:null,intent:null,no:"",w:null,hist:[],sending:false};
+const PT={msg:"",ok:true,amount:"",quote:null,to:"",pts:"",tq:null,look:null,key:null,intent:null,no:"",w:null,hist:[],sending:false};
 async function s17Load(){const d={};d.no=(await bnApi("/me/member-id")).memberNo;d.w=await bnApi("/me/wallet");try{d.hist=await bnApi("/me/points/transfers")}catch(e){d.hist=[]}return d}
 function s17MemberHtml(){
  const W=PT.w,act=s=>[s.spendable?"can be spent":"cannot be spent yet",s.transferable?"can be sent to another member":"cannot be sent to another member"].join(" \u2022 ");
@@ -1835,19 +1835,23 @@ function s17MemberHtml(){
  <div class="grid"><div><label for="ptsto">Recipient Member ID (8 digits)</label><input id="ptsto" inputmode="numeric" maxlength="8" autocomplete="off" value="${esc(PT.to)}"></div>
  <div><label for="ptspts">Points to send</label><input id="ptspts" inputmode="numeric" value="${esc(PT.pts)}"></div>
  <div><label for="ptspw">Your password (to confirm)</label><input id="ptspw" type="password" autocomplete="current-password"></div></div>
- <p><button class="btn" id="ptsfee">Show fee</button> <button class="btn pri" id="ptssend"${tq&&tq.enabled?"":" disabled"}>Send points</button></p>
+ <p><button class="btn" id="ptsfee">Show fee</button> <button class="btn pri" id="ptssend"${tq&&tq.enabled&&PT.look?"":" disabled"}>Send points</button></p>
+ ${PT.look?`<p role="status">Recipient: <b>${esc(PT.look.identity||"Member")}</b> (Member ID ${esc(PT.look.memberNo)}). Make sure this is the person you mean.</p>`:""}
  ${tq?`<p role="status">You send <b>${esc(tq.points)}</b> \u2022 fee ${esc(tq.feePoints)} \u2022 the recipient receives <b>${esc(tq.receivedPoints)}</b>.${tq.enabled?"":" Transfers are not available yet."}</p>`:""}
  <p id="ptsmsg" role="${PT.ok?"status":"alert"}">${esc(PT.msg)}</p>
  <h3>Recent transfers</h3>${hist}</div>`}
 function s17Read(){const v=id=>($(id)||{}).value;if($("ptsamt"))PT.amount=v("ptsamt");if($("ptsto"))PT.to=v("ptsto");if($("ptspts"))PT.pts=v("ptspts")}
 async function s17Quote(){PT.intent=null;try{PT.quote=await bnApi("/points/purchase-quote?amount="+encodeURIComponent(PT.amount));PT.msg="";PT.ok=true}catch(e){PT.quote=null;PT.msg=s17Err(e);PT.ok=false}}
 async function s17Buy(){if(!PT.key)PT.key=s17Key();try{PT.intent=await bnApi("/me/points/purchase-intents",{method:"POST",body:{amount:PT.amount,idemKey:PT.key}});PT.key=null;PT.msg="";PT.ok=true}catch(e){PT.msg=s17Err(e);PT.ok=false}}
-async function s17Fee(){try{PT.tq=await bnApi("/points/transfer-quote?points="+encodeURIComponent(PT.pts));PT.msg="";PT.ok=true}catch(e){PT.tq=null;PT.msg=s17Err(e);PT.ok=false}}
+async function s17Fee(){PT.look=null;try{PT.tq=await bnApi("/points/transfer-quote?points="+encodeURIComponent(PT.pts));PT.msg="";PT.ok=true}catch(e){PT.tq=null;PT.msg=s17Err(e);PT.ok=false;return}
+ try{PT.look=await bnApi("/members/lookup",{method:"POST",body:{memberNo:PT.to}})}catch(e){PT.look=null;PT.msg=s17Err(e);PT.ok=false}}
 async function s17Send(password){
- if(PT.sending)return;PT.sending=true;
+ if(PT.sending)return;
+ if(!PT.look||PT.look.memberNo!==String(PT.to)){PT.msg="Check the recipient first: press Show fee and make sure the name shown is the person you mean.";PT.ok=false;return}
+ PT.sending=true;
  try{if(!PT.key)PT.key=s17Key();
   const r=await bnApi("/me/points/transfers",{method:"POST",body:{toMemberNo:PT.to,points:Number(PT.pts),password,idemKey:PT.key}});
-  PT.msg=`Sent ${r.points} points to Member ID ${r.recipientMemberNo}. They received ${r.receivedPoints}; the fee was ${r.feePoints}.${r.duplicate?" (This request had already been processed.)":""}`;PT.ok=true;PT.key=null;PT.pts="";PT.tq=null;
+  PT.msg=`Sent ${r.points} points to Member ID ${r.recipientMemberNo}. They received ${r.receivedPoints}; the fee was ${r.feePoints}.${r.duplicate?" (This request had already been processed.)":""}`;PT.ok=true;PT.key=null;PT.pts="";PT.tq=null;PT.look=null;
  }catch(e){PT.msg=s17Err(e);PT.ok=false}finally{PT.sending=false}}
 async function ptsPanel(){
  if(!FIN.url||!FIN.token||!$("app")||tab!=="wallet")return;
@@ -1860,7 +1864,7 @@ async function ptsPanel(){
  if($("ptsbuy"))$("ptsbuy").onclick=()=>redo(s17Buy);
  if($("ptsfee"))$("ptsfee").onclick=()=>redo(s17Fee);
  if($("ptssend"))$("ptssend").onclick=()=>{s17Read();const pw=$("ptspw").value;if(!pw){PT.msg="Enter your password to confirm.";PT.ok=false;ptsPanel();return}redo(()=>s17Send(pw))};
- ["ptsto","ptspts"].forEach(i=>{if($(i))$(i).oninput=()=>{PT.key=null}});
+ ["ptsto","ptspts"].forEach(i=>{if($(i))$(i).oninput=()=>{PT.key=null;PT.look=null}});
 }
 {const _w2=wallet;wallet=function(){_w2();ptsPanel()}}
 
@@ -1965,6 +1969,26 @@ function acctPanel(){
 {const _n3=network;network=function(){_n3();acctPanel()}}
 {const _a3=admin;admin=function(){_a3();acctPanel()}}
 /* ===== end S19 ===== */
+/* ===== S20: referrals (member). Shows what the server tracks; this page decides nothing about who qualifies or what is earned. ===== */
+const s20Status=s=>({PENDING:"Waiting to qualify",QUALIFIED:"Qualified",REJECTED:"Not accepted",EXPIRED:"Expired"})[s]||s;
+function s20Html(d){
+ const t=d.totals||{},list=(d.referrals||[]).slice(0,30).map(r=>`<div class="row"><div>${esc(r.who||"A new member")} \u2022 registered ${esc(s17Utc(r.registeredMs))}${r.qualifiedMs?" \u2022 qualified "+esc(s17Utc(r.qualifiedMs)):""}${r.reason?`<div class="mu">${esc(r.reason)}</div>`:""}</div><b>${esc(s20Status(r.status))}</b></div>`).join("")||'<p class="mu">Nobody has registered with your code yet.</p>';
+ return `<div class="card"><h2>Invite members</h2>
+ <p class="mu">Share your code or link. A referral counts only when the new member qualifies under the current referral rules; the server decides, not this page.</p>
+ <div class="grid"><div><label for="refcode">Your referral code</label><input id="refcode" readonly value="${esc(d.code)}"></div><div><label for="reflink">Your referral link</label><input id="reflink" readonly value="${esc(d.link)}"></div></div>
+ <p><button class="btn" id="refcopy" type="button">Copy link</button> <span id="refcopymsg" role="status"></span></p>
+ <p>${d.bonusesActive?"Referral bonuses are active.":"Referral bonuses are not active at the moment. Referrals are still recorded."}</p>
+ <p>Registered: <b>${esc(t.registrations)}</b> \u2022 qualified: <b>${esc(t.qualified)}</b> \u2022 waiting: <b>${esc(t.pending)}</b> \u2022 not accepted: <b>${esc(t.rejected)}</b> \u2022 bonus points earned: <b>${esc(t.earnedPoints)}</b>${d.heldPoints?` \u2022 points waiting for conditions: <b>${esc(d.heldPoints)}</b>`:""}</p>
+ <h3>Your referrals</h3>${list}</div>`}
+async function refPanel(){
+ if(!FIN.url||!FIN.token||!$("app")||tab!=="network")return;
+ let d;try{d=await bnApi("/me/referral")}catch(e){return}
+ if(tab!=="network")return;
+ let box=$("refbox");if(!box){box=document.createElement("div");box.id="refbox";$("app").appendChild(box)}
+ box.innerHTML=s20Html(d);
+ if($("refcopy"))$("refcopy").onclick=async()=>{let m="Press and hold the link to copy it.";try{await navigator.clipboard.writeText(d.link);m="Copied."}catch(e){}$("refcopymsg").textContent=m}}
+{const _n4=network;network=function(){_n4();refPanel()}}
+/* ===== end S20 ===== */
 
 async function bnUpload(kind,file,owner){if(!file)throw new Error("evidence file required");if(file.size>5*1024*1024)throw new Error("file larger than 5 MB");return(await bnApi("/evidence",{method:"POST",body:{kind,ownerMember:owner,base64:await bnFile(file)}})).id}
 async function bnOpenEvidence(id){try{const b=await bnApi("/evidence/"+id,{raw:true});window.open(URL.createObjectURL(b),"_blank")}catch(e){toast(e.message)}}

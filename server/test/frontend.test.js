@@ -9,17 +9,17 @@ const HTML = fs.readFileSync(path.join(__dirname, '../../web/givana.html'), 'utf
 const SUP = { role: 'SUPER_ADMIN', id: 'sup1' }, PW = 'correct horse 7';
 const between = (a, b) => { const i = HTML.indexOf(a), j = HTML.indexOf(b, i); assert.ok(i > 0 && j > i, a); return HTML.slice(i, j); };
 const BNAPI = HTML.slice(HTML.indexOf('async function bnApi('), HTML.indexOf('const bnFile='));
-const S17 = between('/* ===== S17:', '/* ===== end S17 ===== */').replace(/\{const _w2=wallet;[^\n]*\n/, '').replace(/\{const _a2=admin;[^\n]*\n/, '') + '\n' + between('/* ===== S18:', '/* ===== end S18 ===== */').replace(/\{const _n2=network;[^\n]*\n/, '') + '\n' + between('/* ===== S19:', '/* ===== end S19 ===== */').replace(/^\{const _[a-z0-9]+=(wallet|network|admin);.*$/gm, '');
+const S17 = between('/* ===== S17:', '/* ===== end S17 ===== */').replace(/\{const _w2=wallet;[^\n]*\n/, '').replace(/\{const _a2=admin;[^\n]*\n/, '') + '\n' + between('/* ===== S18:', '/* ===== end S18 ===== */').replace(/\{const _n2=network;[^\n]*\n/, '') + '\n' + between('/* ===== S19:', '/* ===== end S19 ===== */').replace(/^\{const _[a-z0-9]+=(wallet|network|admin);.*$/gm, '') + '\n' + between('/* ===== S20:', '/* ===== end S20 ===== */').replace(/^\{const _[a-z0-9]+=(wallet|network|admin);.*$/gm, '');
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 async function boot() {
   const mails = [];
   let t = Date.UTC(2026, 0, 10, 9); const e = await createEngine({ clock: () => t });
-  const b = await attachBenefits(e, {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true, mailer: async m => { mails.push(m); } }), w = attachWallet(e), pu = await attachPurchases(e, w), tr = await attachTransfers(e, w, a), br = await attachBankRecon(e); await attachReferrals(e, w, {}); const mk = await attachMarketplace(e, w); const uw = await attachUnifiedWallet(e, w);
-  const srv = buildServer({ engine: e, benefits: b, accounts: a, purchases: pu, transfers: tr, marketplace: mk, unified: uw, bankRecon: br, wallet: w, secret: 'sec', env: 'sandbox', adapters: {} }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const b = await attachBenefits(e, {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true, mailer: async m => { mails.push(m); } }), w = attachWallet(e), pu = await attachPurchases(e, w), tr = await attachTransfers(e, w, a), br = await attachBankRecon(e); const rf = await attachReferrals(e, w, {}); const mk = await attachMarketplace(e, w); const uw = await attachUnifiedWallet(e, w);
+  const srv = buildServer({ engine: e, benefits: b, accounts: a, purchases: pu, transfers: tr, marketplace: mk, unified: uw, referrals: rf, bankRecon: br, wallet: w, secret: 'sec', env: 'sandbox', adapters: {} }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
   const url = 'http://127.0.0.1:' + srv.address().port;
   const signup = async email => { const x = await a.register({ email, password: PW }); await a.verifyEmail(x.devToken); const l = await a.login({ email, password: PW }); return { token: l.token, id: (await e.get('SELECT member FROM users WHERE email=?', email)).member }; };
-  const screen = (token, extra = {}) => { const ctx = { FIN: { url, token }, esc, fetch, crypto: require('crypto').webcrypto, Date, Number, String, encodeURIComponent, $: () => null, document: {}, tab: 'wallet', store: { set() {}, get() { return ''; } }, render() {}, ...extra }; vm.createContext(ctx); vm.runInContext(BNAPI + '\n' + S17 + '\nthis.PT=PT;this.BK=BK;this.s17Err=s17Err;this.s18NetHtml=s18NetHtml;this.AC=AC;this.s19Html=s19Html;this.s19Err=s19Err;this.s19Login=s19Login;this.s19Register=s19Register;this.s19Verify=s19Verify;this.s19Forgot=s19Forgot;this.s19Reset=s19Reset;this.s19Logout=s19Logout;', ctx); return ctx; };
+  const screen = (token, extra = {}) => { const ctx = { FIN: { url, token }, esc, fetch, crypto: require('crypto').webcrypto, Date, Number, String, encodeURIComponent, $: () => null, document: {}, tab: 'wallet', store: { set() {}, get() { return ''; } }, render() {}, ...extra }; vm.createContext(ctx); vm.runInContext(BNAPI + '\n' + S17 + '\nthis.PT=PT;this.BK=BK;this.s17Err=s17Err;this.s18NetHtml=s18NetHtml;this.AC=AC;this.s19Html=s19Html;this.s19Err=s19Err;this.s19Login=s19Login;this.s19Register=s19Register;this.s19Verify=s19Verify;this.s19Forgot=s19Forgot;this.s19Reset=s19Reset;this.s19Logout=s19Logout;this.s20Html=s20Html;this.s17Fee=s17Fee;', ctx); return ctx; };
   return { mails, e, a, pu, tr, br, mk, srv, url, signup, screen, adv: ms => { t += ms; }, now: () => t, F: e.foundation };
 }
 const fund = async (e, pu, member, amount, n) => { const i = await pu.createIntent({ member, amount, idemKey: 'fund-' + n + '-0000' }); await pu.ingest({ provider: 'SANDBOX', providerRef: 'fp' + n, status: 'SUCCEEDED', currency: 'ETB', amountMinor: i.grossMinor, intentRef: i.ref, sandbox: true }); };
@@ -34,7 +34,7 @@ test('F1. the member screens work end to end against the real server: Member ID,
     Object.assign(A.PT, d); let html = A.s17MemberHtml(); assert.ok(html.includes(d.no) && html.includes('Purchased points') && html.includes('Total: <b id="ptstotal">90 points</b>') && html.includes('Task points') && html.includes('waiting for approval') && html.includes('90 points') && html.includes('Start purchase') && html.includes('90 points') && html.includes('10.00 ETB'));
     await A.s17Buy(); assert.match(A.PT.intent.ref, /^PP-/); assert.equal(A.PT.key, null);
     const bd = await B.s17Load(); await tr.configure({ enabled: true }, SUP);
-    A.PT.to = bd.no; A.PT.pts = '50'; await A.s17Fee(); assert.deepEqual([A.PT.tq.feePoints, A.PT.tq.receivedPoints], [3, 47]);
+    A.PT.to = bd.no; A.PT.pts = '50'; await A.s17Fee(); assert.deepEqual([A.PT.tq.feePoints, A.PT.tq.receivedPoints], [3, 47]); assert.equal(A.PT.look.memberNo, bd.no); assert.ok(A.s17MemberHtml().includes('Recipient: <b>') && A.s17MemberHtml().includes('Make sure this is the person you mean')); assert.equal(A.PT.look.identity.includes('lvl1@example.com'), false);
     await A.s17Send('wrong password 1'); assert.equal(A.PT.ok, false); assert.equal(A.PT.msg, 'Your password was not accepted.'); assert.ok(A.PT.key, 'the same attempt key is kept for a retry');
     const key = A.PT.key; await A.s17Send(PW); assert.equal(A.PT.ok, true); assert.match(A.PT.msg, /Sent 50 points to Member ID \d{8}\. They received 47; the fee was 3\./); assert.notEqual(A.PT.key, key);
     Object.assign(A.PT, await A.s17Load()); html = A.s17MemberHtml(); assert.ok(html.includes('40 points') && html.includes('Sent 50 points to Member ID ' + bd.no));
@@ -48,10 +48,10 @@ test('F2. friendly messages when a feature is off or input is wrong; nothing is 
     const a = await signup('a@example.com'), b = await signup('b@example.com'), A = screen(a.token), bd = await screen(b.token).s17Load();
     A.PT.amount = '100'; await A.s17Quote(); assert.equal(A.PT.quote.enabled, false); Object.assign(A.PT, await A.s17Load()); assert.ok(A.s17MemberHtml().includes('Point purchases are not available yet.') && !A.s17MemberHtml().includes('Start purchase'));
     await A.s17Buy(); assert.equal(A.PT.msg, 'This is not available yet.');
-    A.PT.to = bd.no; A.PT.pts = '50'; await A.s17Fee(); assert.equal(A.PT.tq.enabled, false); assert.ok(/disabled/.test(A.s17MemberHtml().match(/id="ptssend"[^>]*>/)[0]));
+    A.PT.to = bd.no; A.PT.pts = '50'; await A.s17Fee(); assert.equal(A.PT.tq.enabled, false); assert.ok(A.PT.look); assert.ok(/disabled/.test(A.s17MemberHtml().match(/id="ptssend"[^>]*>/)[0]));
     await A.s17Send(PW); assert.equal(A.PT.msg, 'This is not available yet.');
-    await tr.configure({ enabled: true }, SUP); A.PT.pts = '5'; await A.s17Fee(); assert.match(A.PT.msg, /minimum/i); A.PT.pts = '30'; A.PT.to = '1234'; await A.s17Send(PW); assert.equal(A.PT.msg, 'A Member ID is exactly 8 digits.');
-    A.PT.to = bd.no; await A.s17Send(PW); assert.equal(A.PT.msg, 'You do not have enough points.');
+    await tr.configure({ enabled: true }, SUP); A.PT.pts = '5'; await A.s17Fee(); assert.match(A.PT.msg, /minimum/i); A.PT.pts = '30'; A.PT.to = '1234'; await A.s17Fee(); assert.equal(A.PT.msg, 'A Member ID is exactly 8 digits.'); assert.equal(A.PT.look, null);
+    A.PT.to = bd.no; await A.s17Fee(); await A.s17Send(PW); assert.equal(A.PT.msg, 'You do not have enough points.');
     A.PT.sending = true; A.PT.msg = 'x'; await A.s17Send(PW); assert.equal(A.PT.msg, 'x');   // a second click while one is running does nothing
   } finally { srv.close(); }
 });
@@ -142,5 +142,29 @@ test('F8. the account screens: every field is labelled, passwords are password f
     P.AC.msg = '<img src=x onerror=1>'; P.AC.ok = false; P.AC.email = '"><script>'; P.AC.mode = 'signin'; const h = P.s19Html(); assert.equal(/<img|<script/.test(h), false); assert.ok(h.includes('role="alert"'));
     P.AC.busy = true; assert.equal(await P.s19Login(url, 'a@example.com', 'x'), false); assert.equal(P.AC.msg, '<img src=x onerror=1>'); assert.ok(/id="acgo"[^>]*disabled/.test(P.s19Html()));   // busy: nothing is sent
     assert.equal(P.s19Err({ code: 'TOO_MANY_ATTEMPTS' }).includes('Too many attempts'), true);
+  } finally { srv.close(); }
+});
+
+test('F9. nothing is sent until the recipient has been checked, and a changed recipient must be checked again', async () => {
+  const { e, pu, tr, srv, signup, screen } = await boot();
+  try {
+    const a = await signup('a@example.com'), b = await signup('b@example.com'), c = await signup('c@example.com'); await pu.configure({ enabled: true }, SUP); await tr.configure({ enabled: true }, SUP); await fund(e, pu, a.id, '100', 9);
+    const A = screen(a.token), bn = (await screen(b.token).s17Load()).no, cn = (await screen(c.token).s17Load()).no;
+    A.PT.to = bn; A.PT.pts = '30'; await A.s17Send(PW); assert.match(A.PT.msg, /Check the recipient first/); assert.equal((await e.get('SELECT COUNT(*) c FROM member_point_transfers')).c, 0);   // no lookup yet: nothing leaves the page
+    await A.s17Fee(); A.PT.to = cn; await A.s17Send(PW); assert.match(A.PT.msg, /Check the recipient first/); assert.equal((await e.get('SELECT COUNT(*) c FROM member_point_transfers')).c, 0);   // the checked person is not the one in the field now
+    await A.s17Fee(); await A.s17Send(PW); assert.equal(A.PT.ok, true); assert.equal((await e.get('SELECT recipient FROM member_point_transfers')).recipient, c.id);
+    A.PT.to = '00000000'; A.PT.pts = '30'; await A.s17Fee(); assert.equal(A.PT.look, null); assert.equal(A.PT.msg, 'No active member has that Member ID.'); assert.ok(/id="ptssend"[^>]*disabled/.test(A.s17MemberHtml()));
+  } finally { srv.close(); }
+});
+test('F10. the referral panel shows the server\'s own numbers and statuses with masked identities, escaped', async () => {
+  const { e, srv, signup, screen } = await boot();
+  try {
+    const A = await signup('newbie@example.com'), B = await signup('inviter@example.com');
+    await e.run("INSERT INTO referrals(referrer,referred,code,registered_ms,status) VALUES (?,?,?,?,'QUALIFIED')", B.id, A.id, 'CODE1', 1700000000000);
+    const S = screen(B.token), d = await S.bnApi('/me/referral'), html = S.s20Html(d);
+    assert.equal(d.totals.qualified, 1); assert.ok(html.includes('Invite members') && html.includes('Qualified') && html.includes('id="refcode" readonly value="' + d.code + '"') && html.includes('Referral bonuses are not active'));
+    assert.equal(html.includes('newbie@example.com'), false); assert.ok(html.includes('n***@e***.com') && html.includes('registered 2023-'));   // the masked identity only; dates are shown in UTC
+    const x = S.s20Html({ code: '"><b>', link: '<i>', bonusesActive: true, heldPoints: 3, totals: { registrations: 1, qualified: 0, pending: 1, rejected: 0, earnedPoints: 0 }, referrals: [{ who: '<u>', status: '<s>', reason: '<q>', registeredMs: 1 }] });
+    assert.equal(/<b>"|<i>|<u>|<s>|<q>/.test(x.replace(/<b>\d+<\/b>/g, '')), false); assert.ok(x.includes('points waiting for conditions'));
   } finally { srv.close(); }
 });
