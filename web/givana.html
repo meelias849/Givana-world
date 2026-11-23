@@ -1989,6 +1989,40 @@ async function refPanel(){
  if($("refcopy"))$("refcopy").onclick=async()=>{let m="Press and hold the link to copy it.";try{await navigator.clipboard.writeText(d.link);m="Copied."}catch(e){}$("refcopymsg").textContent=m}}
 {const _n4=network;network=function(){_n4();refPanel()}}
 /* ===== end S20 ===== */
+/* ===== S21: points shop and point purchase history (member). The server decides prices, stock and which points are spent; this page only asks and shows the answer. ===== */
+const SH={products:[],reds:[],pur:[],w:null,confirm:null,key:null,msg:"",ok:true,busy:false};
+const s21Err=e=>({PRODUCT_NOT_FOUND:"This product is no longer available.",OUT_OF_STOCK:"This product is out of stock.",INSUFFICIENT_POINTS:"You do not have enough spendable points."})[e.code]||s17Err(e);
+async function s21Load(){const d={};d.products=await bnApi("/me/products");d.reds=await bnApi("/me/redemptions");d.w=await bnApi("/me/wallet");try{d.pur=await bnApi("/me/points/purchases")}catch(e){d.pur=[]}return d}
+async function s21Redeem(productId){
+ if(SH.busy)return false;SH.busy=true;
+ try{if(!SH.key)SH.key=s17Key();const p=SH.products.find(x=>x.id===productId);
+  const r=await bnApi("/me/redeem",{method:"POST",body:{productId,idemKey:SH.key}});
+  SH.msg=`You redeemed ${p?p.name:"the product"} for ${r.points} points.${r.duplicate?" (This request had already been processed.)":""} Delivery status will appear under "Your orders".`;SH.ok=true;SH.confirm=null;SH.key=null;return true
+ }catch(e){SH.msg=s21Err(e);SH.ok=false;if(["PRODUCT_NOT_FOUND","OUT_OF_STOCK","INSUFFICIENT_POINTS"].includes(e.code)){SH.confirm=null;SH.key=null}return false}
+ finally{SH.busy=false}}
+const s21Status=s=>({CONFIRMED:"Confirmed",CANCELLED:"Cancelled",PENDING:"Waiting for delivery",VERIFIED:"Paid"})[s]||s;
+function s21Html(){
+ const spend=SH.w?SH.w.spendableNow:0,dis=SH.busy?" disabled":"";
+ const prods=SH.products.map(p=>`<div class="row"><div><b>${esc(p.name)}</b>${p.fewLeft?' <span class="mu">\u2022 only a few left</span>':""}<div class="mu">${esc(p.pricePoints)} points</div></div>${SH.confirm===p.id?`<div role="group" aria-label="Confirm purchase of ${esc(p.name)}"><p>Spend <b>${esc(p.pricePoints)} points</b> on ${esc(p.name)}? Reserve reward points are used first, then Level reward points.</p><button class="btn pri" type="button" data-shopok="${esc(p.id)}"${dis}>Confirm</button> <button class="btn" type="button" data-shopno="1"${dis}>Cancel</button></div>`:`<button class="btn" type="button" data-shopbuy="${esc(p.id)}"${spend<p.pricePoints?" disabled":""}>Redeem</button>`}</div>`).join("")||'<p class="mu">No products are available right now.</p>';
+ const reds=SH.reds.slice(0,20).map(r=>`<div class="row"><div>${esc(s17Utc(r.ts))} \u2022 ${esc(r.name)} \u2022 ${esc(r.points)} points</div><b>${esc(s21Status(r.status))}${r.status==="CONFIRMED"?" \u2022 "+esc(s21Status(r.fulfillment)):""}</b></div>`).join("")||'<p class="mu">No orders yet.</p>';
+ const pur=SH.pur.slice(0,20).map(r=>`<div class="row"><div>${esc(r.ref)} \u2022 ${esc(r.amount)} ETB \u2022 ${esc(r.points)} points${r.verifiedMs?" \u2022 paid "+esc(s17Utc(r.verifiedMs)):""}</div><b>${r.status==="PENDING"?"Waiting for payment":esc(s21Status(r.status))}</b></div>`).join("")||'<p class="mu">No point purchases yet.</p>';
+ return `<div class="card"><h2>Points shop</h2>
+ <p>Points you can spend here: <b id="shopspend">${esc(spend)}</b> <span class="mu">(Reserve reward and Level reward points; other point types follow their own rules)</span></p>
+ ${prods}<p id="shopmsg" role="${SH.ok?"status":"alert"}">${esc(SH.msg)}</p>
+ <h3>Your orders</h3>${reds}<h3 style="margin-top:14px">Your point purchases</h3>${pur}</div>`}
+async function shopPanel(){
+ if(!FIN.url||!FIN.token||!$("app")||tab!=="wallet")return;
+ let d;try{d=await s21Load()}catch(e){return}
+ if(tab!=="wallet")return;Object.assign(SH,d);
+ let box=$("shopbox");if(!box){box=document.createElement("div");box.id="shopbox";$("app").appendChild(box)}
+ box.innerHTML=s21Html();
+ shopPanelWire(box,async f=>{await f();shopPanel()})}
+function shopPanelWire(box,again){
+ box.querySelectorAll("[data-shopbuy]").forEach(b=>b.onclick=()=>{SH.confirm=b.dataset.shopbuy;SH.key=null;SH.msg="";SH.ok=true;box.innerHTML=s21Html();shopPanelWire(box,again)});
+ box.querySelectorAll("[data-shopok]").forEach(b=>b.onclick=()=>again(()=>s21Redeem(b.dataset.shopok)));
+ box.querySelectorAll("[data-shopno]").forEach(b=>b.onclick=()=>{SH.confirm=null;SH.key=null;box.innerHTML=s21Html();shopPanelWire(box,again)})}
+{const _w5=wallet;wallet=function(){_w5();shopPanel()}}
+/* ===== end S21 ===== */
 
 async function bnUpload(kind,file,owner){if(!file)throw new Error("evidence file required");if(file.size>5*1024*1024)throw new Error("file larger than 5 MB");return(await bnApi("/evidence",{method:"POST",body:{kind,ownerMember:owner,base64:await bnFile(file)}})).id}
 async function bnOpenEvidence(id){try{const b=await bnApi("/evidence/"+id,{raw:true});window.open(URL.createObjectURL(b),"_blank")}catch(e){toast(e.message)}}

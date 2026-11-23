@@ -2,24 +2,24 @@
 // Runs the S17 screen code exactly as shipped in web/givana.html (extracted between its markers) against the REAL server over HTTP.
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path'), vm = require('vm');
 const { createEngine } = require('../src/engine'), { attachBenefits } = require('../src/benefits'), { attachAccounts } = require('../src/accounts');
-const { attachUnifiedWallet } = require('../src/unified'), { attachReferrals } = require('../src/referrals'), { attachMarketplace } = require('../src/marketplace');
+const { attachShop } = require('../src/shop'), { attachUnifiedWallet } = require('../src/unified'), { attachReferrals } = require('../src/referrals'), { attachMarketplace } = require('../src/marketplace');
 const { attachWallet } = require('../src/wallet'), { attachPurchases } = require('../src/purchases'), { attachTransfers } = require('../src/transfers'), { attachBankRecon } = require('../src/bankrecon');
 const { buildServer } = require('../src/app'), { signToken } = require('../src/auth');
 const HTML = fs.readFileSync(path.join(__dirname, '../../web/givana.html'), 'utf8');
 const SUP = { role: 'SUPER_ADMIN', id: 'sup1' }, PW = 'correct horse 7';
 const between = (a, b) => { const i = HTML.indexOf(a), j = HTML.indexOf(b, i); assert.ok(i > 0 && j > i, a); return HTML.slice(i, j); };
 const BNAPI = HTML.slice(HTML.indexOf('async function bnApi('), HTML.indexOf('const bnFile='));
-const S17 = between('/* ===== S17:', '/* ===== end S17 ===== */').replace(/\{const _w2=wallet;[^\n]*\n/, '').replace(/\{const _a2=admin;[^\n]*\n/, '') + '\n' + between('/* ===== S18:', '/* ===== end S18 ===== */').replace(/\{const _n2=network;[^\n]*\n/, '') + '\n' + between('/* ===== S19:', '/* ===== end S19 ===== */').replace(/^\{const _[a-z0-9]+=(wallet|network|admin);.*$/gm, '') + '\n' + between('/* ===== S20:', '/* ===== end S20 ===== */').replace(/^\{const _[a-z0-9]+=(wallet|network|admin);.*$/gm, '');
+const S17 = between('/* ===== S17:', '/* ===== end S17 ===== */').replace(/\{const _w2=wallet;[^\n]*\n/, '').replace(/\{const _a2=admin;[^\n]*\n/, '') + '\n' + between('/* ===== S18:', '/* ===== end S18 ===== */').replace(/\{const _n2=network;[^\n]*\n/, '') + '\n' + between('/* ===== S19:', '/* ===== end S19 ===== */').replace(/^\{const _[a-z0-9]+=(wallet|network|admin);.*$/gm, '') + '\n' + between('/* ===== S20:', '/* ===== end S20 ===== */').replace(/^\{const _[a-z0-9]+=(wallet|network|admin);.*$/gm, '') + '\n' + between('/* ===== S21:', '/* ===== end S21 ===== */').replace(/^\{const _[a-z0-9]+=(wallet|network|admin);.*$/gm, '');
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 async function boot() {
   const mails = [];
   let t = Date.UTC(2026, 0, 10, 9); const e = await createEngine({ clock: () => t });
-  const b = await attachBenefits(e, {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true, mailer: async m => { mails.push(m); } }), w = attachWallet(e), pu = await attachPurchases(e, w), tr = await attachTransfers(e, w, a), br = await attachBankRecon(e); const rf = await attachReferrals(e, w, {}); const mk = await attachMarketplace(e, w); const uw = await attachUnifiedWallet(e, w);
-  const srv = buildServer({ engine: e, benefits: b, accounts: a, purchases: pu, transfers: tr, marketplace: mk, unified: uw, referrals: rf, bankRecon: br, wallet: w, secret: 'sec', env: 'sandbox', adapters: {} }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const b = await attachBenefits(e, {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true, mailer: async m => { mails.push(m); } }), w = attachWallet(e), pu = await attachPurchases(e, w), tr = await attachTransfers(e, w, a), br = await attachBankRecon(e); const rf = await attachReferrals(e, w, {}); const mk = await attachMarketplace(e, w); const uw = await attachUnifiedWallet(e, w); const shop = await attachShop(e);
+  const srv = buildServer({ engine: e, benefits: b, accounts: a, purchases: pu, transfers: tr, marketplace: mk, unified: uw, shop, referrals: rf, bankRecon: br, wallet: w, secret: 'sec', env: 'sandbox', adapters: {} }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
   const url = 'http://127.0.0.1:' + srv.address().port;
   const signup = async email => { const x = await a.register({ email, password: PW }); await a.verifyEmail(x.devToken); const l = await a.login({ email, password: PW }); return { token: l.token, id: (await e.get('SELECT member FROM users WHERE email=?', email)).member }; };
-  const screen = (token, extra = {}) => { const ctx = { FIN: { url, token }, esc, fetch, crypto: require('crypto').webcrypto, Date, Number, String, encodeURIComponent, $: () => null, document: {}, tab: 'wallet', store: { set() {}, get() { return ''; } }, render() {}, ...extra }; vm.createContext(ctx); vm.runInContext(BNAPI + '\n' + S17 + '\nthis.PT=PT;this.BK=BK;this.s17Err=s17Err;this.s18NetHtml=s18NetHtml;this.AC=AC;this.s19Html=s19Html;this.s19Err=s19Err;this.s19Login=s19Login;this.s19Register=s19Register;this.s19Verify=s19Verify;this.s19Forgot=s19Forgot;this.s19Reset=s19Reset;this.s19Logout=s19Logout;this.s20Html=s20Html;this.s17Fee=s17Fee;', ctx); return ctx; };
+  const screen = (token, extra = {}) => { const ctx = { FIN: { url, token }, esc, fetch, crypto: require('crypto').webcrypto, Date, Number, String, encodeURIComponent, $: () => null, document: {}, tab: 'wallet', store: { set() {}, get() { return ''; } }, render() {}, ...extra }; vm.createContext(ctx); vm.runInContext(BNAPI + '\n' + S17 + '\nthis.PT=PT;this.BK=BK;this.s17Err=s17Err;this.s18NetHtml=s18NetHtml;this.AC=AC;this.s19Html=s19Html;this.s19Err=s19Err;this.s19Login=s19Login;this.s19Register=s19Register;this.s19Verify=s19Verify;this.s19Forgot=s19Forgot;this.s19Reset=s19Reset;this.s19Logout=s19Logout;this.s20Html=s20Html;this.SH=SH;this.s21Load=s21Load;this.s21Html=s21Html;this.s21Redeem=s21Redeem;this.s17Fee=s17Fee;', ctx); return ctx; };
   return { mails, e, a, pu, tr, br, mk, srv, url, signup, screen, adv: ms => { t += ms; }, now: () => t, F: e.foundation };
 }
 const fund = async (e, pu, member, amount, n) => { const i = await pu.createIntent({ member, amount, idemKey: 'fund-' + n + '-0000' }); await pu.ingest({ provider: 'SANDBOX', providerRef: 'fp' + n, status: 'SUCCEEDED', currency: 'ETB', amountMinor: i.grossMinor, intentRef: i.ref, sandbox: true }); };
@@ -166,5 +166,40 @@ test('F10. the referral panel shows the server\'s own numbers and statuses with 
     assert.equal(html.includes('newbie@example.com'), false); assert.ok(html.includes('n***@e***.com') && html.includes('registered 2023-'));   // the masked identity only; dates are shown in UTC
     const x = S.s20Html({ code: '"><b>', link: '<i>', bonusesActive: true, heldPoints: 3, totals: { registrations: 1, qualified: 0, pending: 1, rejected: 0, earnedPoints: 0 }, referrals: [{ who: '<u>', status: '<s>', reason: '<q>', registeredMs: 1 }] });
     assert.equal(/<b>"|<i>|<u>|<s>|<q>/.test(x.replace(/<b>\d+<\/b>/g, '')), false); assert.ok(x.includes('points waiting for conditions'));
+  } finally { srv.close(); }
+});
+
+test('F11. the shop works end to end: products, redeem (Reserve points first), out of stock, retries, orders and purchase history', async () => {
+  const { e, pu, srv, url, signup, screen } = await boot();
+  try {
+    const a = await signup('a@example.com'), b = await signup('b@example.com'); await e.upsertProduct({ id: 'p1', name: 'Notebook', pricePoints: 30, stock: 2 }, { role: 'ADMIN', id: 'adm1' }); await e.upsertProduct({ id: 'p2', name: 'Gone', pricePoints: 5, stock: 0 }, { role: 'ADMIN', id: 'adm1' });
+    // fund the points and their money obligations exactly as the engine would
+    await e.post('seed:shop', 'TEST', [{ account: 'EXTERNAL', amount: -12000 }, { account: 'OBLIG_AF', amount: 10000 }, { account: 'OBLIG_RESERVE', amount: 2000 }], {});
+    for (const [src, amt, k] of [['AF', 100, 's1'], ['RESERVE', 20, 's2']]) await e.run('INSERT INTO points(ts_ms,member,source,amount,type,ref,period,idem_key) VALUES (?,?,?,?,?,?,?,?)', 1, a.id, src, amt, 'AF_REWARD', 'p', '2026-01', k);
+    await pu.configure({ enabled: true }, SUP); const intent = await pu.createIntent({ member: a.id, amount: '100', idemKey: 'hist-0000001' });
+    const A = screen(a.token); Object.assign(A.SH, await A.s21Load());
+    assert.deepEqual(A.SH.products.map(p => [p.id, p.pricePoints]), [['p1', 30]]); assert.equal(A.SH.products[0].stock, undefined); assert.equal(A.SH.w.spendableNow, 120);   // the empty product is not listed; the exact stock is not shown
+    let h = A.s21Html(); assert.ok(h.includes('Notebook') && h.includes('30 points') && h.includes('id="shopspend">120') && h.includes('data-shopbuy="p1"') && h.includes('Waiting for payment') && h.includes(intent.ref) && h.includes('No orders yet.'));
+    A.SH.confirm = 'p1'; h = A.s21Html(); assert.ok(h.includes('Spend <b>30 points</b> on Notebook?') && h.includes('Reserve reward points are used first') && h.includes('data-shopok="p1"'));
+    assert.equal(await A.s21Redeem('p1'), true); assert.match(A.SH.msg, /You redeemed Notebook for 30 points/); assert.equal(A.SH.key, null); assert.equal(A.SH.confirm, null);
+    Object.assign(A.SH, await A.s21Load()); assert.equal(A.SH.w.total, 90); assert.equal(A.SH.w.sources.find(s => s.source === 'RESERVE').points, 0); assert.equal(A.SH.w.sources.find(s => s.source === 'LEVEL_REWARD').points, 90);   // the 20 Reserve points went first, then 10 Level points
+    assert.deepEqual(A.SH.reds.map(r => [r.name, r.points, r.status, r.fulfillment]), [['Notebook', 30, 'CONFIRMED', 'PENDING']]); assert.ok(A.s21Html().includes('Notebook') && A.s21Html().includes('Waiting for delivery'));
+    // a retry with the same key is one order (the page keeps the key until it gets an answer)
+    const r1 = await A.bnApi('/me/redeem', { method: 'POST', body: { productId: 'p1', idemKey: 'retry-key-0001' } }), r2 = await A.bnApi('/me/redeem', { method: 'POST', body: { productId: 'p1', idemKey: 'retry-key-0001' } }); assert.equal(r2.duplicate, true); assert.equal(r1.redemptionId, r2.redemptionId);
+    Object.assign(A.SH, await A.s21Load()); assert.equal(A.SH.products.length, 0); assert.ok(A.s21Html().includes('No products are available right now.'));   // stock is gone
+    A.SH.products = [{ id: 'p1', name: 'Notebook', pricePoints: 30 }]; assert.equal(await A.s21Redeem('p1'), false); assert.equal(A.SH.msg, 'This product is out of stock.'); assert.equal(A.SH.ok, false);
+    const B = screen(b.token); Object.assign(B.SH, await B.s21Load()); B.SH.products = [{ id: 'p1', name: 'Notebook', pricePoints: 30 }]; assert.equal(await B.s21Redeem('p1'), false); assert.ok(['This product is out of stock.', 'You do not have enough spendable points.'].includes(B.SH.msg));
+    B.SH.w = { spendableNow: 0 }; B.SH.products = [{ id: 'p1', name: 'Notebook', pricePoints: 30 }]; assert.ok(/data-shopbuy="p1" disabled/.test(B.s21Html()));   // not enough points: the button is off (the server still decides)
+    B.SH.busy = true; B.SH.msg = 'x'; assert.equal(await B.s21Redeem('p1'), false); assert.equal(B.SH.msg, 'x');   // a second click while one request runs does nothing
+    assert.equal((await fetch(url + '/me/redeem', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);   // no login, no redemption
+    assert.equal((await e.reconcile({ role: 'ADMIN', id: 'adm1' })).checks.find(c => /Double entry/.test(c.name)).ok, true);
+  } finally { srv.close(); }
+});
+test('F12. shop screens escape everything, and the shop routes are for members only', async () => {
+  const { srv, url, screen } = await boot();
+  try {
+    const S = screen(''); S.SH.w = { spendableNow: 5 }; S.SH.products = [{ id: '"><b>', name: '<img src=x onerror=1>', pricePoints: 5, fewLeft: true }]; S.SH.reds = [{ ts: 1, name: '<s>', points: 1, status: '<u>', fulfillment: '<q>' }]; S.SH.pur = [{ ref: '<i>', amount: '<em>', points: 1, status: '<a>' }]; S.SH.msg = '<script>1</script>'; S.SH.confirm = '"><b>';
+    const h = S.s21Html(); assert.equal(/<img|<script|<s>|<u>|<q>|<i>|<em>|<a>/.test(h), false, h.slice(0, 300));
+    for (const [m, p] of [['GET', '/me/products'], ['GET', '/me/redemptions'], ['POST', '/me/redeem']]) { const r = await fetch(url + p, { method: m, headers: { authorization: 'Bearer ' + require('../src/auth').signToken({ role: 'ADMIN', sub: 'adm1' }, 'sec'), 'content-type': 'application/json' }, body: m === 'POST' ? '{}' : undefined }); assert.equal(r.status, 403, m + ' ' + p); }
   } finally { srv.close(); }
 });

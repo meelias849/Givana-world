@@ -10,6 +10,7 @@ const { attachTransfers } = require('./transfers');
 const { attachBankRecon } = require('./bankrecon');
 const { attachMarketplace } = require('./marketplace');
 const { attachUnifiedWallet } = require('./unified');
+const { attachShop } = require('./shop');
 const { attachBeneficiaries } = require('./beneficiaries');
 const { attachWithdrawals } = require('./withdrawals');
 const { attachCampaigns } = require('./campaigns');
@@ -37,6 +38,7 @@ async function assemble(o) {
   const purchases = await attachPurchases(engine, wallet);   // point purchases: OFF until a Super Admin enables them
   const marketplace = await attachMarketplace(engine, wallet);   // marketplace sales and Network Points (from Givana's commission only): OFF until a Super Admin enables it
   const unified = await attachUnifiedWallet(engine, wallet);   // the one member-facing wallet: a read model over the separate point ledgers
+  const shop = await attachShop(engine);   // the member's view of the points shop (spending stays in engine.redeem)
   const bankRecon = await attachBankRecon(engine);   // Finance records bank statements and bank-to-bank movements; the system checks them against the ledger
   const transfers = await attachTransfers(engine, wallet, accounts);   // member-to-member transfers of purchased points: OFF until a Super Admin enables them
 
@@ -46,7 +48,7 @@ async function assemble(o) {
       amountMinor: M.toMinor(body.amount), currency: body.currency, providerFeeMinor: body.providerFee == null ? undefined : M.toMinor(body.providerFee), settlementMinor: body.settlement == null ? undefined : M.toMinor(body.settlement),
       fx: body.fx ? { rate: body.fx.rate, rateTsMs: body.fx.rateTsMs, settlementEtbMinor: body.fx.settlementEtb == null ? undefined : M.toMinor(body.fx.settlementEtb), feeCurrency: body.fx.feeCurrency } : undefined, registrationComplete: body.registrationComplete, sandbox: true })
   };
-  const server = buildServer({ engine, benefits, giving, accounts, referrals, purchases, transfers, marketplace, unified, bankRecon, beneficiaries, withdrawals, campaigns, wallet, secret: o.secret, env: ENV, origin: o.origin || '', adapters })
-  return { server, engine, benefits, giving, accounts, referrals, purchases, transfers, marketplace, unified, bankRecon, beneficiaries, withdrawals, campaigns, wallet };
+  const server = buildServer({ engine, benefits, giving, accounts, referrals, purchases, transfers, marketplace, unified, shop, bankRecon, beneficiaries, withdrawals, campaigns, wallet, secret: o.secret, env: ENV, origin: o.origin || '', adapters })
+  return { server, engine, benefits, giving, accounts, referrals, purchases, transfers, marketplace, unified, shop, bankRecon, beneficiaries, withdrawals, campaigns, wallet };
 }
 module.exports = { assemble };
