@@ -51,3 +51,6 @@ New money flows are append-only and idempotent, tie to the ledger in reconciliat
 6. Real-browser accessibility and layout checks of every new screen; translations of the new screens.
 7. Legal and financial review of the accounting assumptions listed in `docs/DECISIONS.md` (DEV rows) and of the PENDING_APPROVAL items.
 
+# Correction (23 Nov 2026, found during the master-rules audit)
+Pass 2 says the generated route and hostile-input tests cover "every route" (120 found). They covered the 120 routes written as `p === '/path'`. **The 18 `/campaigns` routes (written as `P + '/path'`) were not in the generated list.** They were probed afterwards on a throwaway instance: all refuse requests without a login; one hostile body makes `POST /campaigns/completion` answer 500 instead of 400. No code was changed in the audit; the follow-up is item 0 of Phase R1 in `GIVANA_MASTER_BUSINESS_RULES_AND_IMPLEMENTATION_STATUS.md` (extend the generated list, fix the route, and add a test that fails when a route is missing from the list).
+

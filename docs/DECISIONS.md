@@ -1,5 +1,8 @@
 # Givana decision log
 
+> **Authoritative status document:** `GIVANA_MASTER_BUSINESS_RULES_AND_IMPLEMENTATION_STATUS.md` (repository root, 23 Nov 2026) consolidates every decision below, what is built, and what is genuinely unresolved. This file remains the decision history. DEC-001 still mentions the legacy registration split "until S4"; S4 was delivered on 15 Nov (tag `phaseB-s4-v1`).
+
+
 Priority order used for every decision: (1) latest explicit owner decision, (2) approved financial and business rules, (3) approved architecture, (4) roadmap, (5) engineering best practice, (6) professional judgment. Entries marked **OWNER** are the owner's words; **DEV** are decisions taken during development with the reason.
 
 | ID | Date | Source | Decision | Reason / status |
@@ -42,9 +45,6 @@ Priority order used for every decision: (1) latest explicit owner decision, (2) 
 | DEC-037 | 17 Nov | DEV | Direct support is allowed only to an APPROVED beneficiary inside the campaign's list (if it has one), never to the participant's own request, never to a related party (same bank account, so a bank account must be registered), and never beyond the beneficiary's remaining target; campaign transfers now count toward that target in the giving module too. A sponsor cannot list a beneficiary they submitted. | Owner related-party and target rules (spec 3.9) applied to campaigns. |
 | DEC-038 | 17 Nov | DEV | Wallet campaign bonuses use the separate CAMPAIGN_BONUS category, not spendable and not transferable until the owner approves uses. Only members take part. | Q28 and Q14 open; separate category keeps point types apart. |
 | DEC-012 | 15 Nov | DEV | PostgreSQL adapter (S3) is blocked: no PostgreSQL server, driver or network in the development environment. | Documented in POSTGRES_MIGRATION.md; other steps continue. |
-
-## Open items still waiting for the relevant step (defaults to be chosen then, with reasons recorded)
-Settlement of cash between bank accounts (Q25), rounding of non-whole purchase nets (Q26), other splits' odd cents (Q24), campaign wallet permitted uses (Q28), campaign fee and refund rule (Q29), giving payout source (Q30), reward weights (Q15), continuity counter (Q16), donor reward points (Q18/Q3b), payment methods (Q19), withdrawal fee base and transfer fee (Q23).
 | DEC-0S1 | 19 Nov | DEV | Sandbox payments and hand-minted tokens are refused in production; unexpected errors are never described to clients. | Closes the findings in docs/SECURITY_REVIEW.md. |
 | DEC-0S2 | 19 Nov | DEV | A sub-1-ETB remainder that cannot buy a whole point joins the purchase commission; transfer fee is rounded up and deducted from the recipient. | Least invented behaviour; flagged for owner confirmation. |
 | DEC-0S3 | 19 Nov | DEV | Bank reconciliation: statements for every active bank are entered together by Finance; a total difference needs a documented resolution by a different Admin; PAID_OUT accounts are treated as money that has left the banks. | No bank feed exists; assumptions flagged for Finance to confirm. |
@@ -56,3 +56,8 @@ Settlement of cash between bank accounts (Q25), rounding of non-whole purchase n
 | DEC-0W1 | 22 Nov | OWNER | Unified Points Wallet: one member-facing wallet with a combined total and a breakdown by source; internal accounting, rules and ledgers stay separate; types are not assumed interchangeable, transferable or withdrawable. | Supersedes any earlier idea of separate visible wallets. |
 | DEC-0W2 | 22 Nov | DEV | Per-source capability flags and the pending-approval lists in the wallet response, the RESERVE label, and the Task points type without earning rules. | Needed to show the wallet without inventing rules; to be confirmed. |
 
+## Open items (historical: written 15 Nov; most are now answered)
+
+**Superseded for status purposes by `GIVANA_MASTER_BUSINESS_RULES_AND_IMPLEMENTATION_STATUS.md` (repository root): its section 9 lists the decisions that are genuinely still open and section 9C lists those already answered. The original text is kept below.**
+
+Settlement of cash between bank accounts (Q25), rounding of non-whole purchase nets (Q26), other splits' odd cents (Q24), campaign wallet permitted uses (Q28), campaign fee and refund rule (Q29), giving payout source (Q30), reward weights (Q15), continuity counter (Q16), donor reward points (Q18/Q3b), payment methods (Q19), withdrawal fee base and transfer fee (Q23).

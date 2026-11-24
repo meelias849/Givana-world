@@ -1,5 +1,7 @@
 # Givana finance server
 
+> **Authoritative business rules and implementation status:** `GIVANA_MASTER_BUSINESS_RULES_AND_IMPLEMENTATION_STATUS.md` in the repository root. Check it before asking for a decision.
+
 Authoritative, server-side accounting for Givana: allocations, the two accounts, the A–F pool,
 the Participation Reserve, the points ledger, redemptions, reversals and reconciliation.
 The browser app only *displays* what this server returns; it never decides money.
