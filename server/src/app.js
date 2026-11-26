@@ -159,6 +159,11 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       }
       if (CP) {
         const P = '/campaigns';
+        // identifiers in a campaigns request body: campaign and refund ids are text, challenge, completion and entitlement ids are positive whole numbers (a bad one is a clean 400, never a 500)
+        if (p.startsWith(P + '/') && req.method === 'POST' && body) {
+          for (const k of ['campaignId', 'refundId']) if (body[k] !== undefined && body[k] !== null && !(typeof body[k] === 'string' && body[k].length >= 1 && body[k].length <= 100)) return send(res, 400, { error: 'BAD_REQUEST', message: k + ' must be text of 1 to 100 characters' });
+          for (const k of ['challengeId', 'completionId', 'entitlementId']) if (body[k] !== undefined && body[k] !== null && !(Number.isSafeInteger(body[k]) && body[k] > 0)) return send(res, 400, { error: 'BAD_REQUEST', message: k + ' must be a positive whole number' });
+        }
         if (p === P + '/funding-intent' && req.method === 'POST') return send(res, 200, await CP.createFundingIntent(body, actor));
         if (p === P + '/budget' && req.method === 'GET') return send(res, 200, await CP.sponsorSummary(actor));
         if (p === P && req.method === 'GET') return send(res, 200, await CP.listCampaigns(actor));

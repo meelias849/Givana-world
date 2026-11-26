@@ -178,7 +178,7 @@ async function attachCampaigns(engine, wallet) {
   // ================= completions and entitlements =================
   const active = c => { const t = clock(); need(c.status === 'ACTIVE', 'CAMPAIGN_NOT_ACTIVE', 'this campaign is not running'); need((c.starts_ms == null || t >= c.starts_ms) && (c.ends_ms == null || t <= c.ends_ms), 'CAMPAIGN_NOT_ACTIVE', 'this campaign is outside its dates'); };
   async function submitCompletion(challengeId, { note }, actor) {
-    role(actor, 'MEMBER');
+    role(actor, 'MEMBER'); need(Number.isSafeInteger(challengeId) && challengeId > 0, 'BAD_REQUEST', 'challengeId must be a positive whole number');
     return await tx(async () => {
       const ch = await get('SELECT * FROM campaign_challenges WHERE id=?', challengeId); need(ch, 'NOT_FOUND', 'challenge'); const c = await loadC(ch.campaign_id); active(c);
       if (ch.max_completions) need((await get("SELECT COUNT(*) n FROM challenge_completions WHERE challenge_id=? AND status IN ('SUBMITTED','VERIFIED')", ch.id)).n < ch.max_completions, 'CHALLENGE_FULL', 'this challenge has reached its limit');

@@ -60,6 +60,8 @@ const fs = require('fs'), nodePath = require('path'), { assemble } = require('..
 function routeTable() {
   const src = fs.readFileSync(nodePath.join(__dirname, '../src/app.js'), 'utf8'), routes = [];
   for (const m of src.matchAll(/p === '([^']+)'\s*&&\s*req\.method === '(GET|POST|PUT|DELETE)'/g)) routes.push({ method: m[2], path: m[1] });
+  for (const m of src.matchAll(/p === P \+ '([^']+)'\s*&&\s*req\.method === '(GET|POST|PUT|DELETE)'/g)) routes.push({ method: m[2], path: '/campaigns' + m[1] });   // campaigns routes: const P = '/campaigns'
+  if (/p === P && req\.method === 'GET'/.test(src)) routes.push({ method: 'GET', path: '/campaigns' });
   for (const m of src.matchAll(/\(m = (\/\^.*?\$\/)\.exec\(p\)\)\s*&&\s*req\.method === '(GET|POST|PUT|DELETE)'/g)) {
     const p = m[1].slice(1, -1).replace(/^\^/, '').replace(/\$$/, '').replace(/\\\//g, '/').replace(/\(\\d\{4\}-\\d\{2\}\)/g, '2026-01').replace(/\(\\d\+\)/g, '1').replace(/\(\[0-9a-f\]\{32\}\)/g, '0'.repeat(32)).replace(/\(\\w\+\)/g, 'x').replace(/\(\[\\w-\]\+\)/g, 'x').replace(/\(([a-z-]+)(\|[a-z-|]+)\)/g, '$1');
     routes.push({ method: m[2], path: p });
@@ -72,6 +74,12 @@ async function bootAll() {
   const x = await a.accounts.register({ email: 'm@example.com', password: PW }); await a.accounts.verifyEmail(x.devToken); const member = (await a.accounts.login({ email: 'm@example.com', password: PW })).token;
   return { ...a, call, base, member, tok: role => signToken({ role, sub: role.toLowerCase() + '1' }, 'sec') };
 }
+test('S5b. every route handler written in app.js is in the generated list (no route can be added without being probed)', () => {
+  const src = fs.readFileSync(nodePath.join(__dirname, '../src/app.js'), 'utf8');
+  // route lines = lines that test the path and the method together; the auth and webhook routes (probed separately in S7) and the /me/claims status exception are not counted
+  const written = src.split('\n').filter(l => /req\.method === '(GET|POST|PUT|DELETE)'/.test(l) && /(\bp === |\.exec\(p\))/.test(l) && !/webhooks|\\\/auth\\\/|\/me\/claims'\)\) return/.test(l)).length, found = routeTable().length;
+  assert.equal(found, written, `app.js has ${written} method checks but only ${found} routes were extracted: use the p === '/x' or P + '/x' style or extend routeTable()`);
+});
 test('S6. the route list is complete, every route needs a login except the deliberately public ones, and members and partners cannot reach /admin or /system', async () => {
   const t = await bootAll(), routes = routeTable();
   try {
@@ -88,7 +96,9 @@ test('S6. the route list is complete, every route needs a login except the delib
 test('S7. malformed or hostile request bodies never crash a route (no 500) and every refusal is a JSON error', async () => {
   const t = await bootAll(), routes = routeTable().filter(r => r.method === 'POST').concat(['/auth/register', '/auth/verify-email', '/auth/login', '/auth/logout', '/auth/forgot-password', '/auth/reset-password', '/webhooks/sandbox', '/sandbox/payment'].map(path => ({ method: 'POST', path })));
   const bodies = ['null', '[]', '"x"', '123', 'true', '{}', '{', '{"__proto__":{"role":"SUPER_ADMIN"}}', '{"constructor":{"prototype":{"role":"SUPER_ADMIN"}}}', JSON.stringify({ amount: 1e308, points: 1e300, amountMinor: 1e300, idemKey: 'k'.repeat(5000), note: 'n'.repeat(5000), email: 'e'.repeat(5000), toMemberNo: [1], password: { a: 1 } }),
-    JSON.stringify({ amount: '9'.repeat(400), points: -5, id: -1, asOf: 'x', statements: 'x', members: 5, items: null }), JSON.stringify({ a: { b: { c: { d: { e: [1, [2, [3]]] } } } } }), JSON.stringify({ amount: { toString: 1 }, points: [], email: {}, token: [], status: {}, kind: {} })];
+    JSON.stringify({ amount: '9'.repeat(400), points: -5, id: -1, asOf: 'x', statements: 'x', members: 5, items: null }), JSON.stringify({ a: { b: { c: { d: { e: [1, [2, [3]]] } } } } }), JSON.stringify({ challengeId: { a: 1 }, campaignId: [1], completionId: {}, entitlementId: [], refundId: { x: 1 }, beneficiaryId: {}, decision: {}, note: {} }),
+    JSON.stringify({ challengeId: 'abc', campaignId: 'abc', completionId: 'abc', entitlementId: 'abc', refundId: 'abc', id: 'abc' }),
+    JSON.stringify({ amount: { toString: 1 }, points: [], email: {}, token: [], status: {}, kind: {} })];
   const crashes = [];
   try {
     for (const [name, tok] of [['SUPER_ADMIN', t.tok('SUPER_ADMIN')], ['FINANCE', t.tok('FINANCE')], ['member', t.member], ['none', null]]) for (const r of routes) for (const b of bodies) {

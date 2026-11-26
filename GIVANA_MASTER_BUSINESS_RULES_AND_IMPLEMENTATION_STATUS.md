@@ -468,7 +468,7 @@ Queue automatic reveal and PENDING_REVEAL (confirmed 23 Nov) · FIXED A–F mode
 ## 10. Development roadmap
 
 ### Phase R1 — can start now (no owner decision needed)
-0. **Security follow-up (F-1):** extend the generated route and hostile-input tests to the `/campaigns` routes, make `POST /campaigns/completion` answer 400 for non-text identifiers, and add a test that fails if a route in `app.js` is not in the generated list.
+0. **DONE 26 Nov (tag `phaseS-r1a-v1`, 262 tests pass; the stricter test found 8 routes, all fixed centrally in `app.js`):** **Security follow-up (F-1):** extend the generated route and hostile-input tests to the `/campaigns` routes, make `POST /campaigns/completion` answer 400 for non-text identifiers, and add a test that fails if a route in `app.js` is not in the generated list.
 1. **Automatic queue reveal:** store results as `PENDING_REVEAL`, add a scheduled job that reveals on the first day of the following month (UTC), idempotent, with the existing audit. *(B-23)*
 2. **Page clean-up:** remove the FIXED-mode text and inputs; hide the demonstration wallet section when the server wallet is connected; add the "Streaks" label to the Edir continuity display. *(B-22, B-101, B-112)*
 3. **Admin screens on existing server routes:** Products and Supply (`/admin/product`); **Order fulfilment and cancellation** (add the two missing routes over the existing engine functions, Admin only, with reason and audit); **Rules** (propose, approve, history); **Release Gates** (checklists, approval); **Staff Management** (`/admin/staff`); **Reconciliation Issues** (cases and resolutions, bank differences); **Feature switches**; referral policy and giving administration.
