@@ -84,7 +84,7 @@ This is the single authoritative record of what the owner has decided, what has 
 | B-51 | **A purchase creates a separate accounting liability** (`OBLIG_PURCHASED`). The bank account, the ledger account and the liability record are kept distinct. Purchased Points are tracked separately from every other point type. | Owner | CONFIRMED · IMPLEMENTED |
 | B-52 | The commission rate is **configured by the Super Admin** (default 10%, versioned rule `POINT_COMMISSION`). The buyer receives points equal to the non-commission amount (ETB 100 buys 90 points at 10%). | Owner 8–15 Nov | CONFIRMED · IMPLEMENTED |
 | B-53 | The buyer's payment is deposited in the Standard/Collection bank account. | Owner 15 Nov | CONFIRMED · IMPLEMENTED (bank-level record by Finance) |
-| B-54 | **Where the commission goes:** see **CONFLICT U1** in section 9. Built as the 14–15 Nov decision (50% Reward Account / 50% Edir & Badge Account, odd cent to the Reward Account, nothing to Standard). The 23 Nov list says "10% fee allocated to the Standard Account", which is the earlier approved version. | Owner 14–15 Nov vs 23 Nov | **CONFLICT** |
+| B-54 | **Where the commission goes:** see U1 in section 9 (answered 26 Nov: 50/50 confirmed). Built as the 14–15 Nov decision (50% Reward Account / 50% Edir & Badge Account, odd cent to the Reward Account, nothing to Standard). The 23 Nov list says "10% fee allocated to the Standard Account", which is the earlier approved version. | Owner 14–15 Nov vs 23 Nov | **CONFLICT** |
 | B-55 | Purchased Points stay **disabled** until the accounting and liability design is reviewed and approved; production also needs the `PURCHASED_POINTS` release gate. | Owner | CONFIRMED · IMPLEMENTED (switch off, gate) |
 
 ### 1.7 Point transfers (disabled)
@@ -278,7 +278,7 @@ Rules of the wallet (B-110 to B-112): the combined total is for information; `sp
 5. **Eligibility:** the upline member has a server-verified monthly contribution payment for the month of the sale made at or before the sale (DEV-DEFAULT timing); the **5,000-point monthly cap** per member (UTC calendar month) applies.
 6. **Outcome per level**, each recorded with its reason in `network_rewards`: `CREDITED`, `NO_UPLINE`, `NOT_ELIGIBLE`, `CAP_REACHED`, `BELOW_ONE_POINT`. A share that is not credited goes to the **Standard Account** (B-75), as does the rest of the commission.
 7. Credited points are **funded by cash set aside from the commission in `OBLIG_NETWORK`**, so Network Points never create an unfunded liability. They are **not** transferable, spendable or withdrawable (B-78).
-8. **Refunds and returns of a sold product are refused** by the system until U2 is decided.
+8. **Refunds and returns of a sold product are refused** by the system (owner decision 26 Nov, U2: no refunds).
 - **Not built:** the Sponsor Marketplace itself as a server feature (sponsor onboarding, product listing and approval, checkout, how the buyer's money is split between sponsor and Givana, delivery). Today only the sale-recording and reward path exists; the page's marketplace is a demonstration. See U4.
 
 ### 5.2 Sponsors, budgets and campaigns (B-80 to B-83) — IMPLEMENTED on the server, gated
@@ -372,7 +372,7 @@ Legend: **S** server and tests · **W** web page connected to the server · **D*
 | **Order cancellation and fulfilment routes and screens** | The engine functions exist (`cancelRedemption`: Admin only, returns points to their original sources, restores stock, reverses the ledger, refused once delivered; `setFulfillment`: PENDING, SHIPPED, DELIVERED) but **no HTTP route or screen exposes them**. Build task only. |
 | Server-backed screens for campaigns/sponsors, withdrawals, beneficiaries, giving administration, referral policies | Server done; screens not built |
 | Sponsor Marketplace itself (catalogue, checkout, sponsor payout) | See U4 |
-| Marketplace refund or return handling | See U2 |
+| Marketplace refund or return handling | No refunds (U2, answered 26 Nov) |
 | Network Points spending, transfer, withdrawal, conversion, expiry | PENDING_APPROVAL (B-78) |
 | Network Point Monthly Income payments | Disabled by owner (B-77); no payment mechanism exists |
 | Task Points earning | No approved rule |
@@ -419,8 +419,8 @@ Release gates and the production policy are enforced **only in production**, so 
 
 | ID | The specific decision | Why it is necessary |
 |---|---|---|
-| **U1 — CONFLICT** | **Where does the purchased-points commission go?** Two owner statements disagree. (a) *14–15 Nov:* the Super Admin sets the commission; **50% Reward Account / 50% Edir & Badge Account** (odd cent to the Reward Account); the rest is a liability; nothing to Standard (DEC-003). (b) *Earlier approved list and the 23 Nov list:* **a 10% fee allocated to the Standard Account**. The 10% rate itself is not in dispute. | Decides which accounts receive purchase money; it is the first checklist item of the `PURCHASED_POINTS` gate ("accounting design approved by the owner"). **No money is at risk now (the feature is off).** The code follows (a), the later and more detailed decision. Without an answer it stays that way. |
-| **U2** | **When a sold marketplace product is returned or refunded**, is Givana's commission reversed and are the Network Points created from it reversed? | Network Points cannot be spent, transferred or withdrawn today, so a reversal is always technically possible; the owner's rule says commission exists "only if the product is sold". Refunds are refused until this is decided. |
+| **U1 — ANSWERED 26 Nov** | Purchased-points commission: the owner confirmed the 14–15 Nov split, **50% Reward Account / 50% Edir & Badge Account** (odd cent to the Reward Account), the rest a liability, nothing to Standard (DEC-003). The "10% to Standard" wording is superseded. The code already follows this; no code change. | The first `PURCHASED_POINTS` gate item (accounting design) can now be ticked by the owner once the final design is reviewed; the feature stays off until then. |
+| **U2 — ANSWERED 26 Nov** | **No refunds** for sold marketplace products: Givana's commission and the Network Points created from it are never reversed by a refund. Refund requests stay refused, as the code already does. | Nothing further needed. |
 
 **Deferred: the feature stays off, nothing is blocked now** (each needs its rule only when the owner wants the feature)
 
@@ -485,7 +485,7 @@ Queue automatic reveal and PENDING_REVEAL (confirmed 23 Nov) · FIXED A–F mode
 6. Open items in `docs/SECURITY_REVIEW.md`.
 
 ### Phase R3 — waits for a decision (section 9A)
-U1 → finalise the purchased-points accounting and complete the `PURCHASED_POINTS` gate · U2 → marketplace refunds · U3 → Network Points uses · U4 → the Sponsor Marketplace itself · U5 to U10 as the owner wants each feature.
+U1 (answered) → finalise the purchased-points accounting review and complete the `PURCHASED_POINTS` gate · U2 (answered: no refunds) · U3 → Network Points uses · U4 → the Sponsor Marketplace itself · U5 to U10 as the owner wants each feature.
 
 ### Phase R4 — staged release
 Private testing → 10–20 closed testers → public only when every release gate is approved, all tests pass on PostgreSQL, `/admin/reconcile` is green after a rehearsal, and the production policy is approved.
