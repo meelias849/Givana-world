@@ -449,7 +449,7 @@ function admin(){const r=S.rules;
 <p>This month: <b>${(S.queue[ymOf(Date.now())]||[]).filter(e=>!e.voided).length}</b> listed · Points if revealed now: <b>${(()=>{const n=(S.queue[ymOf(Date.now())]||[]).filter(e=>!e.voided).length;return levelCost(n)})()}</b></p>
 <div class="grid">${LVL.map(([l,n])=>`<div><label>Level ${l} (next ${n.toLocaleString()}) reward points</label><input id="lv-${l}" type="number" min="0" value="${S.lv.rewards[l]||0}"></div>`).join("")}<div><label>Monthly reward budget (points)</label><input id="lvb" type="number" min="0" value="${S.lv.budget}"></div></div>
 <p class="mu">Network Points rates and the monthly cap are server rules set by a Super Admin; they apply to Givana's commission on marketplace sales.</p>
-<button class="pri" id="lvs">Save</button> <button id="rev">Run reveal for this month (demo)</button>
+<button class="pri" id="lvs">Save</button> <button id="rev">Run the demo reveal for this month</button>
 <p class="mu">Revealed months: ${Object.keys(S.revealed).join(", ")||"none"}. In production the reveal runs on the 1st of the next month (UTC).</p></div>
 <div class="card"><h3>Roles &amp; access</h3><p class="mu">Choose what each role can do. Guardrails: SUPER_ADMIN always has everything, and only SUPER_ADMIN can hold system settings. Changes are audited. (Prototype: no password step.)</p><div class="tw"><table><tr><th>Permission</th>${RROLES.map(r=>`<th>${r.replace("_"," ")}</th>`).join("")}</tr>${RPERMS.map(p=>`<tr><td>${p}</td>${RROLES.map(r=>{const on=rbac()[r].includes(p),lock=r==="SUPER_ADMIN"||p==="system:settings";return`<td><input type="checkbox" style="width:auto" data-rb="${r}|${p}" ${on?"checked":""} ${lock?"disabled":""} aria-label="${r} ${p}"></td>`}).join("")}</tr>`).join("")}</table></div><br><button class="pri" id="rbs">Save role access</button> <button id="rbr">Reset to defaults</button></div>
  <div class="card"><h3>Audit log</h3><div class="tw"><table><tr><th>Time</th><th>Who</th><th>Action</th><th>Ref</th></tr>${S.audit.slice(0,40).map(a=>`<tr><td>${new Date(a.t).toLocaleString()}</td><td>${esc(a.who)}</td><td>${esc(a.a)}</td><td>${esc(a.ref||"")}</td></tr>`).join("")||"<tr><td colspan=4>Empty.</td></tr>"}</table></div></div>`;
@@ -620,9 +620,9 @@ function admin(){if(guard())return;const r=S.rules,o=opsCounts(),ym=ymOf(Date.no
   <div class="row" style="justify-content:flex-start"><select id="fxq" aria-label="Currency"><option>ETB</option><option>KES</option></select><input id="fxr" type="number" step="0.01" min="0" aria-label="Rate per USD" placeholder="Rate per USD" style="max-width:160px"><input id="fxp" aria-label="Rate provider" placeholder="Provider" value="DEMO manual" style="max-width:180px"><button id="fxadd">Add rate</button></div></div>`}
  if(can("monthly:reveal")||can("system:settings")){const n=(S.queue[ym]||[]).filter(e=>!e.voided).length;
   h+=`<div class="card"><h3>Monthly queue &amp; levels</h3><p class="mu">First paid, first listed; the queue restarts every month. Levels are A to F only: A first 10, B next 100, C next 1,000, D next 10,000, E next 100,000, F everyone after that. There is no upper limit on payers.</p>${rewardPreviewHtml(n)}
-  ${can("system:settings")?`<div class="grid"><div><label for="lvmode">Reward mode</label><select id="lvmode"><option value="POOL" selected>A–F pool: ${S.lv.poolPct}% of this month's contributions (fixed-total mode retired)</option></select></div><div><label for="lvpct">Pool percentage of what this month's payers paid</label><input id="lvpct" type="number" min="0" max="100" value="${S.lv.poolPct||25}"></div>${LVL.map(([l])=>`<div><label for="lw-${l}">Pool weight, level ${l} (relative share per member)</label><input id="lw-${l}" type="number" min="0" value="${(S.lv.weights||{})[l]||0}"></div>`).join("")}</div><div class="grid">${LVL.map(([l,sz])=>`<input id="lv-${l}" type="hidden" value="0">`).join("")}<div><label for="lvb">Hard cap on the monthly pool or budget (0 = no cap in pool mode)</label><input id="lvb" type="number" min="0" value="${S.lv.budget}"></div></div>
-  <p class="mu">Pool mode never pays more than the pool: each level's amount is the pool times its weight, divided by the weighted number of payers (rounded down). Fixed mode: a completely full month would cost <b>${capCost().toLocaleString()}</b> points and the reveal stops if the budget is lower.</p><p class="mu">Network Points rates and the monthly cap are server rules set by a Super Admin; they apply to Givana's commission on marketplace sales.</p><button class="pri" id="lvs">Save</button> `:""}
-  ${can("monthly:reveal")?`<button id="rev">Run reveal for this month (demo)</button>`:""}<p class="mu">Revealed months: ${Object.keys(S.revealed).join(", ")||"none"}. Production runs the reveal on the 1st (UTC).</p></div>`}
+  ${can("system:settings")?`<div class="grid"><div><label for="lvmode">Reward mode</label><select id="lvmode"><option value="POOL" selected>A–F pool: ${S.lv.poolPct}% of this month's contributions (fixed-total mode retired)</option></select></div><div><label for="lvpct">Pool percentage of what this month's payers paid</label><input id="lvpct" type="number" min="0" max="100" value="${S.lv.poolPct||25}"></div>${LVL.map(([l])=>`<div><label for="lw-${l}">Pool weight, level ${l} (relative share per member)</label><input id="lw-${l}" type="number" min="0" value="${(S.lv.weights||{})[l]||0}"></div>`).join("")}</div><div class="grid">${LVL.map(([l,sz])=>`<input id="lv-${l}" type="hidden" value="0">`).join("")}<div><label for="lvb">Hard cap on the monthly pool (0 = no cap)</label><input id="lvb" type="number" min="0" value="${S.lv.budget}"></div></div>
+  <p class="mu">Pool mode never pays more than the pool: each level's amount is the pool times its weight, divided by the weighted number of payers (rounded down).</p><p class="mu">Network Points rates and the monthly cap are server rules set by a Super Admin; they apply to Givana's commission on marketplace sales.</p><button class="pri" id="lvs">Save</button> `:""}
+  ${can("monthly:reveal")?`<button id="rev">Run the demo reveal for this month</button>`:""}<p class="mu">Revealed months: ${Object.keys(S.revealed).join(", ")||"none"}. The server reveals each real month automatically on the 1st (UTC); this button only affects the demonstration data.</p></div>`}
  if(can("system:settings")){h+=`<div class="card"><h3>Roles &amp; access</h3><p class="mu">SUPER_ADMIN always has everything; only SUPER_ADMIN can hold system settings.</p><div class="tw"><table><tr><th>Permission</th>${RROLES.map(x=>`<th>${x.replace("_"," ")}</th>`).join("")}</tr>${RPERMS.map(p=>`<tr><td>${p}</td>${RROLES.map(x=>{const on=rbac()[x].includes(p),lock=x==="SUPER_ADMIN"||p==="system:settings";return`<td><input type="checkbox" style="width:auto" data-rb="${x}|${p}" ${on?"checked":""} ${lock?"disabled":""} aria-label="${x} ${p}"></td>`}).join("")}</tr>`).join("")}</table></div><br><button class="pri" id="rbs">Save role access</button> <button id="rbr">Reset to defaults</button></div>`}
  h+=`<div class="card"><h3>Audit log</h3><div class="tw"><table><tr><th>Time</th><th>Actor</th><th>Action</th><th>Record</th></tr>${S.audit.slice(0,50).map(a=>`<tr><td>${new Date(a.t).toLocaleString()}</td><td>${esc(a.who)}</td><td>${esc(a.a)}</td><td>${esc(a.ref||"")}</td></tr>`).join("")||"<tr><td colspan=4>Empty.</td></tr>"}</table></div></div>`;
  $("app").innerHTML=h;
@@ -1668,7 +1668,7 @@ const BN2={
 "bn.m.IN_PROGRESS":["In progress","በሂደት ላይ","En cours","En curso","قيد التنفيذ"],
 "bn.m.MISSION_ACCOMPLISHED":["Mission accomplished","ተልዕኮ ተፈጽሟል","Mission accomplie","Misión cumplida","تمت المهمة"],
 "bn.reasons":["Why not yet","ለምን ገና","Pourquoi pas encore","Por qué todavía no","لماذا ليس بعد"],
-"bn.counter":["Contribution continuity: {n}","የመዋጮ ቀጣይነት፦ {n}","Continuité de cotisation : {n}","Continuidad de aportes: {n}","استمرارية المساهمة: {n}"],
+"bn.counter":["Streaks (contribution continuity): {n}","ተከታታይ ወራት (የመዋጮ ቀጣይነት)፦ {n}","Séries (continuité de cotisation) : {n}","Rachas (continuidad de aportes): {n}","السلاسل (استمرارية المساهمة): {n}"],
 "bn.fam.title":["Family registry","የቤተሰብ መዝገብ","Registre familial","Registro familiar","سجل الأسرة"],
 "bn.fam.limit":["{u} of {m} places used","{u} ከ{m} ቦታዎች ተጠቅመዋል","{u} places sur {m} utilisées","{u} de {m} plazas usadas","استُخدم {u} من {m} أماكن"],
 "bn.fam.name":["Full legal name","ሙሉ ሕጋዊ ስም","Nom légal complet","Nombre legal completo","الاسم القانوني الكامل"],
@@ -2204,6 +2204,166 @@ function decorateSponsorMenu(){const app=$("app");if(!app||!app.children.length)
  app.insertAdjacentHTML("afterbegin",`<nav class="spmenu" aria-label="Sponsor sections">${SP_SECS.map(([k,n])=>`<button data-sp="${k}" class="${spSec===k?"on":""}" aria-pressed="${spSec===k}">${n}</button>`).join("")}</nav>`);
  app.querySelectorAll(".spmenu button").forEach(b=>b.onclick=()=>{spSec=b.dataset.sp;applySpMenu();window.scrollTo(0,0)});applySpMenu()}
 function sponsors(){sponsorsFull();decorateSponsorMenu()}
+
+/* ===== Phase R1: server administration and member screens. Server-side only: this app never calculates or decides money; it shows what the server returns and sends the person's request. ===== */
+const R1D={
+"r1.admin":["Server administration","የአገልጋይ አስተዳደር","Administration du serveur","Administración del servidor","إدارة الخادم"],
+"r1.member":["Giving, withdrawals and campaigns","ስጦታ፣ ገንዘብ ማውጣትና ዘመቻዎች","Dons, retraits et campagnes","Donaciones, retiros y campañas","العطاء والسحوبات والحملات"],
+"r1.s.orders":["Orders","ትዕዛዞች","Commandes","Pedidos","الطلبات"],
+"r1.s.products":["Products and supply","ምርቶችና አቅርቦት","Produits et stock","Productos y existencias","المنتجات والمخزون"],
+"r1.s.rules":["Rules","ደንቦች","Règles","Reglas","القواعد"],
+"r1.s.gates":["Release gates","የልቀት በሮች","Portes de mise en service","Puertas de lanzamiento","بوابات الإطلاق"],
+"r1.s.staff":["Staff","ሠራተኞች","Personnel","Personal","الموظفون"],
+"r1.s.recon":["Reconciliation issues","የማመሳከሪያ ችግሮች","Écarts de rapprochement","Diferencias de conciliación","فروقات المطابقة"],
+"r1.s.switches":["Feature switches","የባህሪ ማብሪያዎች","Interrupteurs de fonctionnalités","Interruptores de funciones","مفاتيح الميزات"],
+"r1.s.referrals":["Referral policy","የሪፈራል ፖሊሲ","Politique de parrainage","Política de referidos","سياسة الإحالة"],
+"r1.s.giving":["Giving administration","የስጦታ አስተዳደር","Administration des dons","Administración de donaciones","إدارة العطاء"],
+"r1.s.withdrawals":["Withdrawals","ገንዘብ ማውጣት","Retraits","Retiros","السحوبات"],
+"r1.s.support":["Support requests","የድጋፍ ጥያቄዎች","Demandes de soutien","Solicitudes de apoyo","طلبات الدعم"],
+"r1.s.campaigns":["Campaigns","ዘመቻዎች","Campagnes","Campañas","الحملات"],
+"r1.refresh":["Refresh","አድስ","Actualiser","Actualizar","تحديث"],
+"r1.save":["Save","አስቀምጥ","Enregistrer","Guardar","حفظ"],
+"r1.approve":["Approve","አጽድቅ","Approuver","Aprobar","موافقة"],
+"r1.reject":["Reject","ውድቅ አድርግ","Rejeter","Rechazar","رفض"],
+"r1.cancel":["Cancel","ሰርዝ","Annuler","Cancelar","إلغاء"],
+"r1.submit":["Submit","አስገባ","Envoyer","Enviar","إرسال"],
+"r1.request":["Request","ጠይቅ","Demander","Solicitar","طلب"],
+"r1.quote":["Show fee","ክፍያውን አሳይ","Voir les frais","Ver comisión","عرض الرسوم"],
+"r1.resolve":["Resolve","ፍታ","Résoudre","Resolver","حل"],
+"r1.choose":["Choose","ምረጥ","Choisir","Elegir","اختيار"],
+"r1.disable":["Disable","አሰናክል","Désactiver","Desactivar","تعطيل"],
+"r1.turnon":["Turn on","አብራ","Activer","Activar","تشغيل"],
+"r1.turnoff":["Turn off","አጥፋ","Désactiver","Desactivar","إيقاف"],
+"r1.on":["On","በርቷል","Activé","Activado","مفعّل"],
+"r1.off":["Off","ጠፍቷል","Désactivé","Desactivado","معطّل"],
+"r1.note":["Note or reason","ማስታወሻ ወይም ምክንያት","Note ou motif","Nota o motivo","ملاحظة أو سبب"],
+"r1.reason":["Reason (at least 5 characters)","ምክንያት (ቢያንስ 5 ፊደላት)","Motif (5 caractères minimum)","Motivo (mínimo 5 caracteres)","السبب (5 أحرف على الأقل)"],
+"r1.none":["Nothing to show yet.","እስካሁን የሚታይ ነገር የለም።","Rien à afficher pour l'instant.","Aún no hay nada que mostrar.","لا شيء للعرض بعد."],
+"r1.connect":["Connect to the finance server first (Finance server panel on the Admin tab).","መጀመሪያ ከፋይናንስ አገልጋዩ ጋር ይገናኙ።","Connectez-vous d'abord au serveur financier.","Conéctese primero al servidor financiero.","اتصل بالخادم المالي أولاً."],
+"r1.denied":["This is not available for your account.","ይህ ለመለያዎ አይገኝም።","Cela n'est pas disponible pour votre compte.","Esto no está disponible para su cuenta.","هذا غير متاح لحسابك."],
+"r1.done":["Done.","ተጠናቋል።","Terminé.","Hecho.","تم."],
+"r1.status":["Status","ሁኔታ","Statut","Estado","الحالة"],
+"r1.who":["Member","አባል","Membre","Miembro","العضو"],
+"r1.product":["Product","ምርት","Produit","Producto","المنتج"],
+"r1.points":["Points","ነጥቦች","Points","Puntos","النقاط"],
+"r1.name":["Name","ስም","Nom","Nombre","الاسم"],
+"r1.price":["Price in points","ዋጋ በነጥብ","Prix en points","Precio en puntos","السعر بالنقاط"],
+"r1.stock":["Stock","ክምችት","Stock","Existencias","المخزون"],
+"r1.email":["Email","ኢሜይል","E-mail","Correo electrónico","البريد الإلكتروني"],
+"r1.password":["Temporary password","ጊዜያዊ የይለፍ ቃል","Mot de passe temporaire","Contraseña temporal","كلمة مرور مؤقتة"],
+"r1.role":["Role","ሚና","Rôle","Rol","الدور"],
+"r1.amount":["Amount (ETB)","መጠን (ብር)","Montant (ETB)","Importe (ETB)","المبلغ (ETB)"],
+"r1.bank":["Bank name","የባንክ ስም","Nom de la banque","Nombre del banco","اسم البنك"],
+"r1.holder":["Account holder","የሒሳብ ባለቤት","Titulaire du compte","Titular de la cuenta","صاحب الحساب"],
+"r1.acct":["Account number","የሒሳብ ቁጥር","Numéro de compte","Número de cuenta","رقم الحساب"],
+"r1.recipient":["Beneficiary ID","የተጠቃሚ መታወቂያ","Identifiant du bénéficiaire","ID del beneficiario","معرّف المستفيد"],
+"r1.purpose":["Purpose","ዓላማ","Objet","Finalidad","الغرض"],
+"r1.target":["Target (ETB)","ዒላማ (ብር)","Objectif (ETB)","Meta (ETB)","الهدف (ETB)"],
+"r1.title":["Title","ርዕስ","Titre","Título","العنوان"],
+"r1.budget":["Budget (ETB)","በጀት (ብር)","Budget (ETB)","Presupuesto (ETB)","الميزانية (ETB)"],
+"r1.bonus":["Bonus per participant (points)","ለአንድ ተሳታፊ ጉርሻ (ነጥብ)","Bonus par participant (points)","Bono por participante (puntos)","مكافأة لكل مشارك (نقاط)"],
+"r1.kind":["Type","ዓይነት","Type","Tipo","النوع"],
+"r1.params":["Parameters (JSON)","መለኪያዎች (JSON)","Paramètres (JSON)","Parámetros (JSON)","المعلمات (JSON)"],
+"r1.mode":["Bonus can go to","ጉርሻው የሚሄደው","Le bonus peut aller","El bono puede ir","يمكن أن تذهب المكافأة إلى"],
+"r1.bonus1":["Bonus points","የጉርሻ ነጥቦች","Points de bonus","Puntos de bono","نقاط المكافأة"],
+"r1.pointsbonus":["Referral bonus points","የሪፈራል ጉርሻ ነጥቦች","Points de bonus de parrainage","Puntos de bono por referido","نقاط مكافأة الإحالة"],
+"r1.demo":["Demonstration data is hidden because your server wallet is connected.","የሙከራ መረጃ ተደብቋል ምክንያቱም የአገልጋይ ቦርሳዎ ተገናኝቷል።","Les données de démonstration sont masquées car votre portefeuille serveur est connecté.","Los datos de demostración están ocultos porque su monedero del servidor está conectado.","تم إخفاء بيانات العرض لأن محفظة الخادم متصلة."]
+};
+["en","am","fr","es","ar"].forEach((l,i)=>{for(const k in R1D)DICT[l][k]=R1D[k][i]});
+const R1={a:"orders",m:"withdrawals",msg:"",ok:true,q:null};
+const r1On=()=>!!(FIN.url&&FIN.token);
+const r1c=(path,method,body)=>bnApi(path,{method:method||"GET",body});
+const r1Minor=v=>{v=String(v||"").trim();if(!/^\d+(\.\d{1,2})?$/.test(v))throw new Error("Enter an amount such as 150 or 150.50");const p=v.split(".");const n=Number(p[0])*100+Number(((p[1]||"")+"00").slice(0,2));if(!Number.isSafeInteger(n)||n<1)throw new Error("The amount must be more than zero");return n};
+const r1Int=(v,w)=>{const n=Number(String(v).trim());if(!Number.isSafeInteger(n)||n<0)throw new Error(w+" must be a whole number");return n};
+const r1Err=e=>e&&e.code==="FORBIDDEN"?t("r1.denied"):(e&&e.message)||"Error";
+const r1T=(rows,cols,act)=>rows&&rows.length?`<div class="tw"><table><tr>${cols.map(c=>`<th>${esc(c[0])}</th>`).join("")}${act?"<th></th>":""}</tr>${rows.map(r=>`<tr>${cols.map(c=>{const v=c[1](r);return`<td>${esc(v==null?"":v)}</td>`}).join("")}${act?`<td>${act(r)}</td>`:""}</tr>`).join("")}</table></div>`:`<p class="mu">${esc(t("r1.none"))}</p>`;
+const r1F=(id,k,type,v)=>`<div><label for="${id}">${esc(t(k))}</label><input id="${id}" type="${type||"text"}" value="${esc(v==null?"":v)}" autocomplete="off"></div>`;
+const r1S=(id,k,opts)=>`<div><label for="${id}">${esc(t(k))}</label><select id="${id}">${opts.map(o=>`<option value="${esc(o[0])}">${esc(o[1]||o[0])}</option>`).join("")}</select></div>`;
+const r1B=(attr,id,k,cls)=>`<button ${attr}="${esc(id)}" ${cls?`class="${cls}"`:""}>${esc(t(k))}</button>`;
+const r1V=id=>{const e=$(id);return e?e.value.trim():""};
+const r1Sum=r=>Object.keys(r).filter(k=>!/^(id|status|ts_ms|created_ms)$/.test(k)&&r[k]!=null&&typeof r[k]!=="object").slice(0,5).map(k=>k+": "+r[k]).join(" · ");
+/* ---- admin sections ---- */
+const R1A={
+orders:{l:"r1.s.orders",load:()=>r1c("/admin/orders"),
+ html:d=>r1T(d,[["#",r=>r.id],[t("r1.who"),r=>r.member],[t("r1.product"),r=>r.product_name||r.product_id],[t("r1.points"),r=>r.points],[t("r1.status"),r=>r.status],["Delivery",r=>r.fulfillment],["",r=>s17Utc(r.ts_ms)]],r=>r.status==="CONFIRMED"?`<select data-fs="${+r.id}" aria-label="Delivery">${["PENDING","SHIPPED","DELIVERED"].map(x=>`<option${x===r.fulfillment?" selected":""}>${x}</option>`).join("")}</select> ${r1B("data-fo",r.id,"r1.save")} <input data-cr="${+r.id}" placeholder="${esc(t("r1.reason"))}" aria-label="${esc(t("r1.reason"))}" style="max-width:220px"> ${r1B("data-co",r.id,"r1.cancel")}`:""),
+ bind:(b,go)=>{b.querySelectorAll("[data-fo]").forEach(x=>x.onclick=()=>go(()=>r1c("/admin/orders/fulfil","POST",{orderId:+x.dataset.fo,status:b.querySelector('[data-fs="'+x.dataset.fo+'"]').value})));
+  b.querySelectorAll("[data-co]").forEach(x=>x.onclick=()=>go(()=>r1c("/admin/orders/cancel","POST",{orderId:+x.dataset.co,reason:b.querySelector('[data-cr="'+x.dataset.co+'"]').value.trim()})))}},
+products:{l:"r1.s.products",load:()=>r1c("/admin/products"),
+ html:d=>r1T(Array.isArray(d)?d:[],[["ID",r=>r.id],[t("r1.name"),r=>r.name],[t("r1.price"),r=>r.pricePoints!=null?r.pricePoints:r.price_points],[t("r1.stock"),r=>r.stock]])+`<h4>${esc(t("r1.s.products"))}</h4><div class="grid">${r1F("r1pid","ID")}${r1F("r1pn","r1.name")}${r1F("r1pp","r1.price","number")}${r1F("r1ps","r1.stock","number")}</div>${r1B("id","r1psave","r1.save","pri")}`,
+ bind:(b,go)=>{$("r1psave").onclick=()=>go(()=>r1c("/admin/product","POST",{id:r1V("r1pid"),name:r1V("r1pn"),pricePoints:r1Int(r1V("r1pp"),t("r1.price")),stock:r1Int(r1V("r1ps"),t("r1.stock"))}))}},
+rules:{l:"r1.s.rules",load:()=>r1c("/admin/rules"),
+ html:d=>r1T(d,[["#",r=>r.id],["Type",r=>r.rule_type],["v",r=>r.version],["Rule",r=>r.params],[t("r1.status"),r=>r.approved_by?"APPROVED by "+r.approved_by:"PROPOSED"],[t("r1.note"),r=>r.reason]],r=>r.approved_by?"":r1B("data-ra",r.id,"r1.approve"))+`<h4>${esc(t("r1.s.rules"))}</h4><div class="grid">${r1S("r1rt","r1.kind",[["MONTHLY"],["POINT_COMMISSION"],["REFERRAL"],["REGISTRATION"]])}${r1F("r1rr","r1.reason")}</div><label for="r1rp">${esc(t("r1.params"))}</label><textarea id="r1rp" rows="3" placeholder='{"standard_bps":7000,"af_bps":2500,"reserve_bps":500}'></textarea>${r1B("id","r1rsave","r1.submit","pri")}`,
+ bind:(b,go)=>{b.querySelectorAll("[data-ra]").forEach(x=>x.onclick=()=>go(()=>r1c("/admin/rules/approve","POST",{ruleId:+x.dataset.ra})));
+  $("r1rsave").onclick=()=>go(()=>{let p;try{p=JSON.parse(r1V("r1rp"))}catch(e){throw new Error("The parameters are not valid JSON")}return r1c("/admin/rules/propose","POST",{type:r1V("r1rt"),params:p,reason:r1V("r1rr")})})}},
+gates:{l:"r1.s.gates",load:()=>r1c("/admin/release-gates"),
+ html:d=>Object.keys(d).map(n=>`<div class="card"><div class="row"><b>${esc(n)}</b><span class="pill ${d[n].approved?"ok":"go"}">${d[n].approved?"APPROVED":"NOT APPROVED"}</span></div>${d[n].required.map(k=>`<div><label><input type="checkbox" style="width:auto" data-gk="${esc(n)}|${esc(k)}"> ${esc(k.replace(/_/g," "))}</label></div>`).join("")}<input data-gn="${esc(n)}" placeholder="${esc(t("r1.note"))}" aria-label="${esc(t("r1.note"))}"> ${r1B("data-gs",n,"r1.approve")}</div>`).join(""),
+ bind:(b,go)=>b.querySelectorAll("[data-gs]").forEach(x=>x.onclick=()=>go(()=>{const n=x.dataset.gs,c={};b.querySelectorAll("[data-gk]").forEach(i=>{const[g,k]=i.dataset.gk.split("|");if(g===n)c[k]=i.checked});return r1c("/admin/release-gates/approve","POST",{name:n,checklist:c,note:b.querySelector('[data-gn="'+n+'"]').value.trim()})}))},
+staff:{l:"r1.s.staff",load:async()=>null,
+ html:()=>`<p class="mu">Super Admin only. The new person signs in with this temporary password and must change it.</p><div class="grid">${r1F("r1se","r1.email","email")}${r1F("r1sp","r1.password","password")}${r1S("r1sr","r1.role",[["ADMIN"],["FINANCE"],["EDIR_OFFICER"],["HONOR_REVIEWER"],["SPONSOR"],["CHARITY_PARTNER"]])}</div>${r1B("id","r1ssave","r1.save","pri")}`,
+ bind:(b,go)=>{$("r1ssave").onclick=()=>go(async()=>{await r1c("/admin/staff","POST",{email:r1V("r1se"),password:$("r1sp").value,role:r1V("r1sr")});$("r1sp").value=""})}},
+recon:{l:"r1.s.recon",load:()=>r1c("/admin/reconciliation/cases"),
+ html:d=>r1T(d,[["#",r=>r.id],[t("r1.status"),r=>r.status],["",r=>r1Sum(r)]],r=>/RESOLVED|CLOSED/.test(r.status)?"":`<input data-rn="${+r.id}" placeholder="${esc(t("r1.note"))}" aria-label="${esc(t("r1.note"))}" style="max-width:220px"> ${r1B("data-rs",r.id,"r1.resolve")}`),
+ bind:(b,go)=>b.querySelectorAll("[data-rs]").forEach(x=>x.onclick=()=>go(()=>r1c("/admin/reconciliation/resolve","POST",{id:+x.dataset.rs,note:b.querySelector('[data-rn="'+x.dataset.rs+'"]').value.trim()})))},
+switches:{l:"r1.s.switches",load:()=>r1c("/admin/config"),
+ html:d=>`<p class="mu">Super Admin only. Switches that move real money also need their release gate.</p>`+r1T(Object.keys(d).filter(k=>typeof d[k]==="boolean").map(k=>({k,v:d[k]})),[["Switch",r=>r.k.replace(/_/g," ")],[t("r1.status"),r=>r.v?t("r1.on"):t("r1.off")]],r=>`<button data-sw="${esc(r.k)}" data-v="${r.v?0:1}">${esc(t(r.v?"r1.turnoff":"r1.turnon"))}</button>`),
+ bind:(b,go)=>b.querySelectorAll("[data-sw]").forEach(x=>x.onclick=()=>go(()=>r1c("/admin/config","POST",{key:x.dataset.sw,value:x.dataset.v==="1"})))},
+referrals:{l:"r1.s.referrals",load:()=>r1c("/admin/referrals/policies"),
+ html:d=>r1T(d,[["#",r=>r.id],[t("r1.status"),r=>r.status],["",r=>r1Sum(r)]],r=>r.status==="PROPOSED"?r1B("data-pa",r.id+"|approve","r1.approve")+" "+r1B("data-pa",r.id+"|reject","r1.reject"):"")+`<div class="row">${r1B("id","r1pdis","r1.disable")}</div><h4>${esc(t("r1.s.referrals"))}</h4><div class="grid">${r1F("r1pb","r1.pointsbonus","number","10")}${r1F("r1pr","Required monthly contributions","number","1")}</div>${r1B("id","r1ppro","r1.submit","pri")}`,
+ bind:(b,go)=>{b.querySelectorAll("[data-pa]").forEach(x=>x.onclick=()=>{const[i,a]=x.dataset.pa.split("|");go(()=>r1c("/admin/referrals/policies/"+(+i)+"/"+a,"POST",{}))});
+  $("r1pdis").onclick=()=>go(()=>r1c("/admin/referrals/disable","POST",{}));
+  $("r1ppro").onclick=()=>go(()=>r1c("/admin/referrals/policies","POST",{bonusPoints:r1Int(r1V("r1pb"),t("r1.pointsbonus")),requiredContributions:r1Int(r1V("r1pr"),"Required contributions")}))}},
+giving:{l:"r1.s.giving",load:async()=>({al:await r1c("/admin/giving/allocations"),rc:await r1c("/giving/recipients")}),
+ html:d=>`<h4>${esc(t("r1.s.support"))}</h4>`+r1T(d.rc,[["ID",r=>r.id],["Type",r=>r.kind],["Source",r=>r.source],[t("r1.name"),r=>r.name],[t("r1.status"),r=>r.status],["Target",r=>s17Etb(r.target_minor!=null?r.target_minor:r.targetMinor)]],r=>["approve","reject","suspend","close"].map(a=>`<button data-gr="${esc(r.id)}|${a}">${esc(a)}</button>`).join(" "))+`<input id="r1gn" placeholder="${esc(t("r1.note"))}" aria-label="${esc(t("r1.note"))}"><h4>Allocations</h4>`+r1T(d.al,[["#",r=>r.id],[t("r1.status"),r=>r.status],["",r=>r1Sum(r)]]),
+ bind:(b,go)=>b.querySelectorAll("[data-gr]").forEach(x=>x.onclick=()=>{const[i,a]=x.dataset.gr.split("|");go(()=>r1c("/admin/giving/recipients/"+encodeURIComponent(i)+"/"+a,"POST",{note:r1V("r1gn")}))})},
+withdrawals:{l:"r1.s.withdrawals",load:()=>r1c("/withdrawals"),
+ html:d=>r1T(d,[["ID",r=>r.id],[t("r1.recipient"),r=>r.recipientId],["Requested",r=>r.requested||s17Etb(r.requestedMinor)],["Net",r=>s17Etb(r.netMinor)],[t("r1.status"),r=>r.status]],r=>["review","approve","process","pay","reject","cancel"].map(a=>`<button data-wt="${esc(r.id)}|${a}">${esc(a)}</button>`).join(" "))+`<div class="grid"><input id="r1wn" placeholder="${esc(t("r1.note"))}" aria-label="${esc(t("r1.note"))}"><input id="r1wb" placeholder="Bank reference (for pay)" aria-label="Bank reference"></div>`,
+ bind:(b,go)=>b.querySelectorAll("[data-wt]").forEach(x=>x.onclick=()=>{const[i,a]=x.dataset.wt.split("|");go(()=>r1c("/withdrawals/transition","POST",{id:i,action:a,note:r1V("r1wn"),bankReference:r1V("r1wb")||undefined}))})}
+};
+/* ---- member, partner and sponsor sections ---- */
+const R1M={
+withdrawals:{l:"r1.s.withdrawals",load:()=>r1c("/withdrawals"),
+ html:d=>`<p class="mu">For a beneficiary's representative. The server shows the fee before you send the request, and Finance pays by bank transfer outside this app.</p>`+r1T(d,[["ID",r=>r.id],[t("r1.recipient"),r=>r.recipientId],["Requested",r=>r.requested||s17Etb(r.requestedMinor)],["Net",r=>s17Etb(r.netMinor)],[t("r1.status"),r=>r.status]],r=>["REQUESTED","UNDER_REVIEW","APPROVED"].includes(r.status)?r1B("data-wc",r.id,"r1.cancel"):"")+`<h4>${esc(t("r1.request"))}</h4><div class="grid">${r1F("r1wr","r1.recipient")}${r1F("r1wa","r1.amount")}${r1F("r1wbn","r1.bank")}${r1F("r1wh","r1.holder")}${r1F("r1wc","r1.acct")}</div><div class="row">${r1B("id","r1wq","r1.quote")}${r1B("id","r1wgo","r1.request","pri")}</div><p class="mu" id="r1wqo" aria-live="polite">${esc(R1.q||"")}</p>`,
+ bind:(b,go)=>{b.querySelectorAll("[data-wc]").forEach(x=>x.onclick=()=>go(()=>r1c("/withdrawals/transition","POST",{id:x.dataset.wc,action:"cancel",note:"cancelled by requester"})));
+  $("r1wq").onclick=async()=>{try{const q=await r1c("/withdrawals/quote?recipient="+encodeURIComponent(r1V("r1wr"))+"&amountMinor="+r1Minor(r1V("r1wa")));R1.q="Fee: "+s17Etb(q.feeMinor)+" ETB ("+q.feeBps/100+"%). You receive: "+s17Etb(q.netPayoutMinor)+" ETB.";$("r1wqo").textContent=R1.q}catch(e){$("r1wqo").textContent=r1Err(e)}};
+  $("r1wgo").onclick=()=>go(()=>r1c("/withdrawals/request","POST",{recipientId:r1V("r1wr"),amountMinor:r1Minor(r1V("r1wa")),bankName:r1V("r1wbn"),holderName:r1V("r1wh"),accountNumber:r1V("r1wc"),idemKey:s17Key()}))}},
+support:{l:"r1.s.support",load:()=>r1c("/giving/recipients"),
+ html:d=>r1T(d,[["ID",r=>r.id],["Type",r=>r.kind],["Source",r=>r.source],[t("r1.name"),r=>r.name],[t("r1.purpose"),r=>r.purpose],["Target",r=>s17Etb(r.targetMinor!=null?r.targetMinor:r.target_minor)]])+`<h4>${esc(t("r1.submit"))}</h4><p class="mu">A member can submit their own Help Me request. Every request is reviewed before it can receive support.</p><div class="grid">${r1S("r1gk","r1.kind",[["CASE"],["CAMPAIGN"],["PROJECT"]])}${r1S("r1gs","Source",[["GIVANA"],["GOVERNMENT"],["NGO"]])}${r1F("r1gnm","r1.name")}${r1F("r1gp","r1.purpose")}${r1F("r1gt","r1.target")}${r1F("r1gba","r1.acct")}</div>${r1B("id","r1ggo","r1.submit","pri")}`,
+ bind:(b,go)=>{$("r1ggo").onclick=()=>go(()=>r1c("/giving/recipients","POST",{kind:r1V("r1gk"),source:r1V("r1gs"),name:r1V("r1gnm"),purpose:r1V("r1gp"),targetMinor:r1Minor(r1V("r1gt")),bankAccount:r1V("r1gba")}))}},
+campaigns:{l:"r1.s.campaigns",load:async()=>{const o={list:await r1c("/campaigns")};try{o.bonus=await r1c("/campaigns/bonuses")}catch(e){o.bonus=[]}return o},
+ html:d=>r1T(d.list,[["ID",r=>r.id],[t("r1.title"),r=>r.title],[t("r1.status"),r=>r.status],["Mode",r=>r.bonus_mode||r.bonusMode],["Budget",r=>s17Etb(r.budget_minor!=null?r.budget_minor:r.budgetMinor)]],r=>{const s=r.status,a=[];if(s==="DRAFT")a.push(["submit","r1.submit"]);if(s==="APPROVED")a.push(["activate","r1.turnon"]);if(s==="ACTIVE")a.push(["pause","Pause"],["close","Close"]);if(s==="PAUSED")a.push(["resume","Resume"],["close","Close"]);return a.map(x=>`<button data-ca="${esc(r.id)}|${x[0]}">${esc(x[1].startsWith("r1.")?t(x[1]):x[1])}</button>`).join(" ")})
+  +`<h4>${esc(t("r1.s.campaigns"))}</h4><div class="grid">${r1F("r1ct","r1.title")}${r1F("r1cb","r1.budget")}${r1S("r1cm","r1.mode",[["WALLET","Wallet only"],["DIRECT_ONLY","Direct support only"],["CHOICE","Participant chooses"]])}</div>${r1B("id","r1cgo","r1.save","pri")}`
+  +`<h4>Challenge</h4><div class="grid">${r1F("r1ci","ID")}${r1F("r1cn","r1.title")}${r1F("r1cp","r1.bonus","number")}</div>${r1B("id","r1cch","r1.save")}`
+  +`<h4>${esc(t("r1.bonus1"))}</h4>`+r1T(d.bonus,[["#",r=>r.id],[t("r1.points"),r=>r.points],[t("r1.status"),r=>r.status]],r=>r.status==="EARNED"?`<button data-bw="${+r.id}">Wallet</button> <input data-bt="${+r.id}" placeholder="${esc(t("r1.recipient"))}" aria-label="${esc(t("r1.recipient"))}" style="max-width:200px"> <button data-bd="${+r.id}">${esc(t("r1.choose"))}</button>`:""),
+ bind:(b,go)=>{b.querySelectorAll("[data-ca]").forEach(x=>x.onclick=()=>{const[i,a]=x.dataset.ca.split("|");go(()=>r1c("/campaigns/"+a,"POST",{campaignId:i}))});
+  $("r1cgo").onclick=()=>go(()=>r1c("/campaigns/create","POST",{title:r1V("r1ct"),budgetMinor:r1Minor(r1V("r1cb")),bonusMode:r1V("r1cm")}));
+  $("r1cch").onclick=()=>go(()=>r1c("/campaigns/challenge","POST",{campaignId:r1V("r1ci"),title:r1V("r1cn"),bonusPoints:r1Int(r1V("r1cp"),t("r1.bonus"))}));
+  b.querySelectorAll("[data-bw]").forEach(x=>x.onclick=()=>go(()=>r1c("/campaigns/bonuses/choose","POST",{entitlementId:+x.dataset.bw,choice:"WALLET"})));
+  b.querySelectorAll("[data-bd]").forEach(x=>x.onclick=()=>go(()=>r1c("/campaigns/bonuses/choose","POST",{entitlementId:+x.dataset.bd,choice:"DIRECT",recipientId:b.querySelector('[data-bt="'+x.dataset.bd+'"]').value.trim()})))}}
+};
+async function r1Mount(scope){
+ const adm=scope==="a",tabName=adm?"admin":"wallet",secs=adm?R1A:R1M,id=adm?"r1abox":"r1mbox";
+ if(tab!==tabName||!$("app"))return;
+ let box=$(id);if(!box){box=document.createElement("div");box.id=id;box.className="card";$("app").appendChild(box)}
+ if(!r1On()){box.innerHTML=`<h3>${esc(t(adm?"r1.admin":"r1.member"))}</h3><p class="mu">${esc(t("r1.connect"))}</p>`;return}
+ if(!secs[R1[scope]])R1[scope]=Object.keys(secs)[0];
+ const cur=R1[scope],sec=secs[cur];let data,err="";
+ try{data=await sec.load()}catch(e){err=r1Err(e)}
+ if(tab!==tabName||!$(id))return;
+ box.setAttribute("role","region");box.setAttribute("aria-label",t(adm?"r1.admin":"r1.member"));
+ box.innerHTML=`<h3>${esc(t(adm?"r1.admin":"r1.member"))}</h3><nav class="spmenu" aria-label="${esc(t(adm?"r1.admin":"r1.member"))}">${Object.keys(secs).map(k=>`<button data-r1s="${k}" class="${k===cur?"on":""}" aria-pressed="${k===cur}">${esc(t(secs[k].l))}</button>`).join("")}</nav>`
+  +`<p id="r1msg" role="status" aria-live="polite" class="${R1.ok?"mu":"neg"}">${esc(R1.msg)}</p>`+(err?`<p class="neg" role="alert">${esc(err)}</p>`:`<div id="r1body">${sec.html(data)}</div>`)+`<p><button id="r1ref">${esc(t("r1.refresh"))}</button></p>`;
+ box.querySelectorAll("[data-r1s]").forEach(b=>b.onclick=()=>{R1[scope]=b.dataset.r1s;R1.msg="";R1.q=null;r1Mount(scope)});
+ $("r1ref").onclick=()=>{R1.msg="";r1Mount(scope)};
+ const go=async(f)=>{try{await f();R1.msg=t("r1.done");R1.ok=true}catch(e){R1.msg=r1Err(e);R1.ok=false}r1Mount(scope)};
+ if(!err)sec.bind(box,go);
+}
+{const _a6=admin;admin=function(){_a6();r1Mount("a")}}
+{const _w6=wallet;wallet=function(){_w6();const kids=[...$("app").children];kids.forEach(k=>k.dataset.demo="1");r1Mount("m");r1HideDemo(0)}}
+function r1HideDemo(n){ /* hide the demonstration wallet once the server wallet has loaded */
+ if(!r1On()||tab!=="wallet"||!$("app"))return;
+ if($("ptstotal")){$("app").querySelectorAll('[data-demo="1"]').forEach(k=>k.hidden=true);if(!$("r1demo")){$("app").insertAdjacentHTML("afterbegin",`<p class="mu" id="r1demo">${esc(t("r1.demo"))}</p>`)}return}
+ if(n<20)setTimeout(()=>r1HideDemo(n+1),400)}
+/* ===== end Phase R1 ===== */
 
 init();
 </script></body></html>

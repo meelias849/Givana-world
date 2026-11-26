@@ -17,7 +17,8 @@ const DEFAULTS = {
   // 30% Mandatory Giving rule. Everything is OFF until a SUPER_ADMIN switches it on; legacy A-F behaviour is untouched while off.
   giving_rule_enabled: false,   // when true, NEW reveals create PENDING_DECISION rewards instead of spendable points
   giving_rate_approved_by: null, // 1 point = 1 ETB (owner approved); the name of the person who recorded that approval
-  giving_payouts_enabled: false  // real ETB support payments stay blocked until this is true
+  giving_payouts_enabled: false,  // real ETB support payments stay blocked until this is true
+  auto_reveal_enabled: true      // owner confirmed 23 Nov: a month's queue result is revealed automatically on the 1st of the next month (UTC); a Super Admin can switch it off
 };
 const ROLE_RANK = { MEMBER: 1, SPONSOR: 1, CHARITY_PARTNER: 1, ADMIN: 2, SUPER_ADMIN: 3, SYSTEM: 4 };
 
@@ -55,7 +56,7 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
     if (!(key in DEFAULTS)) throw err('UNKNOWN_CONFIG');
     const bad = m => { throw err('BAD_CONFIG', m); };
     if (['donation_block_minor', 'donation_points_per_block'].includes(key) && !(Number.isInteger(value) && value >= 0)) bad('must be a non-negative integer');
-    if (['giving_rule_enabled', 'giving_payouts_enabled', 'rule_second_approver_required'].includes(key) && typeof value !== 'boolean') bad('must be true or false');
+    if (['giving_rule_enabled', 'giving_payouts_enabled', 'rule_second_approver_required', 'auto_reveal_enabled'].includes(key) && typeof value !== 'boolean') bad('must be true or false');
     if (key === 'giving_rate_approved_by' && !(value === null || (typeof value === 'string' && value.trim()))) bad('must be a name or null');
     if (key === 'weights') { for (const [l] of M.LEVELS) if (!(Number.isInteger(value[l]) && value[l] >= 0)) bad('weights must be non-negative integers'); }
     if (key === 'giving_payouts_enabled' && value === true) await F.requireGate('GIVING_PAYOUTS', env);
@@ -219,7 +220,10 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
   }
   async function revealMonth(period, actor) {
     authorize(actor, 'ADMIN');
-    if (!/^\d{4}-\d{2}$/.test(period)) throw err('BAD_PERIOD');
+    return await revealCore(period, actor);
+  }
+  async function revealCore(period, actor) {
+    if (typeof period !== 'string' || !/^\d{4}-\d{2}$/.test(period)) throw err('BAD_PERIOD');
     if (clock() < M.firstOfNextMonthMs(period)) throw err('REVEAL_NOT_AUTHORIZED', 'results stay hidden until the 1st of the next month (UTC)');
     return await tx(async () => {
       if ((await get('SELECT 1 x FROM periods WHERE period=?', period))) throw err('ALREADY_REVEALED');
@@ -240,9 +244,25 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
       return { period, budget, distributed: dist.totalMinor, remainder: dist.remainderMinor, members: q.length, perLevel: dist.perLevel, counts };
     });
   }
+  // Automatic reveal (owner confirmed 23 Nov): every month that has verified monthly payments and whose 1st-of-next-month (UTC) has passed is revealed by the system, oldest first.
+  // Safe to run any number of times: a month already revealed is skipped, and each reveal is one transaction with the same ledger and audit as a manual reveal.
+  async function autoReveal() {
+    if (!(await cfg('auto_reveal_enabled'))) return { enabled: false, revealed: [], skipped: [] };
+    const due = (await all("SELECT DISTINCT period FROM payments WHERE kind='MONTHLY' AND status='VERIFIED' AND period NOT IN (SELECT period FROM periods) ORDER BY period")).map(r => r.period).filter(p => /^\d{4}-\d{2}$/.test(p) && clock() >= M.firstOfNextMonthMs(p));
+    const revealed = [], skipped = [], sys = { role: 'SYSTEM', id: 'auto-reveal' };
+    for (const period of due) {
+      try { await revealCore(period, sys); revealed.push(period); }
+      catch (e) { if (e && e.code === 'ALREADY_REVEALED') skipped.push(period); else throw e; }
+    }
+    return { enabled: true, revealed, skipped };
+  }
   // Members only ever get their own result, and only after the reveal. Nothing about rank leaks before.
   async function memberResult(member, period) {
-    if (!await get('SELECT 1 x FROM periods WHERE period=?', period)) return { status: 'HIDDEN' };
+    if (!await get('SELECT 1 x FROM periods WHERE period=?', period)) {
+      // the member's own entry is waiting for the reveal on the 1st of the next month (UTC); nothing about rank or level is shown before
+      const mine = typeof period === 'string' && /^\d{4}-\d{2}$/.test(period) && await get("SELECT 1 x FROM payments WHERE kind='MONTHLY' AND status='VERIFIED' AND period=? AND member=?", period, member);
+      return mine ? { status: 'PENDING_REVEAL', revealsOn: new Date(M.firstOfNextMonthMs(period)).toISOString().slice(0, 10), automatic: !!(await cfg('auto_reveal_enabled')) } : { status: 'HIDDEN' };
+    }
     const r = await get('SELECT pos,level,points FROM period_results WHERE period=? AND member=?', period, member);
     return r ? { status: 'REVEALED', rank: r.pos, level: r.level, points: r.points } : { status: 'REVEALED', level: null, points: 0 };
   }
@@ -276,6 +296,8 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
   }
   async function cancelRedemption(id, reason, actor) {
     authorize(actor, 'ADMIN');
+    if (!Number.isSafeInteger(id) || id < 1) throw err('BAD_REQUEST', 'order id must be a positive whole number');
+    if (typeof reason !== 'string' || reason.trim().length < 5 || reason.length > 500) throw err('REASON_REQUIRED', 'a reason of 5 to 500 characters is required');
     return await tx(async () => {
       const r = await get('SELECT * FROM redemptions WHERE id=?', id);
       if (!r) throw err('NOT_FOUND');
@@ -291,7 +313,13 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
       return { cancelled: true };
     });
   }
-  async function setFulfillment(id, status, actor) { authorize(actor, 'ADMIN'); if (!['PENDING', 'SHIPPED', 'DELIVERED'].includes(status)) throw err('BAD_STATUS'); await run('UPDATE redemptions SET fulfillment=? WHERE id=?', status, id); await audit(actor, 'FULFILLMENT', id, { status }); }
+  async function listProducts(actor) { authorize(actor, 'ADMIN'); return await all('SELECT id, name, price_points, stock, fulfiller FROM products ORDER BY id'); }
+  async function listOrders(actor, status) {   // admin list of point-shop orders (redemptions), newest first
+    authorize(actor, 'ADMIN');
+    if (status !== undefined && !['CONFIRMED', 'CANCELLED'].includes(status)) throw err('BAD_STATUS');
+    return await all('SELECT r.id, r.ts_ms, r.member, r.product_id, p.name AS product_name, r.points, r.status, r.fulfillment FROM redemptions r LEFT JOIN products p ON p.id=r.product_id' + (status ? ' WHERE r.status=?' : '') + ' ORDER BY r.id DESC LIMIT 200', ...(status ? [status] : []));
+  }
+  async function setFulfillment(id, status, actor) { authorize(actor, 'ADMIN'); if (!Number.isSafeInteger(id) || id < 1) throw err('BAD_REQUEST', 'order id must be a positive whole number'); if (!(await get('SELECT 1 x FROM redemptions WHERE id=?', id))) throw err('NOT_FOUND'); if (!['PENDING', 'SHIPPED', 'DELIVERED'].includes(status)) throw err('BAD_STATUS'); await run('UPDATE redemptions SET fulfillment=? WHERE id=?', status, id); await audit(actor, 'FULFILLMENT', id, { status }); }
 
   // ---------- admin adjustment: still funded, still audited ----------
   async function adminGrant({ member, points, reason, key }, actor) {
@@ -350,7 +378,7 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
   return {
     db, env, clock, sinks, tx, cfg, getConfig, setConfig, approvePolicy, authorize,
     ingestPaymentEvent, reversePayment, requestReward, processPending, pointsBalance,
-    queueFor, revealMonth, memberResult, upsertProduct, redeem, cancelRedemption, setFulfillment,
+    queueFor, revealMonth, autoReveal, memberResult, upsertProduct, redeem, cancelRedemption, setFulfillment, listOrders, listProducts,
     adminGrant, balances, reconcile, ledgerPage, pendingRewards, auditPage, balance,
     hooks, memberHooks, registrationHooks, verifiedHooks, post, audit, get, all, run, err, actorId, foundation: F, reconciliationCases, fxRecords, paymentSettlements, resolveReconciliationCase
   };

@@ -110,9 +110,10 @@ test('spec example: 25,000 ETB with 10 A / 100 B / 890 C (total weight 4,120)', 
 // ---------- 11: hidden until reveal ----------
 test('11. results stay hidden until the authorized reveal', async () => {
   const e = await make(); await pay(e, 'MONTHLY', 'a', 100);
-  assert.deepEqual(await e.memberResult('a', '2026-01'), { status: 'HIDDEN' });
+  assert.deepEqual(await e.memberResult('a', '2026-01'), { status: 'PENDING_REVEAL', revealsOn: '2026-02-01', automatic: true });   // the member's own entry waits; no rank or level is shown
+  assert.deepEqual(await e.memberResult('zzz', '2026-01'), { status: 'HIDDEN' });   // no entry that month
   await rejectsWith(async () => await e.revealMonth('2026-01', ADMIN), 'REVEAL_NOT_AUTHORIZED');       // still January
-  assert.deepEqual(await e.memberResult('a', '2026-01'), { status: 'HIDDEN' });
+  assert.deepEqual(await e.memberResult('a', '2026-01'), { status: 'PENDING_REVEAL', revealsOn: '2026-02-01', automatic: true });
   e.set(Date.UTC(2026, 1, 1)); await e.revealMonth('2026-01', ADMIN);
   const r = await e.memberResult('a', '2026-01'); assert.equal(r.status, 'REVEALED'); assert.equal(r.level, 'A'); assert.equal(r.rank, 1);
   await rejectsWith(async () => await e.revealMonth('2026-01', ADMIN), 'ALREADY_REVEALED');
@@ -156,7 +157,7 @@ test('15. inventory cannot be oversold', async () => {
   await e.redeem({ member: 'a', productId: 'p', idemKey: 'a1' });
   await rejectsWith(async () => await e.redeem({ member: 'b', productId: 'p', idemKey: 'b1' }), 'OUT_OF_STOCK');
   assert.equal(await e.pointsBalance('b'), 10);                              // failed redemption took nothing
-  const c = await e.cancelRedemption(1, 'test', ADMIN); assert.equal(c.cancelled, true);     // cancel returns points + stock
+  const c = await e.cancelRedemption(1, 'test cancellation', ADMIN); assert.equal(c.cancelled, true);     // cancel returns points + stock
   assert.equal(await e.pointsBalance('a'), 10); assert.equal(e.db.prepare("SELECT stock s FROM products WHERE id='p'").get().s, 1);
   assert.equal((await e.reconcile(ADMIN)).ok, true);
 });
@@ -252,4 +253,38 @@ test('13. example: 1,000 members x (100 ETB registration + 100 ETB monthly)', as
   assert.equal(a.REWARD_AF_POOL + a.REWARD_RESERVE, ETB(30000)); assert.equal(a.STANDARD + a.REWARD_AF_POOL + a.REWARD_RESERVE, ETB(200000));
   assert.equal((await e.pendingRewards(ADMIN)).length, 0); assert.equal((await e.balances(ADMIN)).OBLIG_RESERVE, 0);   // registration creates no reward liability
   assert.equal((await e.reconcile(ADMIN)).ok, true);
+});
+
+// ---------- automatic reveal on the 1st (owner confirmed 23 Nov) ----------
+test('R1-1. automatic reveal: nothing before the 1st, once on the 1st, never twice, oldest month first, off switch respected', async () => {
+  const e = await make(); await pay(e, 'MONTHLY', 'a', 100); await pay(e, 'MONTHLY', 'b', 100);
+  let r = await e.autoReveal(); assert.deepEqual(r, { enabled: true, revealed: [], skipped: [] });                 // still January: nothing happens
+  assert.equal((await e.memberResult('a', '2026-01')).status, 'PENDING_REVEAL');
+  e.set(Date.UTC(2026, 1, 1, 0, 0, 0)); r = await e.autoReveal(); assert.deepEqual(r.revealed, ['2026-01']);        // exactly on the 1st (UTC)
+  const a1 = await e.memberResult('a', '2026-01'); assert.equal(a1.status, 'REVEALED'); assert.equal(a1.rank, 1);
+  const cnt = () => [e.db.prepare("SELECT COUNT(*) c FROM ledger WHERE event LIKE 'reveal:%'").get().c, e.db.prepare('SELECT COUNT(*) c FROM points').get().c, e.db.prepare("SELECT COUNT(*) c FROM audit WHERE action='MONTH_REVEALED'").get().c], before = cnt();
+  r = await e.autoReveal(); assert.deepEqual(r, { enabled: true, revealed: [], skipped: [] });                         // second run: nothing new
+  assert.deepEqual(cnt(), before);
+  await rejectsWith(async () => await e.revealMonth('2026-01', ADMIN), 'ALREADY_REVEALED');                          // a manual reveal after the automatic one is refused
+  assert.equal(e.db.prepare("SELECT actor FROM audit WHERE action='MONTH_REVEALED'").get().actor, 'SYSTEM:auto-reveal');
+  e.set(Date.UTC(2026, 1, 10)); await pay(e, 'MONTHLY', 'c', 100); await e.setConfig('auto_reveal_enabled', false, SUPER); e.set(Date.UTC(2026, 2, 1));
+  r = await e.autoReveal(); assert.deepEqual(r, { enabled: false, revealed: [], skipped: [] });
+  await rejectsWith(async () => await e.setConfig('auto_reveal_enabled', 'yes', SUPER), 'BAD_CONFIG');
+});
+
+// ---------- R1: admin order list, fulfilment and cancellation over the existing engine functions ----------
+test('R1-3a. admin orders: list, set fulfilment, cancel with a reason; members and bad input are refused', async () => {
+  const e = await make(); await seedPoints(e, 'a', 50);
+  await e.upsertProduct({ id: 'p1', name: 'Mug', pricePoints: 10, stock: 3 }, ADMIN);
+  const r = await e.redeem({ member: 'a', productId: 'p1', idemKey: 'k-ord-1' }); assert.equal(r.status, 'CONFIRMED');
+  assert.equal((await e.listProducts(ADMIN))[0].name, 'Mug'); await rejectsWith(async () => await e.listProducts(MEMBER), 'FORBIDDEN');
+  const list = await e.listOrders(ADMIN); assert.equal(list.length, 1); assert.equal(list[0].product_name, 'Mug'); assert.equal(list[0].fulfillment, 'PENDING');
+  await rejectsWith(async () => await e.listOrders(MEMBER), 'FORBIDDEN'); await rejectsWith(async () => await e.listOrders(ADMIN, 'NOPE'), 'BAD_STATUS');
+  await rejectsWith(async () => await e.setFulfillment(list[0].id, 'LOST', ADMIN), 'BAD_STATUS'); await rejectsWith(async () => await e.setFulfillment(999, 'SHIPPED', ADMIN), 'NOT_FOUND');
+  await rejectsWith(async () => await e.setFulfillment('1; DROP', 'SHIPPED', ADMIN), 'BAD_REQUEST'); await rejectsWith(async () => await e.setFulfillment(list[0].id, 'SHIPPED', MEMBER), 'FORBIDDEN');
+  await e.setFulfillment(list[0].id, 'SHIPPED', ADMIN); assert.equal((await e.listOrders(ADMIN))[0].fulfillment, 'SHIPPED');
+  await rejectsWith(async () => await e.cancelRedemption(list[0].id, '', ADMIN), 'REASON_REQUIRED'); await rejectsWith(async () => await e.cancelRedemption(list[0].id, 'customer asked', MEMBER), 'FORBIDDEN');
+  const before = await e.pointsBalance('a'); assert.deepEqual(await e.cancelRedemption(list[0].id, 'customer asked to cancel', ADMIN), { cancelled: true });
+  assert.equal(await e.pointsBalance('a'), before + 10); assert.equal((await e.listOrders(ADMIN, 'CANCELLED')).length, 1);
+  await rejectsWith(async () => await e.cancelRedemption(list[0].id, 'customer asked to cancel', ADMIN), 'ALREADY_CANCELLED');
 });
