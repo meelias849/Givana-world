@@ -1,5 +1,7 @@
 # Moving the finance server from SQLite to PostgreSQL
 
+Status update (2026-11-28, Phase R2.1): the adapter, migration runner, CI workflow and runbooks now exist (see `POSTGRES_COMPATIBILITY_AND_SECURITY_REPORT.md`); **it is still true that nothing has been run against a real PostgreSQL server.** The text below is the original groundwork note.
+
 Status (2026-11-08): **groundwork only. Nothing has been run against a PostgreSQL server** (this build environment has no PostgreSQL, no driver and no internet).
 The ledger design is unchanged: same tables, same accounts, same append-only rules, same amounts (BIGINT minor units, BIGINT epoch-millisecond timestamps).
 

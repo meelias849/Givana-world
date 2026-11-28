@@ -137,7 +137,7 @@ test('13. no eligible members -> no invented recipients; the pool carries forwar
   const e = await make(); await pay(e, 'REGISTRATION', 'a', 100); await pay(e, 'SPONSOR', null, 500);   // no monthly payers
   e.set(Date.UTC(2026, 1, 1)); const r = await e.revealMonth('2026-01', ADMIN);
   assert.equal(r.members, 0); assert.equal(r.distributed, 0);
-  assert.equal(e.db.prepare("SELECT COUNT(*) c FROM points WHERE type='AF_REWARD'").get().c, 0);
+  assert.equal((await e.get("SELECT COUNT(*) c FROM points WHERE type='AF_REWARD'")).c, 0);
   e.set(Date.UTC(2026, 1, 3)); await pay(e, 'MONTHLY', 'z', 100);
   e.set(Date.UTC(2026, 2, 1)); assert.equal((await e.revealMonth('2026-02', ADMIN)).budget, ETB(25));
 });
@@ -149,7 +149,7 @@ test('14. points cannot be redeemed twice', async () => {
   assert.equal((await e.redeem({ member: 'a', productId: 'p1', idemKey: 'k1' })).duplicate, true);   // same request replayed
   assert.equal(await e.pointsBalance('a'), 0);
   await rejectsWith(async () => await e.redeem({ member: 'a', productId: 'p1', idemKey: 'k2' }), 'INSUFFICIENT_POINTS');
-  assert.equal(e.db.prepare('SELECT stock s FROM products WHERE id=?').get('p1').s, 4);
+  assert.equal((await e.get('SELECT stock s FROM products WHERE id=?', 'p1')).s, 4);
   assert.equal((await e.reconcile(ADMIN)).ok, true); assert.equal((await e.balances(ADMIN)).REDEEMED_RESERVE, ETB(10));
 });
 test('15. inventory cannot be oversold', async () => {
@@ -158,7 +158,7 @@ test('15. inventory cannot be oversold', async () => {
   await rejectsWith(async () => await e.redeem({ member: 'b', productId: 'p', idemKey: 'b1' }), 'OUT_OF_STOCK');
   assert.equal(await e.pointsBalance('b'), 10);                              // failed redemption took nothing
   const c = await e.cancelRedemption(1, 'test cancellation', ADMIN); assert.equal(c.cancelled, true);     // cancel returns points + stock
-  assert.equal(await e.pointsBalance('a'), 10); assert.equal(e.db.prepare("SELECT stock s FROM products WHERE id='p'").get().s, 1);
+  assert.equal(await e.pointsBalance('a'), 10); assert.equal((await e.get("SELECT stock s FROM products WHERE id='p'")).s, 1);
   assert.equal((await e.reconcile(ADMIN)).ok, true);
 });
 
@@ -166,20 +166,20 @@ test('15. inventory cannot be oversold', async () => {
 test('16. refunds produce traceable reversing entries and claw back funded points', async () => {
   const e = await make(); await pay(e, 'MONTHLY', 'f', 400);                        // reserve holds 20 ETB
   const r = await pay(e, 'HELP_DONATION', 'a', 1000, { caseId: 'c1' }); assert.equal(await e.pointsBalance('a'), 10);
-  const before = e.db.prepare('SELECT COUNT(*) c FROM ledger').get().c;
+  const before = (await e.get('SELECT COUNT(*) c FROM ledger')).c;
   const out = await e.reversePayment(r.paymentId, 'customer refund', ADMIN);
   assert.equal(out.reversed, true); assert.equal(out.pointsShortfall, 0); assert.equal(await e.pointsBalance('a'), 0);
-  await assert.ok(e.db.prepare('SELECT COUNT(*) c FROM ledger').get().c > before);                      // new rows, nothing edited
-  await assert.ok(e.db.prepare("SELECT COUNT(*) c FROM ledger WHERE type='REVERSAL' AND payment_id=?").get(r.paymentId).c >= 2);
+  await assert.ok((await e.get('SELECT COUNT(*) c FROM ledger')).c > before);                      // new rows, nothing edited
+  await assert.ok((await e.get("SELECT COUNT(*) c FROM ledger WHERE type='REVERSAL' AND payment_id=?", r.paymentId)).c >= 2);
   const b = await e.balances(ADMIN); assert.equal(b.HELP_REQUEST_FUNDS, 0); assert.equal(b.REWARD_RESERVE, ETB(20)); assert.equal((await e.reconcile(ADMIN)).ok, true);
   await rejectsWith(async () => await e.reversePayment(r.paymentId, 'again', ADMIN), 'ALREADY_REVERSED');
   await assert.ok((await e.auditPage(ADMIN)).some(a => a.action === 'PAYMENT_REVERSED'));
   // a refund that would overdraw Standard (money already moved elsewhere) is refused and fully rolled back ...
   const r2 = await pay(e, 'REGISTRATION', 'b', 100); const sb = await e.balance('STANDARD');
   await e.post('drain:1', 'TEST', [{ account: 'STANDARD', amount: -sb }, { account: 'HELP_REQUEST_FUNDS', amount: sb }]);
-  const snap = e.db.prepare('SELECT COUNT(*) c FROM ledger').get().c;
+  const snap = (await e.get('SELECT COUNT(*) c FROM ledger')).c;
   await rejectsWith(async () => await e.reversePayment(r2.paymentId, 'refund after spend', ADMIN), 'REVERSAL_EXCEEDS_BALANCE');
-  assert.equal(e.db.prepare('SELECT COUNT(*) c FROM ledger').get().c, snap); assert.equal(e.db.prepare('SELECT status FROM payments WHERE id=?').get(r2.paymentId).status, 'VERIFIED');
+  assert.equal((await e.get('SELECT COUNT(*) c FROM ledger')).c, snap); assert.equal((await e.get('SELECT status FROM payments WHERE id=?', r2.paymentId)).status, 'VERIFIED');
   // ... but once Standard has funds again the refund goes through
   await pay(e, 'SPONSOR', null, 100); assert.equal((await e.reversePayment(r2.paymentId, 'refund after spend', ADMIN)).reversed, true);
   // points already spent cannot be clawed back: the refund still goes through and the unrecoverable points are recorded as a shortfall (not hidden)
@@ -190,7 +190,7 @@ test('16. refunds produce traceable reversing entries and claw back funded point
 
 test('ledger, points and audit are append-only at the database level', async () => {
   const e = await make(); await pay(e, 'MONTHLY', 'a', 100); await seedPoints(e, 'b', 10);
-  for (const sql of ['UPDATE ledger SET amount_minor=1', 'DELETE FROM ledger', 'UPDATE points SET amount=1', 'DELETE FROM audit']) await assert.rejects(async () => e.db.exec(sql), /append-only/);
+  for (const sql of ['UPDATE ledger SET amount_minor=1', 'DELETE FROM ledger', 'UPDATE points SET amount=1', 'DELETE FROM audit']) await assert.rejects(async () => e.run(sql), /append-only/);
 });
 
 // ---------- 17: authorization ----------
@@ -247,7 +247,7 @@ test('13. example: 1,000 members x (100 ETB registration + 100 ETB monthly)', as
   const e = await make();
   for (let i = 1; i <= 1000; i++) await pay(e, 'REGISTRATION', 'u' + i, 100);
   for (let i = 1; i <= 1000; i++) await pay(e, 'MONTHLY', 'u' + i, 100);
-  const a = e.db.prepare("SELECT account, SUM(amount_minor) s FROM ledger WHERE type='ALLOCATION' AND account<>'EXTERNAL' GROUP BY account").all().reduce((o, r) => (o[r.account] = r.s, o), {});
+  const a = (await e.all("SELECT account, SUM(amount_minor) s FROM ledger WHERE type='ALLOCATION' AND account<>'EXTERNAL' GROUP BY account")).reduce((o, r) => (o[r.account] = r.s, o), {});
   assert.equal(a.STANDARD, ETB(170000));                    // 100,000 registration (100%) + 70,000 monthly (70%)
   assert.equal(a.REWARD_AF_POOL, ETB(25000)); assert.equal(a.REWARD_RESERVE, ETB(5000));
   assert.equal(a.REWARD_AF_POOL + a.REWARD_RESERVE, ETB(30000)); assert.equal(a.STANDARD + a.REWARD_AF_POOL + a.REWARD_RESERVE, ETB(200000));
@@ -262,11 +262,11 @@ test('R1-1. automatic reveal: nothing before the 1st, once on the 1st, never twi
   assert.equal((await e.memberResult('a', '2026-01')).status, 'PENDING_REVEAL');
   e.set(Date.UTC(2026, 1, 1, 0, 0, 0)); r = await e.autoReveal(); assert.deepEqual(r.revealed, ['2026-01']);        // exactly on the 1st (UTC)
   const a1 = await e.memberResult('a', '2026-01'); assert.equal(a1.status, 'REVEALED'); assert.equal(a1.rank, 1);
-  const cnt = () => [e.db.prepare("SELECT COUNT(*) c FROM ledger WHERE event LIKE 'reveal:%'").get().c, e.db.prepare('SELECT COUNT(*) c FROM points').get().c, e.db.prepare("SELECT COUNT(*) c FROM audit WHERE action='MONTH_REVEALED'").get().c], before = cnt();
+  const cnt = async () => [(await e.get("SELECT COUNT(*) c FROM ledger WHERE event LIKE 'reveal:%'")).c, (await e.get('SELECT COUNT(*) c FROM points')).c, (await e.get("SELECT COUNT(*) c FROM audit WHERE action='MONTH_REVEALED'")).c], before = await cnt();
   r = await e.autoReveal(); assert.deepEqual(r, { enabled: true, revealed: [], skipped: [] });                         // second run: nothing new
-  assert.deepEqual(cnt(), before);
+  assert.deepEqual(await cnt(), before);
   await rejectsWith(async () => await e.revealMonth('2026-01', ADMIN), 'ALREADY_REVEALED');                          // a manual reveal after the automatic one is refused
-  assert.equal(e.db.prepare("SELECT actor FROM audit WHERE action='MONTH_REVEALED'").get().actor, 'SYSTEM:auto-reveal');
+  assert.equal((await e.get("SELECT actor FROM audit WHERE action='MONTH_REVEALED'")).actor, 'SYSTEM:auto-reveal');
   e.set(Date.UTC(2026, 1, 10)); await pay(e, 'MONTHLY', 'c', 100); await e.setConfig('auto_reveal_enabled', false, SUPER); e.set(Date.UTC(2026, 2, 1));
   r = await e.autoReveal(); assert.deepEqual(r, { enabled: false, revealed: [], skipped: [] });
   await rejectsWith(async () => await e.setConfig('auto_reveal_enabled', 'yes', SUPER), 'BAD_CONFIG');
@@ -287,4 +287,11 @@ test('R1-3a. admin orders: list, set fulfilment, cancel with a reason; members a
   const before = await e.pointsBalance('a'); assert.deepEqual(await e.cancelRedemption(list[0].id, 'customer asked to cancel', ADMIN), { cancelled: true });
   assert.equal(await e.pointsBalance('a'), before + 10); assert.equal((await e.listOrders(ADMIN, 'CANCELLED')).length, 1);
   await rejectsWith(async () => await e.cancelRedemption(list[0].id, 'customer asked to cancel', ADMIN), 'ALREADY_CANCELLED');
+});
+
+// ---------- queue order is "first pay, first list" and does not depend on database-specific GROUP BY behaviour ----------
+test('R2-1. queue: ordered by each member\'s FIRST verified monthly payment (server time, then id); later payments by the same member never move them', async () => {
+  const e = await make(); await pay(e, 'MONTHLY', 'late', 100); await pay(e, 'MONTHLY', 'early2', 100); await pay(e, 'MONTHLY', 'late', 100, { providerRef: 'again-1' }); await pay(e, 'MONTHLY', 'third', 100);
+  const q = await e.queueFor('2026-01'); assert.deepEqual(q.map(r => r.member), ['late', 'early2', 'third']); assert.deepEqual(q.map(r => r.pos), [1, 2, 3]);
+  const firstOfLate = (await e.get("SELECT MIN(id) m FROM payments WHERE member='late'")).m; assert.equal(q[0].pid, firstOfLate);
 });

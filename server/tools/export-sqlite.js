@@ -1,6 +1,6 @@
 'use strict';
 // SQLite -> PostgreSQL data export. Read-only on the source. Produces, in outDir:
-//   data.sql       portable INSERTs (plain SQL; no FK ordering needed, the schema has no foreign keys)
+//   data.sql       portable INSERTs, tables in creation order. The schema now has foreign keys (50), so the load order matters: referenced tables come first because that is the order they were created; PostgreSQL validates every key while loading, so a wrong order fails loudly rather than silently
 //   post-load.sql  PostgreSQL-only: resets identity sequences after the explicit-id load
 //   manifest.json  row counts, per-account ledger sums, point sums, max ids (what verify.sql must reproduce)
 //   verify.sql     the same figures computed in PostgreSQL, for a side-by-side comparison

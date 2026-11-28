@@ -22,7 +22,10 @@ const M = require('./money');
 // o: { env, dbPath, secret, storageDir, dataKey, publicUrl, origin, mailer, scryptN, clock }
 async function assemble(o) {
   const ENV = o.env || 'sandbox';
-  const engine = await createEngine({ path: o.dbPath, env: ENV, clock: o.clock });
+  // Database: PostgreSQL when a connection string (or an injected handle) is given, otherwise SQLite. Production never falls back silently (see server.js).
+  let handle = o.dbHandle;
+  if (!handle && o.databaseUrl) { const { openPostgres } = require('./db-postgres'); handle = await openPostgres({ connectionString: o.databaseUrl, serialize: o.pgSerialize !== false }); }
+  const engine = await createEngine({ path: o.dbPath, env: ENV, clock: o.clock, handle });
   const benefits = await attachBenefits(engine, { storageDir: o.storageDir });   // production requires GIVANA_DATA_KEY
 
   const giving = attachGiving(engine, { hashKey: o.dataKey });   // inert until a SUPER_ADMIN enables giving_rule_enabled

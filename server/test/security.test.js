@@ -10,7 +10,8 @@ async function boot({ env = 'sandbox', adapters = {}, mailer } = {}) {
   const call = async (m, p, body, tok, headers = {}) => { const x = await fetch(base + p, { method: m, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined }); return { status: x.status, j: await x.json().catch(() => ({})) }; };
   return { e, a, srv, call };
 }
-test('S1. internal failures (database, runtime) are never described to the client; deliberate application errors still are', async () => {
+const SQLITE_ONLY = process.env.TEST_DATABASE_URL ? { skip: 'SQLite-specific failure injection (PostgreSQL is covered by pg-live.test.js)' } : {};
+test('S1. internal failures (database, runtime) are never described to the client; deliberate application errors still are', SQLITE_ONLY, async () => {
   const { e, srv, call } = await boot(); const orig = console.error; const logged = []; console.error = (...x) => logged.push(x.join(' '));
   try {
     const tok = signToken({ role: 'ADMIN', sub: 'adm1' }, 'sec');

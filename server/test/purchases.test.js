@@ -135,7 +135,8 @@ test('P12. the commission needs a Super Admin rule version; the split is fixed 5
   assert.equal((await pu.settings(ADM)).commissionBps, 1000); await setCommission(e, 700);
   const s = await pu.settings(ADM); assert.equal(s.commissionBps, 700); assert.equal(s.ruleVersion, 2); assert.equal((await F.rulesHistory(ADM, 'POINT_COMMISSION')).length, 2);
 });
-test('P13. an unused pre-S11 purchases table is rebuilt; one that holds rows is refused', async () => {
+const SQLITE_ONLY = process.env.TEST_DATABASE_URL ? { skip: 'SQLite-specific failure injection (PostgreSQL is covered by pg-live.test.js)' } : {};
+test('P13. an unused pre-S11 purchases table is rebuilt; one that holds rows is refused', SQLITE_ONLY, async () => {
   const { createEngine } = require('../src/engine'), { attachBenefits } = require('../src/benefits');
   const e = await createEngine({ clock: () => 1 }); await attachBenefits(e, {}); const w = attachWallet(e);
   e.db.exec('CREATE TABLE point_purchases (id INTEGER PRIMARY KEY, fee_bps INTEGER)'); await attachPurchases(e, w);

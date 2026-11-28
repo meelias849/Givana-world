@@ -22,8 +22,8 @@ const DEFAULTS = {
 };
 const ROLE_RANK = { MEMBER: 1, SPONSOR: 1, CHARITY_PARTNER: 1, ADMIN: 2, SUPER_ADMIN: 3, SYSTEM: 4 };
 
-async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbox' } = {}) {
-  const { db, get, all, run, tx } = openSqlite(path);
+async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbox', handle } = {}) {
+  const { db, get, all, run, tx } = handle || openSqlite(path);   // handle: an already opened adapter (db-postgres.js); otherwise SQLite
   db.exec(SCHEMA);
 
   // Extension points used by the giving module (all inert unless attachGiving was called and the rule is enabled).
@@ -214,8 +214,10 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
   // ---------- monthly A-F reveal ----------
   async function queueFor(period) {
     // first verified monthly contribution per member, ordered by the SERVER verification time (ms) then id
-    return (await all(`SELECT member, MIN(id) AS pid, verified_ms FROM payments
-                WHERE kind='MONTHLY' AND status='VERIFIED' AND period=? GROUP BY member ORDER BY verified_ms, pid`, period))
+    return (await all(`SELECT p.member AS member, p.id AS pid, p.verified_ms AS verified_ms FROM payments p
+                WHERE p.kind='MONTHLY' AND p.status='VERIFIED' AND p.period=?
+                  AND p.id=(SELECT MIN(q.id) FROM payments q WHERE q.kind='MONTHLY' AND q.status='VERIFIED' AND q.period=? AND q.member=p.member)
+                ORDER BY p.verified_ms, p.id`, period, period))
       .map((r, i) => ({ ...r, pos: i + 1, level: M.levelOf(i + 1) }));
   }
   async function revealMonth(period, actor) {
@@ -351,7 +353,7 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
       chk(`Outstanding ${s} points x 100 equals ${OBLIG[s]} balance`, (outstanding + (s === 'AF' ? (await sinks.pendingAfPoints()) : 0)) * 100 === (await balance(OBLIG[s])), { outstanding, pendingDecision: s === 'AF' ? (await sinks.pendingAfPoints()) : 0 });
     }
     for (const a of [POOL.AF, POOL.RESERVE, 'OBLIG_AF', 'OBLIG_RESERVE']) chk(`${a} is not negative`, (await balance(a)) >= 0);
-    chk('No negative member point balances', (await get('SELECT COUNT(*) c FROM (SELECT member FROM points GROUP BY member HAVING SUM(amount)<0)')).c === 0);
+    chk('No negative member point balances', (await get('SELECT COUNT(*) c FROM (SELECT member FROM points GROUP BY member HAVING SUM(amount)<0) neg')).c === 0);
     await F.reconcileChecks(chk);
     chk('Every verified payment has a settlement record', (await get('SELECT COUNT(*) c FROM payments WHERE id NOT IN (SELECT payment_id FROM payment_settlements)')).c === 0);
     chk('Booked amount equals the provider settlement for every payment', (await get('SELECT COUNT(*) c FROM payments p JOIN payment_settlements s ON s.payment_id=p.id WHERE s.net_settlement_minor <> p.amount_minor')).c === 0);

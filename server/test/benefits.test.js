@@ -30,7 +30,7 @@ const status = async (b, id, p) => (await b.continuitySummary(id, ADM)).history.
 test('C1. the first verified contribution starts the counter at 1, once', async () => {
   const { e, b } = await make(); const r = await pay(e, 'a', MS(2026, 1, 15));
   assert.equal(await counter(b, 'a'), 1); assert.equal((await b.continuitySummary('a', ADM)).firstPeriod, '2026-01');
-  assert.equal(e.db.prepare('SELECT counted FROM contribution_payments WHERE payment_id=?').get(r.paymentId).counted, 1);
+  assert.equal((await e.get('SELECT counted FROM contribution_payments WHERE payment_id=?', r.paymentId)).counted, 1);
 });
 test('C2. duplicate payment events and a second payment in the same period never count twice', async () => {
   const { e, b } = await make(); e.set(MS(2026, 1, 15));
@@ -38,7 +38,7 @@ test('C2. duplicate payment events and a second payment in the same period never
   await e.ingestPaymentEvent(ev); assert.equal((await e.ingestPaymentEvent(ev)).duplicate, true); assert.equal(await counter(b, 'a'), 1);
   const r2 = await pay(e, 'a', MS(2026, 1, 20));                                    // genuine second payment in January
   assert.equal(r2.allocated, true); assert.equal(await counter(b, 'a'), 1);         // recorded in the ledger, not counted again
-  assert.equal(e.db.prepare('SELECT reason FROM contribution_payments WHERE payment_id=?').get(r2.paymentId).reason, 'PERIOD_ALREADY_DECIDED');
+  assert.equal((await e.get('SELECT reason FROM contribution_payments WHERE payment_id=?', r2.paymentId)).reason, 'PERIOD_ALREADY_DECIDED');
 });
 test('C3. a missed month lowers a positive counter by one; the next payment raises it again (3 -> 2 -> 3)', async () => {
   const { e, b } = await make(); await payMonths(e, 'a', 2026, 1, 3);                     // Jan, Feb, Mar -> 3
@@ -63,28 +63,28 @@ test('C5. closing periods is idempotent', async () => {
 test('C6. a payment in the first 10 days of the next month counts for the previous month (February), exactly at the boundary', async () => {
   const { e, b } = await make(); await pay(e, 'a', MS(2026, 1, 12));
   const r = await pay(e, 'a', Date.UTC(2026, 2, 10, 20, 59, 59));                   // 10 March 23:59:59 local = last second of the window
-  assert.equal(await counter(b, 'a'), 2); assert.equal(e.db.prepare('SELECT period FROM contribution_payments WHERE payment_id=?').get(r.paymentId).period, '2026-02');
+  assert.equal(await counter(b, 'a'), 2); assert.equal((await e.get('SELECT period FROM contribution_payments WHERE payment_id=?', r.paymentId)).period, '2026-02');
   const { e: e2, b: b2 } = await make(); await pay(e2, 'a', MS(2026, 1, 12));
   const r2 = await pay(e2, 'a', Date.UTC(2026, 2, 10, 21, 0, 0));                   // 11 March 00:00:00 local = too late for February
-  assert.equal(e2.db.prepare('SELECT period FROM contribution_payments WHERE payment_id=?').get(r2.paymentId).period, '2026-03');
+  assert.equal((await e2.get('SELECT period FROM contribution_payments WHERE payment_id=?', r2.paymentId)).period, '2026-03');
   assert.equal((await b2.continuitySummary('a', ADM)).history.find(h => h.period === '2026-02').event, 'MISSED');
 });
 test('C7. a payment after the window never satisfies the missed month; it is still recorded in the ledger', async () => {
   const { e, b } = await make(); await pay(e, 'a', MS(2026, 1, 12));                       // counter 1, February is missed
   const late = await pay(e, 'a', MS(2026, 3, 15));
-  const rows = e.db.prepare('SELECT period, status FROM contribution_periods WHERE member=? ORDER BY period').all('a');
+  const rows = (await e.all('SELECT period, status FROM contribution_periods WHERE member=? ORDER BY period', 'a'));
   assert.deepEqual(rows.map(r => ({ ...r })), [{ period: '2026-01', status: 'COUNTED' }, { period: '2026-02', status: 'MISSED' }, { period: '2026-03', status: 'COUNTED' }]);
   assert.equal(await counter(b, 'a'), 1);                                            // 1 -> 0 (Feb missed) -> 1 (March)
-  assert.equal(e.db.prepare('SELECT status FROM payments WHERE id=?').get(late.paymentId).status, 'VERIFIED');
-  await assert.ok(e.db.prepare("SELECT COUNT(*) c FROM ledger WHERE payment_id=? AND type='ALLOCATION'").get(late.paymentId).c > 0);
+  assert.equal((await e.get('SELECT status FROM payments WHERE id=?', late.paymentId)).status, 'VERIFIED');
+  await assert.ok((await e.get("SELECT COUNT(*) c FROM ledger WHERE payment_id=? AND type='ALLOCATION'", late.paymentId)).c > 0);
 });
 test('C8. an early payment inside the window counts for March when February is already counted', async () => {
   const { e, b } = await make(); await payMonths(e, 'a', 2026, 1, 2);                      // Jan, Feb counted
-  const r = await pay(e, 'a', MS(2026, 3, 4)); assert.equal(e.db.prepare('SELECT period FROM contribution_payments WHERE payment_id=?').get(r.paymentId).period, '2026-03'); assert.equal(await counter(b, 'a'), 3);
+  const r = await pay(e, 'a', MS(2026, 3, 4)); assert.equal((await e.get('SELECT period FROM contribution_payments WHERE payment_id=?', r.paymentId)).period, '2026-03'); assert.equal(await counter(b, 'a'), 3);
 });
 test('C9. failed, pending and unverified payments never count', async () => {
   const { e, b } = await make(); for (const st of ['FAILED', 'PENDING', 'CANCELLED', 'UNVERIFIED']) await pay(e, 'a', MS(2026, 1, 12), 'MONTHLY', 100, st);
-  assert.equal((await b.continuitySummary('a', ADM)).counter, 0); assert.equal(e.db.prepare('SELECT COUNT(*) c FROM continuity').get().c, 0);
+  assert.equal((await b.continuitySummary('a', ADM)).counter, 0); assert.equal((await e.get('SELECT COUNT(*) c FROM continuity')).c, 0);
 });
 test('C10. verified contributions are non-refundable; corrections need two different people and are audited', async () => {
   const { e, b } = await make(); const r = await pay(e, 'a', MS(2026, 1, 12)); await payMonths(e, 'a', 2026, 2, 1);
@@ -94,7 +94,7 @@ test('C10. verified contributions are non-refundable; corrections need two diffe
   await rejects(async () => await b.proposeContinuityCorrection({ member: 'a', period: '2026-02', toStatus: 'MISSED', reason: 'x' }, mem('a')), 'FORBIDDEN');
   await b.approveContinuityCorrection(id, SUP); assert.equal(await counter(b, 'a'), 1);
   await assert.ok((await b.continuitySummary('a', ADM)).history.some(h => h.event === 'CORRECTION')); await assert.ok((await e.auditPage(ADM)).some(x => x.action === 'CONTINUITY_CORRECTION_APPROVED'));
-  await assert.rejects(async () => e.db.exec('UPDATE continuity_history SET new=99'), /append-only/);
+  await assert.rejects(async () => e.run('UPDATE continuity_history SET new=99'), /append-only/);
 });
 test('C11. membership age is not continuity', async () => {
   const { e, b } = await make(MS(2028, 1, 5)); await b.registerMember({ member: 'old', registeredMs: MS(2026, 1, 1) }, SYS);
@@ -179,8 +179,8 @@ test('E8. a verified death locks the family record (no edits, never deleted); th
   const ctx = await make(); const { e, b } = ctx; const ids = await eligibleMember(ctx, 'm4'); await familyClaim(ctx, 'm4', ids[0]);
   const rec = (await b.getFamily('m4', mem('m4'))).records.find(r => r.id === ids[0]); assert.equal(rec.lifeStatus, 'DECEASED'); assert.equal(rec.fullName, 'Almaz Bekele');
   await rejects(async () => await b.updateFamilyRecord(ids[0], { fullName: 'Someone Else' }, mem('m4')), 'RECORD_LOCKED');
-  await assert.rejects(async () => e.db.exec('DELETE FROM family_records'), /never deleted/);
-  await assert.ok(e.db.prepare("SELECT COUNT(*) c FROM family_history WHERE family_id=? AND event='DECEASED_VERIFIED'").get(ids[0]).c === 1);
+  await assert.rejects(async () => e.run('DELETE FROM family_records'), /never deleted/);
+  await assert.ok((await e.get("SELECT COUNT(*) c FROM family_history WHERE family_id=? AND event='DECEASED_VERIFIED'", ids[0])).c === 1);
 });
 test('E9. full workflow: submit -> verify -> approve -> payment pending -> paid -> closed, with amount and policy version recorded', async () => {
   const ctx = await make(); const { e, b } = ctx; const ids = await eligibleMember(ctx, 'm5'); await fund(e);
@@ -202,7 +202,7 @@ test('E10. support amounts are configurable and versioned; approved claims keep 
   assert.equal((await b.getClaim(c1.claimId, ADM)).amountMinor, ETB(6000));                         // unchanged
   const c2 = await familyClaim(ctx, 'm6', ids[3]); await b.verifyClaim(c2.claimId, { relationshipVerified: true }, OFF); const a2 = await b.approveClaim(c2.claimId, { reason: 'ok' }, ADM);
   assert.equal(a2.amountMinor, ETB(3500)); await assert.ok(a2.policyVersionId > a1.policyVersionId);
-  await rejects(async () => await b.setPolicy('EDIR', pol, null, 'x', ADM), 'FORBIDDEN'); await assert.rejects(async () => e.db.exec('UPDATE policy_versions SET data=1'), /immutable/);
+  await rejects(async () => await b.setPolicy('EDIR', pol, null, 'x', ADM), 'FORBIDDEN'); await assert.rejects(async () => e.run('UPDATE policy_versions SET data=1'), /immutable/);
   assert.deepEqual(await mapA(['MEMBER', 'MOTHER', 'SISTER'], async k => (await b.policy('EDIR')).amounts[k]), [ETB(10000), ETB(6000), ETB(3000)]);
 });
 test('E11. duplicate claims and duplicate disbursements are impossible', async () => {
@@ -213,14 +213,14 @@ test('E11. duplicate claims and duplicate disbursements are impossible', async (
   await rejects(async () => await b.submitClaim({ member: 'm7', subjectType: 'FAMILY', familyId: ids[0], deathReportId: d, idemKey: 'other' }, mem('m7')), 'DUPLICATE_CLAIM');       // new request, same event
   await b.verifyClaim(c.claimId, { relationshipVerified: true }, OFF); await b.approveClaim(c.claimId, { reason: 'ok' }, ADM);
   const args = { method: 'BANK', reference: 'R1', evidenceId: await payEv(b, 'm7') }; await b.confirmPayment(c.claimId, args, FIN); assert.equal((await b.confirmPayment(c.claimId, args, FIN)).duplicate, true);
-  assert.equal(e.db.prepare('SELECT COUNT(*) c FROM edir_disbursements').get().c, 1); assert.equal(e.db.prepare("SELECT COUNT(*) c FROM ledger WHERE type='EDIR_DISBURSEMENT' AND account='EDIR_DISBURSED'").get().c, 1);
+  assert.equal((await e.get('SELECT COUNT(*) c FROM edir_disbursements')).c, 1); assert.equal((await e.get("SELECT COUNT(*) c FROM ledger WHERE type='EDIR_DISBURSEMENT' AND account='EDIR_DISBURSED'")).c, 1);
 });
 test('E12. insufficient Standard Account funds: the claim stays PAYMENT_PENDING and nothing is recorded as paid', async () => {
   const ctx = await make(); const { e, b } = ctx; const ids = await eligibleMember(ctx, 'm8');           // Standard holds only 6 x 70 ETB
   const c = await familyClaim(ctx, 'm8', ids[0]); await b.verifyClaim(c.claimId, { relationshipVerified: true }, OFF); await b.approveClaim(c.claimId, { reason: 'ok' }, ADM);
   const fs1 = await b.fundingStatus(c.claimId, FIN); assert.equal(fs1.sufficient, false);
   await rejects(async () => await b.confirmPayment(c.claimId, { method: 'CASH', reference: 'R', evidenceId: await payEv(b, 'm8') }, FIN), 'INSUFFICIENT_FUNDS');
-  assert.equal((await b.getClaim(c.claimId, ADM)).status, 'PAYMENT_PENDING'); assert.equal(e.db.prepare('SELECT COUNT(*) c FROM edir_disbursements').get().c, 0); assert.equal((await e.balances(ADM)).EDIR_DISBURSED, 0);
+  assert.equal((await b.getClaim(c.claimId, ADM)).status, 'PAYMENT_PENDING'); assert.equal((await e.get('SELECT COUNT(*) c FROM edir_disbursements')).c, 0); assert.equal((await e.balances(ADM)).EDIR_DISBURSED, 0);
   await fund(e, 10000); assert.equal((await b.fundingStatus(c.claimId, FIN)).sufficient, true); assert.equal((await b.confirmPayment(c.claimId, { method: 'CASH', reference: 'R', evidenceId: await payEv(b, 'm8') }, FIN)).status, 'PAID');
   assert.equal((await e.balances(ADM)).REWARD_RESERVE >= 0 && (await e.balances(ADM)).REWARD_AF_POOL >= 0, true);          // Reward Account and Reserve were never touched by Edir
 });
@@ -267,12 +267,12 @@ test('M1. member death: designated beneficiary, ETB 10,000, account deactivated,
   const ap = await b.approveClaim(cl.claimId, { reason: 'verified' }, ADM); assert.equal(ap.amountMinor, ETB(10000));
   assert.equal((await b.getClaim(cl.claimId, ADM)).beneficiary.relationship, 'SPOUSE'); assert.equal((await b.getClaim(cl.claimId, ADM)).beneficiary.name, 'Sara Tadesse');
   await b.confirmPayment(cl.claimId, { method: 'BANK', reference: 'B1', evidenceId: await payEv(b, 'dead1'), payee: 'Sara Tadesse' }, FIN); await b.closeClaim(cl.claimId, ADM);
-  assert.equal((await b.getClaim(cl.claimId, ADM)).status, 'CLOSED'); await assert.ok(e.db.prepare('SELECT COUNT(*) c FROM payments WHERE member=?').get('dead1').c >= 6); await assert.ok((await b.getFamily('dead1', ADM)).records.length === 4);
+  assert.equal((await b.getClaim(cl.claimId, ADM)).status, 'CLOSED'); await assert.ok((await e.get('SELECT COUNT(*) c FROM payments WHERE member=?', 'dead1')).c >= 6); await assert.ok((await b.getFamily('dead1', ADM)).records.length === 4);
   await rejects(async () => await b.reactivateMember('dead1', 'mistake', ADM), 'CANNOT_REACTIVATE');
 });
 test('M2. a payment after the death is recorded in the ledger but never counted; the counter at the date of death is preserved', async () => {
   const ctx = await make(); const { e, b } = ctx; const { d } = await memberDeath(ctx, 'dead2'); await b.deactivateDeceasedMember('dead2', d, ADM);
-  const r = await pay(e, 'dead2', MS(2026, 8, 3)); assert.equal(r.allocated, true); assert.equal(e.db.prepare('SELECT reason FROM contribution_payments WHERE payment_id=?').get(r.paymentId).reason, 'ACCOUNT_NOT_ACTIVE');
+  const r = await pay(e, 'dead2', MS(2026, 8, 3)); assert.equal(r.allocated, true); assert.equal((await e.get('SELECT reason FROM contribution_payments WHERE payment_id=?', r.paymentId)).reason, 'ACCOUNT_NOT_ACTIVE');
   e.set(MS(2027, 3, 1)); await b.closeAllDue(SYS); assert.equal(await b.counterAt('dead2', MS(2026, 7, 12)), 6);
 });
 test('M3. without a designated beneficiary nothing is invented: staff submit for administrative review and approval is blocked', async () => {
@@ -303,7 +303,7 @@ test('I1. a zero counter alone never deactivates; three years of inactivity does
   await rejects(async () => await b.deactivateInactive('idle', 'inactive 3 years', mem('idle')), 'FORBIDDEN'); await b.deactivateInactive('idle', 'inactive 3 years', ADM); assert.equal((await b.getMember('idle')).status, 'DEACTIVATED_INACTIVE');
   await rejects(async () => await b.reactivateMember('idle', 'returned', mem('idle')), 'FORBIDDEN'); await rejects(async () => await b.reactivateMember('idle', '', ADM), 'REASON_REQUIRED');
   await b.reactivateMember('idle', 'member returned and paid arrears', ADM); assert.equal((await b.getMember('idle')).status, 'ACTIVE');
-  await assert.ok(e.db.prepare("SELECT COUNT(*) c FROM payments WHERE member='idle'").get().c === 1); await assert.ok((await e.auditPage(ADM)).some(a => a.action === 'MEMBER_REACTIVATED'));
+  await assert.ok((await e.get("SELECT COUNT(*) c FROM payments WHERE member='idle'")).c === 1); await assert.ok((await e.auditPage(ADM)).some(a => a.action === 'MEMBER_REACTIVATED'));
   assert.deepEqual(await b.inactivityCandidates(ADM), []);                                       // the inactivity clock restarted
 });
 test('I2. an open Edir claim blocks inactivity deactivation; death and inactivity are different statuses', async () => {
@@ -321,11 +321,11 @@ test('H1. White: 12 months continuity AND an achievement; contribution alone is 
   const el = await b.badgeEligibility('w1', 'WHITE'); assert.equal(el.status, 'ELIGIBLE'); assert.equal(el.contribution.counter, 12);
   const app = await b.applyForBadge({ member: 'w1', level: 'WHITE', achievementIds: ids }, mem('w1')); assert.equal(app.status, 'SUBMITTED');
   assert.equal((await b.myBadges(mem('w1'))).awards.length, 0);                                    // eligible is not awarded
-  const ledgerBefore = e.db.prepare('SELECT COUNT(*) c FROM ledger').get().c, pointsBefore = e.db.prepare('SELECT COUNT(*) c FROM points').get().c;
+  const ledgerBefore = (await e.get('SELECT COUNT(*) c FROM ledger')).c, pointsBefore = (await e.get('SELECT COUNT(*) c FROM points')).c;
   await rejects(async () => await b.decideBadge(app.applicationId, true, 'ok', mem('w1')), 'FORBIDDEN'); await rejects(async () => await b.decideBadge(app.applicationId, true, 'ok', { role: 'HONOR_REVIEWER', id: 'w1' }), 'SEPARATION_OF_DUTIES');
   await b.decideBadge(app.applicationId, true, 'evidence reviewed', HON);
   assert.equal((await b.myBadges(mem('w1'))).awards[0].level, 'WHITE'); await assert.ok((await e.auditPage(ADM)).some(a => a.action === 'BADGE_AWARDED'));
-  assert.equal(e.db.prepare('SELECT COUNT(*) c FROM ledger').get().c, ledgerBefore); assert.equal(e.db.prepare('SELECT COUNT(*) c FROM points').get().c, pointsBefore);   // no money, wallet credit or points
+  assert.equal((await e.get('SELECT COUNT(*) c FROM ledger')).c, ledgerBefore); assert.equal((await e.get('SELECT COUNT(*) c FROM points')).c, pointsBefore);   // no money, wallet credit or points
   await rejects(async () => await b.applyForBadge({ member: 'w1', level: 'WHITE', achievementIds: [] }, mem('w1')), 'ALREADY_AWARDED');
 });
 test('H2. an achievement needs evidence from the member and a reviewer other than the member; blood donations outside the window do not count', async () => {
@@ -380,7 +380,7 @@ test('S1. members cannot read other members\' family records; sponsors cannot re
 });
 test('S2. family data is encrypted at rest', async () => {
   const ctx = await make(); const { e } = ctx; await eligibleMember(ctx, 'p3');
-  const raw = JSON.stringify(e.db.prepare('SELECT full_name, dob, contact FROM family_records').all()); await assert.ok(!/Almaz|Bekele|1950/.test(raw)); await assert.ok(/v1:/.test(raw));
+  const raw = JSON.stringify((await e.all('SELECT full_name, dob, contact FROM family_records'))); await assert.ok(!/Almaz|Bekele|1950/.test(raw)); await assert.ok(/v1:/.test(raw));
 });
 test('S3. uploads: only PDF/JPEG/PNG up to 5 MB; evidence is encrypted on disk and only authorized people can read it', async () => {
   const ctx = await make(); const { b } = ctx; const dir = b.vault.dir;
@@ -398,11 +398,11 @@ test('S4. members and ordinary staff cannot change policy, approve their own rec
   for (const bad of [mem('a'), SPN, OFF, FIN]) { await rejects(async () => await b.approveClaim(1, { reason: 'x' }, bad), 'FORBIDDEN'); await rejects(async () => await b.decideBadge(1, true, 'x', bad), 'FORBIDDEN'); }
   for (const bad of [mem('a'), ADM, SUP, OFF, HON, SPN]) await rejects(async () => await b.confirmPayment(1, { method: 'BANK', reference: 'x', evidenceId: 'x' }, bad), 'FORBIDDEN');
   await rejects(async () => await b.registerMember({ member: 'x' }, mem('x')), 'FORBIDDEN'); await rejects(async () => await b.closeAllDue(ADM), 'FORBIDDEN'); await rejects(async () => await b.verifyFamilyRecord(1, 'VERIFIED', null, mem('a')), 'FORBIDDEN');
-  assert.equal(e.db.prepare('SELECT COUNT(*) c FROM edir_disbursements').get().c, 0);
+  assert.equal((await e.get('SELECT COUNT(*) c FROM edir_disbursements')).c, 0);
 });
 test('S5. no policy change is silent: every version is stored with who, when and why', async () => {
   const { b, e } = await make(); const id = await b.setPolicy('FAMILY', { max: 7, extraRelationships: ['GRANDPARENT'], countsPendingAgainstLimit: true }, e.clock(), 'board decision', SUP);
-  await assert.ok(id > 0); assert.equal(e.db.prepare('SELECT created_by, reason FROM policy_versions WHERE id=?').get(id).created_by, 'SUPER_ADMIN:sup1'); await assert.ok((await e.auditPage(ADM)).some(a => a.action === 'POLICY_VERSION_CREATED'));
+  await assert.ok(id > 0); assert.equal((await e.get('SELECT created_by, reason FROM policy_versions WHERE id=?', id)).created_by, 'SUPER_ADMIN:sup1'); await assert.ok((await e.auditPage(ADM)).some(a => a.action === 'POLICY_VERSION_CREATED'));
   const ctx = await b.getPolicies(SUP); assert.equal(ctx.FAMILY.max, 7); await rejects(async () => await b.getPolicies(mem('a')), 'FORBIDDEN');
 });
 

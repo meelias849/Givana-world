@@ -42,7 +42,7 @@ const REWARD_ACC = 'PURCHASE_COMMISSION_REWARD', EDIR_ACC = 'PURCHASE_COMMISSION
 async function attachPurchases(engine, wallet) {
   const { db, get, all, run, tx, err, clock, audit, authorize, post } = engine;
   // The pre-S11 table kept a single fee for Standard. It never held real money (the feature has been off), so an empty one is rebuilt; a used one is refused.
-  const oldT = await get("SELECT sql FROM sqlite_master WHERE type='table' AND name='point_purchases'");
+  const oldT = db.dialect === 'postgres' ? null : await get("SELECT sql FROM sqlite_master WHERE type='table' AND name='point_purchases'");
   if (oldT && oldT.sql.includes('fee_bps')) {
     if ((await get('SELECT COUNT(*) c FROM point_purchases')).c > 0) throw err('MIGRATION_REQUIRED', 'point_purchases holds rows in the pre-S11 layout; an explicit, approved migration is needed');
     db.exec('DROP TRIGGER IF EXISTS purchases_no_delete'); db.exec('DROP TABLE point_purchases');
@@ -147,7 +147,7 @@ async function attachPurchases(engine, wallet) {
     chk('Purchase commission accounts equal the commissions of verified purchases', (await engine.balance(REWARD_ACC)) === sums.r && (await engine.balance(EDIR_ACC)) === sums.e, sums);
     chk('Every verified purchase split its commission 50/50 (an odd unit to the Reward Account)', (await get("SELECT COUNT(*) c FROM point_purchases WHERE status='VERIFIED' AND reward_commission_minor - edir_commission_minor NOT IN (0,1)")).c === 0);
     chk('Point purchases never post to Standard', (await get("SELECT COUNT(*) c FROM ledger WHERE type='POINT_PURCHASE' AND account='STANDARD'")).c === 0);
-    chk('No negative purchased-point balances', (await get('SELECT COUNT(*) c FROM (SELECT member FROM wallet_ledger WHERE category=? GROUP BY member HAVING SUM(amount)<0)', CATEGORY)).c === 0);
+    chk('No negative purchased-point balances', (await get('SELECT COUNT(*) c FROM (SELECT member FROM wallet_ledger WHERE category=? GROUP BY member HAVING SUM(amount)<0) neg', CATEGORY)).c === 0);
   };
   return { configure, settings, quote, createIntent, ingest, myPurchases, adminReport, CATEGORY, ACCOUNT };
 }

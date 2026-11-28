@@ -25,7 +25,8 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       let body = {}; try { body = raw ? JSON.parse(raw) : {}; } catch { return send(res, 400, { error: 'BAD_JSON' }); }
       if (body === null || typeof body !== 'object' || Array.isArray(body)) return send(res, 400, { error: 'BAD_JSON', message: 'a JSON object is required' });   // null, arrays and bare values would crash handlers that read fields
       let m;
-      if (p === '/health') return send(res, 200, { ok: true, env });
+      if (p === '/health') return send(res, 200, { ok: true, env });   // liveness: the process is up
+      if (p === '/ready') { try { await engine.get('SELECT 1 AS ok'); return send(res, 200, { ok: true }); } catch { return send(res, 503, { ok: false }); } }   // readiness: the database answers (no detail is ever returned)
       if (p === '/public/policy' && req.method === 'GET') return send(res, 200, await B.publicPolicy());   // non-sensitive: amounts, thresholds, limits
       if (req.method === 'POST' && (m = /^\/webhooks\/(\w+)$/.exec(p))) {
         const provider = m[1].toLowerCase(); if (!adapters[provider]) return send(res, 404, { error: 'UNKNOWN_PROVIDER' });
@@ -251,7 +252,7 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
     } catch (e) {
       // Only errors the application raised on purpose (or the transport codes mapped above) reach the client; anything else (database, runtime) is logged here and answered with a bare 500.
       // A missing or wrongly typed field that reaches the database layer is the caller's mistake, not a server fault: answer 400 without describing the query.
-      if (e instanceof TypeError && /cannot be bound to SQLite parameter/.test(e.message)) return send(res, 400, { error: 'BAD_REQUEST', message: 'a required field is missing or has the wrong type' });
+      if (e instanceof TypeError && /cannot be bound to (SQLite|SQL) parameter/.test(e.message)) return send(res, 400, { error: 'BAD_REQUEST', message: 'a required field is missing or has the wrong type' });
       const known = e.isAppError || (e.code && STATUS[e.code] !== undefined);
       if (!known) console.error('INTERNAL', req.method, req.url && req.url.split('?')[0], e && e.stack || e);
       const status = known ? (STATUS[e.code] || 400) : 500;

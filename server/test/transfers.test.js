@@ -73,6 +73,8 @@ test('T8. the transfer record and wallet rows are append-only; reconciliation ca
   const { e, signup, buy, send } = await make(); const a = await signup('a@example.com'), b = await signup('b@example.com'); await buy(a, '100'); await send(a, b, 50);
   await assert.rejects(e.run('UPDATE member_point_transfers SET points=1'), /append-only/); await assert.rejects(e.run('DELETE FROM member_point_transfers'), /append-only/);
   await assert.rejects(e.run('DELETE FROM platform_point_holdings'), /append-only/);
-  e.db.exec('DROP TRIGGER holdings_no_update'); await e.run('UPDATE platform_point_holdings SET amount = amount + 1');
-  assert.equal((await e.reconcile(ADM)).ok, false);
+  if (e.db.dialect !== 'postgres') {   // dropping a trigger to simulate tampering is SQLite syntax; on PostgreSQL the append-only triggers are covered by pg-live.test.js
+    e.db.exec('DROP TRIGGER holdings_no_update'); await e.run('UPDATE platform_point_holdings SET amount = amount + 1');
+    assert.equal((await e.reconcile(ADM)).ok, false);
+  }
 });

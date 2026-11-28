@@ -133,7 +133,7 @@ const SEED_RULES = [
 
 async function makeFoundation({ get, all, run, tx, err, clock, audit, authorize, actorId, cfg, db }) {
   // Older databases created the rule table before NETWORK_REWARD existed; rebuild it once, keeping every row and id (SQLite cannot alter a CHECK).
-  const old = await get("SELECT sql FROM sqlite_master WHERE type='table' AND name='allocation_rules'");
+  const old = db.dialect === 'postgres' ? null : await get("SELECT sql FROM sqlite_master WHERE type='table' AND name='allocation_rules'");
   if (old && !old.sql.includes('NETWORK_REWARD')) {
     // One transaction, so a failure leaves the old table untouched. legacy_alter_table keeps other tables' references pointing at the NAME allocation_rules
     // (without it SQLite rewrites them to allocation_rules_old, which is then dropped and breaks every table that references a rule).
@@ -294,7 +294,7 @@ async function makeFoundation({ get, all, run, tx, err, clock, audit, authorize,
   async function reconcileChecks(chk) {
     const drift = await all('SELECT l.account, SUM(l.amount_minor) s, COALESCE(b.balance_minor,0) b FROM ledger l LEFT JOIN ledger_balances b ON b.account=l.account GROUP BY l.account HAVING SUM(l.amount_minor) <> COALESCE(b.balance_minor,0)');
     chk('Locked balance rows equal the sum of ledger lines for every account', drift.length === 0 && (await get('SELECT COUNT(*) c FROM ledger_balances WHERE balance_minor <> 0 AND account NOT IN (SELECT account FROM ledger)')).c === 0, drift.slice(0, 5));
-    chk('Every ledger event has a finance transaction header', (await get('SELECT COUNT(*) c FROM (SELECT DISTINCT event FROM ledger WHERE event NOT IN (SELECT event FROM finance_transactions))')).c === 0);
+    chk('Every ledger event has a finance transaction header', (await get('SELECT COUNT(*) c FROM (SELECT DISTINCT event FROM ledger WHERE event NOT IN (SELECT event FROM finance_transactions)) d')).c === 0);
     chk('Header totals equal the ledger lines of their event', (await get('SELECT COUNT(*) c FROM finance_transactions t WHERE t.total_minor <> (SELECT COALESCE(SUM(amount_minor),0) FROM ledger l WHERE l.event=t.event AND l.amount_minor>0)')).c === 0);
     chk('Every ledger account is registered', (await get('SELECT COUNT(DISTINCT account) c FROM ledger WHERE account NOT IN (SELECT code FROM ledger_accounts)')).c === 0);
     chk('No non-negative account is overdrawn', (await get('SELECT COUNT(*) c FROM ledger_balances b JOIN ledger_accounts a ON a.code=b.account WHERE a.may_go_negative=0 AND b.balance_minor<0')).c === 0);

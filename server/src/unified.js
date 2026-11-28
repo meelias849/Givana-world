@@ -44,7 +44,7 @@ async function attachUnifiedWallet(engine, wallet) {
     const want = source || null, labelOf = new Map(reg.map(s => [s.code, s.label]));
     const rows = await all(`SELECT ts_ms ts, src, amount, type FROM (
         SELECT ts_ms, CASE source WHEN 'AF' THEN 'LEVEL_REWARD' ELSE 'RESERVE' END src, amount, type FROM points WHERE member=?
-        UNION ALL SELECT ts_ms, category src, amount, type FROM wallet_ledger WHERE member=?) WHERE (? IS NULL OR src=?) ORDER BY ts DESC, src, type LIMIT ?`, actor.id, actor.id, want, want, lim);
+        UNION ALL SELECT ts_ms, category src, amount, type FROM wallet_ledger WHERE member=?) u WHERE (CAST(? AS TEXT) IS NULL OR src=?) ORDER BY ts DESC, src, type LIMIT ?`, actor.id, actor.id, want, want, lim);
     const recent = rows.map(r => ({ ts: r.ts, source: r.src, sourceLabel: labelOf.get(r.src) || r.src, type: r.type, typeLabel: labelOfType(r.type), points: r.amount }));   // no references: they can name other people or sales
     // `balances` keeps the shape older screens read: wallet categories only.
     return { total, spendableNow: spendable, note: 'The total is for information. Each source follows its own rules and cannot be assumed to be spendable, transferable or withdrawable.', sources, recent, balances: await wallet.balances(actor.id) };
