@@ -2,16 +2,15 @@
 
 **Honest summary.** The PostgreSQL adapter, the migration, the CI workflow and the tests exist. **Nothing has been run against a real PostgreSQL server**: this build environment has no PostgreSQL, no `pg` driver and no network, and the owner has not authorised creating a cloud development database. Everything below is classified as *verified here* or *not verified*. Do not read this report as production readiness.
 
-## 1. Test results (exact)
-| Suite | Result | What it proves |
+## 1. Evidence levels and exact test results (updated by the audit fix, tag `phaseT-r2-1-fix-v1`)
+| Level | What | Result |
 |---|---|---|
-| SQLite server suite (`npm test`) | **289 tests, 289 passed, 0 failed** (the 264 existing tests, plus 16 adapter tests, 8 migration tests and 1 queue-order test) | existing behaviour unchanged; the SQLite figure includes the adapter tests that use a fake pool |
-| Adapter logic against a **fake** pool (`test/pg-adapter.test.js`) | passed | SQL rewriting, parameter checks, transaction handling, release of connections, fail-closed configuration, readiness endpoint |
-| Migration runner against a fake pool, drift guard (`test/pg-migrate.test.js`) | passed | applied once, repeat-safe, refuses edited or foreign databases; `001_schema.sql` matches the application's tables, indexes and triggers; no SQLite-only syntax |
-| Static scan (`tools/pg-readiness.js`) | 0 blockers | no construct that can never work on PostgreSQL |
-| **PostgreSQL live tests** (`test/pg-live.test.js`, 12 tests) | **0 run, 12 skipped** (no `TEST_DATABASE_URL`) | would prove: clean migration and repeat, ids, rollback, unique and append-only enforcement, accounting balance, duplicate webhooks, concurrent payments, concurrent redemptions, repeated reveal, UTC month boundary, authorization |
-| **Whole existing suite on PostgreSQL** (`npm run test:pg`) | **0 run** | needs a PostgreSQL test database; CI job `postgres` runs it on every push |
-The scenarios of the live tests were run on SQLite as a logic check (this caught two mistakes in the tests themselves). That is **not** a PostgreSQL result and is not counted as one.
+| **Verified on SQLite** | `npm test` | **294 run, 294 passed, 0 failed** (264 original + 16 adapter + 11 migration/guard + 2 role-grant + 1 queue-order; the live file is not in this script) |
+| **Verified with a fake PostgreSQL pool** (no server) | `pg-adapter` (16), `pg-migrate` (11), `pg-roles` (2) | 29 passed. They prove the adapter's and runner's own logic only. |
+| **CI-tested** | GitHub Actions workflow `server-tests.yml` | **No.** Written, never executed (no GitHub access here). |
+| **Verified on a real PostgreSQL server** | `pg-live.test.js` (14 tests) and `npm run test:pg` (whole suite in PostgreSQL mode) | **Nothing.** 14 tests skipped, 0 passed; the whole-suite run has never started. Total discovered by `node --test`: 308 = 294 passed + 14 skipped. |
+| **Static scan** | `tools/pg-readiness.js` | 0 blockers (a list of things to review, not proof) |
+The live tests would prove: clean migration and repeat (L1), ids and ignore-on-conflict (L2), rollback (L3), unique and append-only enforcement (L4), accounting balance (L5), duplicate webhooks (L6), concurrent payments (L7), concurrent redemptions (L8), repeated and simultaneous reveal (L9), UTC month boundary (L10), authorization (L11), deadlock retry without serialisation (L12), **separate migration and application roles (L13)**, **database error masking (L14)**. Their scenarios were run on SQLite as a logic check (this caught two mistakes in the tests); that is not a PostgreSQL result. A stub-driver smoke test confirmed that PostgreSQL test mode loads and routes engines to PostgreSQL (wiring only).
 
 ## 2. Incompatibilities found and fixed (SQLite-only SQL)
 | Where | Problem on PostgreSQL | Fix (also valid on SQLite) |
@@ -32,7 +31,10 @@ The scenarios of the live tests were run on SQLite as a logic check (this caught
 - **7 `GROUP BY`** statements: reviewed by eye, all aggregate or group every selected column; confirm live.
 - **Type strictness**: SQLite compares text with numbers loosely; PostgreSQL errors. Parameters are passed as the right JavaScript types, but only a run proves every statement.
 - **BIGINT/NUMERIC** come back as numbers (the adapter refuses values beyond 2^53). All money is whole minor units well inside that range.
-- The **SQLite-only failure-injection tests** (S1, P13, part of T8) are skipped in PostgreSQL mode. Equivalent PostgreSQL error-masking coverage is a gap: add a live test that forces a database error and checks the HTTP reply reveals nothing.
+- **SQLite-only tests** are now explicit: `SQLITE_ONLY` (S1, P13) is skipped in PostgreSQL mode with a visible reason; tests that open a database file (N10, M1 to M3, PM7) always run on SQLite by design. The three tamper tests (foundation, payments_fx, transfers) now run on both databases through `dropTriggerSql`. The PostgreSQL equivalent of S1 is live test L14 (not yet run).
+- **ORDER BY (55 clauses):** reviewed. Only five sort keys are nullable columns anywhere in the schema (`bank_code`, `member`, `period`, `status`, `verified_ms`); in each sorted table the column is always set, so NULL placement cannot change a result. Test PM11 fails if a new nullable sort key appears.
+- **GROUP BY (7):** reviewed, all valid on PostgreSQL. **LIKE (2):** fixed upper-case prefixes. **PL/pgSQL triggers (74 functions):** reviewed statically: 69 always raise, 4 compare OLD and NEW columns and return NEW, 1 truncate guard; no literal `%` in any message (it would break `RAISE`), `BEFORE DELETE` triggers only raise. They have never been executed.
+- **A failed statement aborts the whole transaction on PostgreSQL** (not on SQLite). The one place that swallowed a unique-violation and continued inside a transaction (`assignMemberNo`) now uses `INSERT OR IGNORE`; every other `catch` rethrows, so the transaction rolls back as intended.
 
 ## 4. Locking, isolation and idempotency
 - **Write serialisation (default):** every write transaction takes one transaction-level advisory lock, so on PostgreSQL writers run one at a time, exactly as the SQLite adapter's `BEGIN IMMEDIATE` does. This preserves the check-then-write logic the engine relies on (balance checks before postings, stock before redemption) without redesign. Reads outside transactions run concurrently.
@@ -50,8 +52,8 @@ The scenarios of the live tests were run on SQLite as a logic check (this caught
 | 3 | Connection strings are masked in logs and error messages; no password appears in any message | verified (PG13) |
 | 4 | `/ready` reveals nothing on failure | verified (PG15) |
 | 5 | The adapter refuses `undefined`, objects and booleans as parameters (node-postgres would turn `undefined` into NULL silently) | verified (PG4, PG5) |
-| 6 | The migration tool refuses to touch a database that already has tables, refuses an edited applied migration, never drops anything, needs `--yes` | verified (PM2 to PM5) |
-| 7 | Application database role must not own tables or hold DDL/TRUNCATE rights, otherwise the append-only triggers can be removed | **documented, not enforced by code** (deployment guide section 3) |
+| 6 | The migration tool refuses a database that has tables but no migration record, refuses an edited or a missing applied migration, rolls back completely on failure, needs `--yes`. The migration file contains `DROP TRIGGER IF EXISTS` (trigger re-creation, a no-op on the empty database the runner requires) but no `DROP TABLE`, `DELETE`, `TRUNCATE` or `UPDATE`: existing tables and business data are never dropped or changed by the migration process | verified with a fake pool (PM2 to PM5, PM9, PM10); real-server run pending |
+| 7 | Application role must not own tables or hold CREATE/ALTER/DROP/TRUNCATE, otherwise the append-only triggers can be removed | **implemented** (`src/pgroles.js`, `tools/pg-grant-app-role.js`), statements verified with a fake pool (PR1, PR2); **the boundary itself is NOT verified until live test L13 runs on PostgreSQL** |
 | 8 | Evidence files are written to a local directory; no S3 backend; files would be lost on an ephemeral disk | **open**, blocks use of evidence upload on staging |
 | 9 | Provider daily backups alone leave up to 24 h of financial data unprotected | **open**, application-level backup must be built (`BACKUP_AND_RESTORE.md`) |
 | 10 | The server's own startup does not apply migrations (by design); a database without the schema stops the server with a clear message | verified (PG12) |
@@ -60,5 +62,8 @@ The scenarios of the live tests were run on SQLite as a logic check (this caught
 ## 6. Known limitations
 1. PostgreSQL not run (see top). 2. Single-writer serialisation (section 4). 3. No S3 storage adapter. 4. No backup job. 5. AletCloud specifics unverified. 6. The `pg` package is declared in `package.json` but could not be installed here (no network). 7. The PostgreSQL schema is generated from SQLite; its plpgsql triggers have never been executed.
 
-## 7. Business data and money
+## 7. Audit-fix changes (this tag)
+PM7 now builds its database from a file so it stays on SQLite in PostgreSQL mode; explicit `SQLITE_ONLY` marker; tamper tests made portable; migration runner detects missing applied files; static test that the migration contains no destructive statement other than `DROP TRIGGER IF EXISTS`; ORDER BY null guard; least-privilege role module, CLI and tests; live tests L13 and L14; member-number allocation made transaction-safe on PostgreSQL; documentation wording corrected.
+
+## 8. Business data and money
 No real data was touched. No SQLite database was changed or deleted. No paid service was provisioned. No release gate was changed; every disabled financial feature is still disabled.

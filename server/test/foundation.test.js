@@ -87,7 +87,7 @@ test('F9. legacy ledger rows written before the foundation are backfilled withou
   const { e, F } = await make(); await pay(e, 'MONTHLY', 'a', 10000);
   const before = JSON.stringify(await e.all('SELECT * FROM ledger ORDER BY id'));
   await e.run('DELETE FROM finance_transactions WHERE 1=1').catch(() => {});   // append-only trigger refuses; simulate an old database instead:
-  await e.run('DROP TRIGGER fintx_no_delete'); await e.run('DELETE FROM finance_transactions'); await e.run('DELETE FROM ledger_balances');
+  await e.run(require('../testlib/dialect').dropTriggerSql(e, 'fintx_no_delete', 'finance_transactions')); await e.run('DELETE FROM finance_transactions'); await e.run('DELETE FROM ledger_balances');
   await F.backfill();
   assert.equal(JSON.stringify(await e.all('SELECT * FROM ledger ORDER BY id')), before);
   assert.equal((await e.reconcile(ADM)).ok, true); assert.equal((await e.get("SELECT total_minor t FROM finance_transactions WHERE type IN ('ALLOCATION','MONTHLY_CONTRIBUTION')")).t, 10000);

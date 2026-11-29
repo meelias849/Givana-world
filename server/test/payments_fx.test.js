@@ -76,7 +76,7 @@ test('X9. Finance resolves a case with a documented note; resolving books nothin
 });
 test('X10. payments recorded before settlement capture existed receive a legacy settlement row without being altered', async () => {
   const e = await make(); const r = await e.ingestPaymentEvent(ev()); const keep = JSON.stringify(await e.get('SELECT * FROM payments WHERE id=?', r.paymentId));
-  await e.run('DROP TRIGGER settle_no_delete'); await e.run('DELETE FROM payment_settlements'); assert.equal((await e.reconcile(ADM)).ok, false);
+  await e.run(require('../testlib/dialect').dropTriggerSql(e, 'settle_no_delete', 'payment_settlements')); await e.run('DELETE FROM payment_settlements'); assert.equal((await e.reconcile(ADM)).ok, false);
   const { openSqlite } = require('../src/db'); void openSqlite;   // the backfill runs at engine start-up; simulate by re-running its statement
   await e.run("INSERT INTO payment_settlements(payment_id,provider,provider_ref,currency,gross_paid_minor,provider_fee_minor,fee_currency,net_settlement_minor,settled_ms,recon_status,created_ms) SELECT id,provider,provider_ref,'ETB',amount_minor,0,NULL,amount_minor,verified_ms,'MATCHED',verified_ms FROM payments WHERE id NOT IN (SELECT payment_id FROM payment_settlements)");
   assert.equal(JSON.stringify(await e.get('SELECT * FROM payments WHERE id=?', r.paymentId)), keep); assert.equal((await e.reconcile(ADM)).ok, true);

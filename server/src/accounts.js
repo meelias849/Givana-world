@@ -90,8 +90,10 @@ function attachAccounts(engine, benefits, opts = {}) {
     for (let i = 0; i < 40; i++) {
       const no = fmt(randomInt(100000000));
       if (await get('SELECT 1 x FROM member_numbers WHERE member_no=?', no)) continue;
-      try { await run('INSERT INTO member_numbers(member,member_no,assigned_ms) VALUES (?,?,?)', member, no, clock()); return no; }
-      catch (e) { if (isUnique(e)) { const again = await memberNoOf(member); if (again) return again; continue; } throw e; }   // lost a race: try another number
+      // INSERT OR IGNORE instead of catching a unique-violation error: on PostgreSQL a failed statement aborts the whole transaction (registration runs this inside it), on SQLite it does not.
+      const r = await run('INSERT OR IGNORE INTO member_numbers(member,member_no,assigned_ms) VALUES (?,?,?)', member, no, clock());
+      if (r.changes === 1) return no;
+      const again = await memberNoOf(member); if (again) return again;   // lost a race for this member, or this number was just taken: try another number
     }
     throw err('MEMBER_NO_EXHAUSTED', 'could not allocate a Member ID');
   }

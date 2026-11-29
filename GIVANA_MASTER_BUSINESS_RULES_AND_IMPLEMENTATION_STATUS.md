@@ -467,7 +467,7 @@ Queue automatic reveal and PENDING_REVEAL (confirmed 23 Nov) · FIXED A–F mode
 
 ## 10. Development roadmap
 
-### Phase R1 — can start now (no owner decision needed)
+### Phase R1 — DONE 26 Nov (tag `phaseS-r1-v1`; items 0 to 6 below are all complete; owner decisions U1 and U2 answered the same day)
 0. **DONE 26 Nov (tag `phaseS-r1a-v1`, 262 tests pass; the stricter test found 8 routes, all fixed centrally in `app.js`):** **Security follow-up (F-1):** extend the generated route and hostile-input tests to the `/campaigns` routes, make `POST /campaigns/completion` answer 400 for non-text identifiers, and add a test that fails if a route in `app.js` is not in the generated list.
 1. **DONE 26 Nov (`phaseS-r1-v1`).** **Automatic queue reveal:** store results as `PENDING_REVEAL`, add a scheduled job that reveals on the first day of the following month (UTC), idempotent, with the existing audit. *(B-23)*
 2. **DONE 26 Nov.** **Page clean-up:** remove the FIXED-mode text and inputs; hide the demonstration wallet section when the server wallet is connected; add the "Streaks" label to the Edir continuity display. *(B-22, B-101, B-112)*
@@ -477,7 +477,13 @@ Queue automatic reveal and PENDING_REVEAL (confirmed 23 Nov) · FIXED A–F mode
 6. **DONE 26 Nov in Chromium at 390 px (layout, labels, keyboard); a screen-reader pass and Safari/Firefox are still to do.** Real-browser checks of every new screen (layout, keyboard, screen reader).
 
 ### Phase R2 — needs outside services or people
-1. **PARTLY DONE 28 Nov (Phase R2.1, tag `phaseT-r2-1-v1`):** PostgreSQL adapter (`server/src/db-postgres.js`), idempotent migration runner, fail-closed database configuration, CI workflow, deployment, backup and cut-over documents, and seven PostgreSQL incompatibilities fixed in the SQL. **Not done: nothing has run on a real PostgreSQL server** (the CI `postgres` job and `npm run test:pg` are written but have never executed; 12 live tests are skipped). Hosting chosen: AletCloud (nothing provisioned). Still to do: run the suite on PostgreSQL, replace the single-writer lock with ordered row locks before public launch, S3 storage adapter, application-level backup job, AletCloud verification. See `docs/POSTGRES_COMPATIBILITY_AND_SECURITY_REPORT.md`, `docs/ALETCLOUD_DEPLOYMENT.md`, `docs/BACKUP_AND_RESTORE.md`, `docs/POSTGRES_CUTOVER_RUNBOOK.md`.
+1. **Phase R2.1 PostgreSQL adapter: PREPARED, NOT YET RUN ON A REAL POSTGRESQL SERVER** (tags `phaseT-r2-1-v1` and `phaseT-r2-1-fix-v1`). Hosting chosen: AletCloud (nothing provisioned). Status by evidence level:
+   - **Implemented:** adapter `server/src/db-postgres.js`; idempotent migration runner (detects edited and missing migration files); least-privilege application role grants (`src/pgroles.js`, `tools/pg-grant-app-role.js`); fail-closed database configuration; `/ready`; static scan `tools/pg-readiness.js`; CI workflow `.github/workflows/server-tests.yml`; PostgreSQL test mode `testlib/pgmode.js`; deployment, backup, cut-over and compatibility/security documents; nine PostgreSQL SQL incompatibilities fixed (monthly queue query, derived-table aliases, `datetime()`, untyped parameter, member-number allocation inside a transaction).
+   - **Verified on SQLite:** 294 of 294 tests pass (the 264 existing tests plus 30 new ones).
+   - **Verified with a fake PostgreSQL pool (no server):** SQL rewriting, parameter checks, transaction handling, migration runner and role-grant statements, drift guard, fail-closed configuration, readiness endpoint.
+   - **CI-tested:** NO. The workflow has never executed on GitHub (no GitHub access from this environment).
+   - **Verified on a real PostgreSQL server:** NOTHING. 14 live tests (clean migration, concurrency, duplicate webhooks, queue reveal, UTC month boundary, role separation, error masking) are written and currently skipped; the whole suite in PostgreSQL mode has never run.
+   - **Still open and visible:** S3 storage adapter; application-level backup job and restore drill; AletCloud specifics (version, private networking, S3, backups) unverified; single-writer serialisation to be replaced by ordered row locks before public launch; the review items listed in `docs/POSTGRES_COMPATIBILITY_AND_SECURITY_REPORT.md` section 3 that only a live run can settle (type strictness, trigger execution, concurrency).
 2. Real payment providers one by one (Chapa, Telebirr, Visa/Mastercard, CBE Birr, Amole; USDT only if legal), each mapped into the neutral verified-payment event.
 3. Email service, private object storage with malware scanning, monitoring, backups and a restore drill, secret management.
 4. LiveKit Cloud sessions (gifts stay off until U10).

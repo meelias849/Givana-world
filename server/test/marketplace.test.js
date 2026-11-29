@@ -92,6 +92,7 @@ test('N9. production refuses sandbox sales; members see only their own rewards o
   const prod = await createEngine({ env: 'production', clock: () => JAN }); const pw = attachWallet(prod); await attachReferrals(prod, pw, {}); const pm = await attachMarketplace(prod, pw);
   await assert.rejects(pm.ingestSale({ provider: 'SANDBOX', providerRef: 'x', status: 'SUCCEEDED', sandbox: true }), code('SANDBOX_NOT_ALLOWED'));
 });
+// SQLite-ONLY BY DESIGN: this test opens a database FILE, so it stays on SQLite even in PostgreSQL mode (see testlib/dialect.js, testlib/pgmode.js).
 test('N10. an older database (rule table without the newest rule types) upgrades in place: rows and ids kept, references to rules intact, new rules seeded', async () => {
   const os = require('os'), fs = require('fs'), nodePath = require('path'), { attachPurchases } = require('../src/purchases');
   const f = nodePath.join(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'giv-')), 'old.db');

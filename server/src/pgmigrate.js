@@ -20,8 +20,10 @@ async function applyMigrations({ pool, schema, dir, log = () => {} }) {
     const done = new Map((await client.query('SELECT version, checksum FROM schema_migrations')).rows.map(r => [r.version, r.checksum]));
     const existing = (await client.query("SELECT COUNT(*)::int AS n FROM information_schema.tables WHERE table_schema = current_schema() AND table_name <> 'schema_migrations'")).rows[0].n;
     if (done.size === 0 && existing > 0) throw new Error(`The database already has ${existing} table(s) but no migration record. Refusing to touch it: use an empty database or schema.`);
+    const present = files(dir), have = new Set(present.map(f => f.version)), missing = [...done.keys()].filter(v => !have.has(v)).sort();
+    if (missing.length) throw new Error(`Applied migration(s) ${missing.join(', ')} are recorded in the database but their file(s) are missing from db/postgres/. Never delete or rename an applied migration: restore the file (this runner refuses to continue so that the schema history stays complete).`);
     const applied = [], skipped = [];
-    for (const f of files(dir)) {
+    for (const f of present) {
       if (done.has(f.version)) { if (done.get(f.version) !== f.checksum) throw new Error(`Migration ${f.version} was already applied but its file has changed. Never edit an applied migration: add a new numbered file.`); skipped.push(f.version); continue; }
       await client.query(body(f.sql));
       await client.query('INSERT INTO schema_migrations(version, checksum, applied_ms) VALUES ($1,$2,$3)', [f.version, f.checksum, Date.now()]);

@@ -9,6 +9,7 @@ const { exportDb } = require('../tools/export-sqlite'), { generate } = require('
 const ADMIN = { role: 'ADMIN', id: 'adm' }, SUPER = { role: 'SUPER_ADMIN', id: 'sup' }, NGO = { role: 'CHARITY_PARTNER', id: 'ngo' };
 const full = async p => { const e = await createEngine({ path: p }); await attachBenefits(e, {}); const G = attachGiving(e, { hashKey: 'k' }); return { e, G }; };
 
+// SQLite-ONLY BY DESIGN: tests the SQLite exporter / SQLite file (stays on SQLite in PostgreSQL mode).
 test('M1. generated PostgreSQL schema covers every table, index and trigger and has no SQLite-only syntax', async () => {
   const r = await generate(), { rows } = await liveSchema();
   assert.equal(r.tables.length, rows.filter(x => x.type === 'table').length);
@@ -17,6 +18,7 @@ test('M1. generated PostgreSQL schema covers every table, index and trigger and 
   for (const t of ['ledger', 'points', 'audit']) assert.ok(r.sql.includes(`${t}_no_truncate`), t + ' must be protected against TRUNCATE');
   assert.equal((r.sql.match(/CREATE TRIGGER (?!\w*_no_truncate)/g) || []).length, r.triggers);
 });
+// SQLite-ONLY BY DESIGN: tests the SQLite exporter / SQLite file (stays on SQLite in PostgreSQL mode).
 test('M2. export round-trip: a populated database reloads with identical counts, ledger sums and a passing reconcile', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mig-')), src = path.join(dir, 'src.db');
   let t = Date.UTC(2025, 11, 10);
@@ -42,6 +44,7 @@ test('M2. export round-trip: a populated database reloads with identical counts,
   assert.ok((await dst.get("SELECT purpose FROM giving_recipients WHERE id='c1'")).purpose === 'ምግብ እና መድሃኒት');
   assert.match(fs.readFileSync(path.join(dir, 'out', 'post-load.sql'), 'utf8'), /setval\(pg_get_serial_sequence\('ledger','id'\)/);
 });
+// SQLite-ONLY BY DESIGN: tests the SQLite exporter / SQLite file (stays on SQLite in PostgreSQL mode).
 test('M3. the exporter never modifies the source database', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mig-')), src = path.join(dir, 's.db'); await full(src);
   const before = fs.readFileSync(src); exportDb(src, path.join(dir, 'o')); assert.deepEqual(fs.readFileSync(src), before);
