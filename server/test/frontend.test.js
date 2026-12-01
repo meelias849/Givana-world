@@ -1,0 +1,205 @@
+'use strict';
+// Runs the S17 screen code exactly as shipped in web/givana.html (extracted between its markers) against the REAL server over HTTP.
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path'), vm = require('vm');
+const { createEngine } = require('../src/engine'), { attachBenefits } = require('../src/benefits'), { attachAccounts } = require('../src/accounts');
+const { attachShop } = require('../src/shop'), { attachUnifiedWallet } = require('../src/unified'), { attachReferrals } = require('../src/referrals'), { attachMarketplace } = require('../src/marketplace');
+const { attachWallet } = require('../src/wallet'), { attachPurchases } = require('../src/purchases'), { attachTransfers } = require('../src/transfers'), { attachBankRecon } = require('../src/bankrecon');
+const { buildServer } = require('../src/app'), { signToken } = require('../src/auth');
+const HTML = fs.readFileSync(path.join(__dirname, '../../web/givana.html'), 'utf8');
+const SUP = { role: 'SUPER_ADMIN', id: 'sup1' }, PW = 'correct horse 7';
+const between = (a, b) => { const i = HTML.indexOf(a), j = HTML.indexOf(b, i); assert.ok(i > 0 && j > i, a); return HTML.slice(i, j); };
+const BNAPI = HTML.slice(HTML.indexOf('async function bnApi('), HTML.indexOf('const bnFile='));
+const S17 = between('/* ===== S17:', '/* ===== end S17 ===== */').replace(/\{const _w2=wallet;[^\n]*\n/, '').replace(/\{const _a2=admin;[^\n]*\n/, '') + '\n' + between('/* ===== S18:', '/* ===== end S18 ===== */').replace(/\{const _n2=network;[^\n]*\n/, '') + '\n' + between('/* ===== S19:', '/* ===== end S19 ===== */').replace(/^\{const _[a-z0-9]+=(wallet|network|admin);.*$/gm, '') + '\n' + between('/* ===== S20:', '/* ===== end S20 ===== */').replace(/^\{const _[a-z0-9]+=(wallet|network|admin);.*$/gm, '') + '\n' + between('/* ===== S21:', '/* ===== end S21 ===== */').replace(/^\{const _[a-z0-9]+=(wallet|network|admin);.*$/gm, '');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function boot() {
+  const mails = [];
+  let t = Date.UTC(2026, 0, 10, 9); const e = await createEngine({ clock: () => t });
+  const b = await attachBenefits(e, {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true, mailer: async m => { mails.push(m); } }), w = attachWallet(e), pu = await attachPurchases(e, w), tr = await attachTransfers(e, w, a), br = await attachBankRecon(e); const rf = await attachReferrals(e, w, {}); const mk = await attachMarketplace(e, w); const uw = await attachUnifiedWallet(e, w); const shop = await attachShop(e);
+  const srv = buildServer({ engine: e, benefits: b, accounts: a, purchases: pu, transfers: tr, marketplace: mk, unified: uw, shop, referrals: rf, bankRecon: br, wallet: w, secret: 'sec', env: 'sandbox', adapters: {} }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const url = 'http://127.0.0.1:' + srv.address().port;
+  const signup = async email => { const x = await a.register({ email, password: PW }); await a.verifyEmail(x.devToken); const l = await a.login({ email, password: PW }); return { token: l.token, id: (await e.get('SELECT member FROM users WHERE email=?', email)).member }; };
+  const screen = (token, extra = {}) => { const ctx = { FIN: { url, token }, esc, fetch, crypto: require('crypto').webcrypto, Date, Number, String, encodeURIComponent, $: () => null, document: {}, tab: 'wallet', store: { set() {}, get() { return ''; } }, render() {}, ...extra }; vm.createContext(ctx); vm.runInContext(BNAPI + '\n' + S17 + '\nthis.PT=PT;this.BK=BK;this.s17Err=s17Err;this.s18NetHtml=s18NetHtml;this.AC=AC;this.s19Html=s19Html;this.s19Err=s19Err;this.s19Login=s19Login;this.s19Register=s19Register;this.s19Verify=s19Verify;this.s19Forgot=s19Forgot;this.s19Reset=s19Reset;this.s19Logout=s19Logout;this.s20Html=s20Html;this.SH=SH;this.s21Load=s21Load;this.s21Html=s21Html;this.s21Redeem=s21Redeem;this.s17Fee=s17Fee;', ctx); return ctx; };
+  return { mails, e, a, pu, tr, br, mk, srv, url, signup, screen, adv: ms => { t += ms; }, now: () => t, F: e.foundation };
+}
+const fund = async (e, pu, member, amount, n) => { const i = await pu.createIntent({ member, amount, idemKey: 'fund-' + n + '-0000' }); await pu.ingest({ provider: 'SANDBOX', providerRef: 'fp' + n, status: 'SUCCEEDED', currency: 'ETB', amountMinor: i.grossMinor, intentRef: i.ref, sandbox: true }); };
+
+test('F1. the member screens work end to end against the real server: Member ID, balances, purchase quote, transfer, history', async () => {
+  const { e, pu, tr, srv, signup, screen } = await boot();
+  try {
+    const a = await signup('a@example.com'), b = await signup('b@example.com'); await pu.configure({ enabled: true }, SUP); await fund(e, pu, a.id, '100', 1);   // 90 points
+    const A = screen(a.token), B = screen(b.token);
+    const d = await A.s17Load(); assert.match(d.no, /^\d{8}$/); assert.equal(d.w.total, 90); assert.deepEqual(d.w.sources.filter(x => x.points).map(x => [x.source, x.points]), [['PURCHASED', 90]]);
+    A.PT.amount = '100'; await A.s17Quote(); assert.equal(A.PT.quote.points, 90); assert.equal(A.PT.quote.enabled, true);
+    Object.assign(A.PT, d); let html = A.s17MemberHtml(); assert.ok(html.includes(d.no) && html.includes('Purchased points') && html.includes('Total: <b id="ptstotal">90 points</b>') && html.includes('Task points') && html.includes('waiting for approval') && html.includes('90 points') && html.includes('Start purchase') && html.includes('90 points') && html.includes('10.00 ETB'));
+    await A.s17Buy(); assert.match(A.PT.intent.ref, /^PP-/); assert.equal(A.PT.key, null);
+    const bd = await B.s17Load(); await tr.configure({ enabled: true }, SUP);
+    A.PT.to = bd.no; A.PT.pts = '50'; await A.s17Fee(); assert.deepEqual([A.PT.tq.feePoints, A.PT.tq.receivedPoints], [3, 47]); assert.equal(A.PT.look.memberNo, bd.no); assert.ok(A.s17MemberHtml().includes('Recipient: <b>') && A.s17MemberHtml().includes('Make sure this is the person you mean')); assert.equal(A.PT.look.identity.includes('lvl1@example.com'), false);
+    await A.s17Send('wrong password 1'); assert.equal(A.PT.ok, false); assert.equal(A.PT.msg, 'Your password was not accepted.'); assert.ok(A.PT.key, 'the same attempt key is kept for a retry');
+    const key = A.PT.key; await A.s17Send(PW); assert.equal(A.PT.ok, true); assert.match(A.PT.msg, /Sent 50 points to Member ID \d{8}\. They received 47; the fee was 3\./); assert.notEqual(A.PT.key, key);
+    Object.assign(A.PT, await A.s17Load()); html = A.s17MemberHtml(); assert.ok(html.includes('40 points') && html.includes('Sent 50 points to Member ID ' + bd.no));
+    Object.assign(B.PT, await B.s17Load()); html = B.s17MemberHtml(); assert.ok(html.includes('47 points') && html.includes('Received 47 points from Member ID ' + d.no) && !html.includes('fee'.concat(' 3')));
+    await A.s17Send(PW); assert.equal(A.PT.ok, false);   // a new request with 0 points left in the field: refused, nothing moves
+  } finally { srv.close(); }
+});
+test('F2. friendly messages when a feature is off or input is wrong; nothing is sent twice while a request is running', async () => {
+  const { e, pu, tr, srv, signup, screen } = await boot();
+  try {
+    const a = await signup('a@example.com'), b = await signup('b@example.com'), A = screen(a.token), bd = await screen(b.token).s17Load();
+    A.PT.amount = '100'; await A.s17Quote(); assert.equal(A.PT.quote.enabled, false); Object.assign(A.PT, await A.s17Load()); assert.ok(A.s17MemberHtml().includes('Point purchases are not available yet.') && !A.s17MemberHtml().includes('Start purchase'));
+    await A.s17Buy(); assert.equal(A.PT.msg, 'This is not available yet.');
+    A.PT.to = bd.no; A.PT.pts = '50'; await A.s17Fee(); assert.equal(A.PT.tq.enabled, false); assert.ok(A.PT.look); assert.ok(/disabled/.test(A.s17MemberHtml().match(/id="ptssend"[^>]*>/)[0]));
+    await A.s17Send(PW); assert.equal(A.PT.msg, 'This is not available yet.');
+    await tr.configure({ enabled: true }, SUP); A.PT.pts = '5'; await A.s17Fee(); assert.match(A.PT.msg, /minimum/i); A.PT.pts = '30'; A.PT.to = '1234'; await A.s17Fee(); assert.equal(A.PT.msg, 'A Member ID is exactly 8 digits.'); assert.equal(A.PT.look, null);
+    A.PT.to = bd.no; await A.s17Fee(); await A.s17Send(PW); assert.equal(A.PT.msg, 'You do not have enough points.');
+    A.PT.sending = true; A.PT.msg = 'x'; await A.s17Send(PW); assert.equal(A.PT.msg, 'x');   // a second click while one is running does nothing
+  } finally { srv.close(); }
+});
+test('F3. the bank screens work end to end: statements, difference, resolve by a different Admin, movement and confirmation', async () => {
+  const { e, pu, br, srv, signup, screen, F, adv, now } = await boot();
+  try {
+    await F.createBankAccount({ code: 'COLLECTION_1', label: 'Collection', type: 'COLLECTION', bankName: 'Bank A', last4: '1111' }, SUP); await F.createBankAccount({ code: 'PAYOUT_1', label: 'Donation payout', type: 'DONATION_PAYOUT', bankName: 'Bank B', last4: '2222' }, SUP);
+    const m = await signup('m@example.com'); await pu.configure({ enabled: true }, SUP); await fund(e, pu, m.id, '100', 2); adv(5000);
+    const fin = screen(signToken({ role: 'FINANCE', sub: 'fin1' }, 'sec'), { tab: 'admin' }), adm = screen(signToken({ role: 'ADMIN', sub: 'adm1' }, 'sec'), { tab: 'admin' });
+    Object.assign(fin.BK, await fin.s17BankLoad()); assert.ok(fin.s17BankHtml().includes('COLLECTION_1') && fin.s17BankHtml().includes('Record statements') && fin.s17BankHtml().includes('100.00 ETB'));
+    const iso = new Date(now()).toISOString().slice(0, 16).replace('T', ' ');
+    const r = await fin.s17BankStatements(iso, [{ bank: 'COLLECTION_1', balance: '90', reference: 'STMT-A-1' }, { bank: 'PAYOUT_1', balance: '0', reference: 'STMT-B-1' }], 'test');
+    assert.equal(r.status, 'OPEN'); assert.equal(r.difference_minor, -1000); assert.equal(fin.BK.keyR, null);
+    await assert.rejects(fin.s17BankStatements('not a time', [], ''), /YYYY-MM-DD/);
+    Object.assign(adm.BK, await adm.s17BankLoad()); assert.ok(adm.s17BankHtml().includes('data-bres="' + r.id + '"'));
+    await assert.rejects(adm.bnApi(`/admin/bank-reconciliations/${r.id}/resolve`, { method: 'POST', body: { note: 'short' } }), e2 => e2.code === 'BAD_REQUEST');
+    await adm.bnApi(`/admin/bank-reconciliations/${r.id}/resolve`, { method: 'POST', body: { note: 'Bank charge of 10.00 shown on the 9 Jan statement' } });
+    const mv = await fin.s17BankMove({ fromBank: 'COLLECTION_1', toBank: 'PAYOUT_1', amount: '25', bankReference: 'TRF-77' }); assert.equal(mv.status, 'RECORDED');
+    await assert.rejects(fin.bnApi(`/admin/bank-movements/${mv.id}/confirm`, { method: 'POST', body: { note: 'self confirm attempt' } }), e2 => e2.code === 'FORBIDDEN' || e2.code === 'SELF_APPROVAL');
+    await adm.bnApi(`/admin/bank-movements/${mv.id}/confirm`, { method: 'POST', body: { note: 'seen on both statements' } });
+    Object.assign(adm.BK, await adm.s17BankLoad()); const html = adm.s17BankHtml(); assert.ok(html.includes('RESOLVED') && html.includes('CONFIRMED') && html.includes('TRF-77'));
+    assert.equal(adm.s17Err({ code: 'SELF_APPROVAL' }), 'A different person must do this step.'); assert.equal((await e.reconcile({ role: 'ADMIN', id: 'adm1' })).ok, true);
+  } finally { srv.close(); }
+});
+test('F4. everything shown comes back escaped: a hostile name or reference cannot inject markup', async () => {
+  const { srv, screen } = await boot();
+  try {
+    const A = screen('x'); A.PT.no = '<img src=x onerror=alert(1)>'; A.PT.w = { total: '<img>', note: '<b>n</b>', sources: [{ label: '<script>1</script>', earnedFrom: '<u>x</u>', points: 5, spendable: true, transferable: false, pendingApproval: ['<s>'] }], recent: [{ ts: 1, sourceLabel: '<q>', typeLabel: '<em>', points: 1 }] }; A.PT.hist = [{ direction: 'SENT', createdMs: 1, points: 1, recipientMemberNo: '"><b>', feePoints: 0, receivedPoints: 1 }];
+    A.PT.msg = '<i>msg</i>'; const h = A.s17MemberHtml(); assert.equal(/<img|<script|<b>|<i>/.test(h.replace(/<b[ >]|<b>\d/g, '')), false, h.slice(0, 400));
+    A.BK.pos = { asOfMs: 1, heldTotalMinor: 0, unassignedEntitlementMinor: 0, lastReconciliation: null, banks: [{ bank: '<u>X</u>', label: '<s>', entitledMinor: 0, lastStatementMinor: null, movementsSinceMinor: 0, dueMinor: null }] }; A.BK.recs = []; A.BK.mvs = [{ id: 1, ref: '<q>', from_bank: 'A', to_bank: 'B', amount_minor: 1, bank_reference: '<em>', status: 'RECORDED' }];
+    const k = A.s17BankHtml(); assert.equal(/<u>|<s>|<q>|<em>/.test(k), false);
+  } finally { srv.close(); }
+});
+
+test('F5. the Network Points panel shows only what the server created (own rewards, cap, flags), escaped, with no buyer details', async () => {
+  const { e, mk, srv, signup, screen } = await boot();
+  try {
+    const A = await signup('buyer@example.com'), B = await signup('lvl1@example.com'); await mk.configure({ enabled: true }, SUP);
+    await e.run("INSERT INTO referrals(referrer,referred,code,registered_ms,status) VALUES (?,?,?,?,'QUALIFIED')", B.id, A.id, 'C1', 1);
+    await e.ingestPaymentEvent({ provider: 'SANDBOX', providerRef: 'm1', status: 'SUCCEEDED', kind: 'MONTHLY', member: B.id, amountMinor: 10000, currency: 'ETB', sandbox: true });
+    await mk.ingestSale({ provider: 'SANDBOX', providerRef: 'sale-f5', status: 'SUCCEEDED', currency: 'ETB', amountMinor: 1000000, member: A.id, sponsor: 'Secret Sponsor', productRef: 'Secret Product', sandbox: true });
+    const S = screen(B.token), d = await S.bnApi('/me/network'), html = S.s18NetHtml(d);
+    assert.ok(html.includes('50 points') && html.includes('50 / 5000') && html.includes('4950 left') && html.includes('Level 1') && html.includes('cannot yet be transferred, spent or withdrawn') && html.includes('monthly income is not active'));
+    assert.equal(/Secret|@example|MS-|buyer@/i.test(html), false);   // no sponsor, product, sale reference or buyer identity
+    assert.ok(S.s18NetHtml({ totalPoints: '<img>', period: '<b>', earnedThisMonth: 0, monthlyCapPoints: 1, remainingThisMonth: 1, recent: [{ createdMs: 1, level: '<i>', points: 1 }] }).includes('&lt;img&gt;'));
+  } finally { srv.close(); }
+});
+test('F6. the page carries no Base Points and no browser-side Network reward maths', () => {
+  assert.equal(/Base points|base points|lvbase|S\.lv\.base|S\.net\b|Monthly base points|"ncap"|id="nb/i.test(HTML.replace(/delete S\.lv\.base;/g, '')), false);   // the only mention left purges an old saved value
+  assert.equal(/postAs\([^)]*"NETWORK_REWARD"/.test(HTML), false);                       // nothing in the page creates Network Points
+  assert.ok(HTML.includes('S18: Network Points'));
+});
+
+test('F7. account screens end to end against the real server: register, verify, sign in, use the token, sign out, reset the password', async () => {
+  const { mails, srv, url, screen } = await boot();
+  try {
+    const P = screen('', {}); P.FIN.url = ''; const PW1 = 'correct horse 7', PW2 = 'another horse 99';
+    assert.equal(await P.s19Register(url, 'new@example.com', PW1, 'different', ''), false); assert.equal(P.AC.msg, 'The two passwords are not the same.');
+    assert.equal(await P.s19Register('not a url', 'new@example.com', PW1, PW1, ''), false); assert.match(P.AC.msg, /server address/);
+    assert.equal(await P.s19Register(url, 'new@example.com', 'short', 'short', ''), false); assert.match(P.AC.msg, /at least 10 characters/);
+    assert.equal(await P.s19Register(url, 'not-an-email', PW1, PW1, ''), false); assert.equal(P.AC.msg, 'Enter a valid email address.');
+    assert.equal(await P.s19Register(url, 'new@example.com', PW1, PW1, ''), true); assert.equal(P.AC.mode, 'verify'); assert.match(P.AC.msg, /If this email address can be registered/);   // the same words whether or not the address exists
+    assert.equal(await P.s19Login(url, 'new@example.com', PW1), false); assert.equal(P.AC.mode, 'verify'); assert.equal(P.AC.msg, 'Please verify your email address first.');
+    assert.equal(await P.s19Verify(url, 'wrong-code'), false); assert.match(P.AC.msg, /invalid or has expired/);
+    const verifyMail = mails.find(m => m.to === 'new@example.com' && /verif/i.test(m.kind)); assert.ok(verifyMail, JSON.stringify(mails.map(m => m.kind)));
+    assert.equal(await P.s19Verify(url, ' ' + verifyMail.token + ' '), true); assert.equal(P.AC.mode, 'signin'); assert.match(P.AC.msg, /verified/);
+    assert.equal(await P.s19Login(url, 'new@example.com', 'wrong password 1'), false); assert.equal(P.AC.msg, 'Email or password is wrong.'); assert.equal(P.FIN.token, '');
+    assert.equal(await P.s19Login(url, 'new@example.com', PW1), true); assert.ok(P.FIN.token); assert.equal(P.AC.session.role, 'MEMBER');
+    assert.match((await P.bnApi('/me/member-id')).memberNo, /^\d{8}$/);                          // the signed-in session works for the real screens
+    assert.equal(JSON.stringify(P.AC).includes(PW1), false); assert.equal(P.s19Html().includes(PW1), false); assert.ok(P.s19Html().includes('Sign out'));
+    const old = P.FIN.token; assert.equal(await P.s19Logout(), true); assert.equal(P.FIN.token, ''); assert.equal(P.AC.session, null);
+    await assert.rejects(P.bnApi('/me/member-id', { token: old }), () => true); const hdr = await fetch(url + '/me/member-id', { headers: { authorization: 'Bearer ' + old } }); assert.equal(hdr.status, 401);   // the server ended it too
+    assert.equal(await P.s19Forgot(url, 'new@example.com'), true); assert.equal(P.AC.mode, 'reset'); assert.match(P.AC.msg, /If an account exists/);
+    const resetMail = mails.filter(m => m.to === 'new@example.com').pop(); assert.ok(/reset|forgot/i.test(resetMail.kind));
+    assert.equal(await P.s19Reset(url, resetMail.token, PW2, 'nope nope nope'), false); assert.equal(await P.s19Reset(url, resetMail.token, 'short', 'short'), false);
+    assert.equal(await P.s19Reset(url, resetMail.token, PW2, PW2), true); assert.equal(P.AC.mode, 'signin');
+    assert.equal(await P.s19Login(url, 'new@example.com', PW1), false); assert.equal(await P.s19Login(url, 'new@example.com', PW2), true);
+    assert.equal(await P.s19Forgot(url, 'nobody-here@example.com'), true); assert.match(P.AC.msg, /If an account exists/);   // an unknown address gets the same answer
+  } finally { srv.close(); }
+});
+test('F8. the account screens: every field is labelled, passwords are password fields with the right autocomplete, nothing is echoed, a second click while busy does nothing', async () => {
+  const { srv, url, screen } = await boot();
+  try {
+    const P = screen(''); P.FIN.url = url; const modes = {};
+    for (const m of ['signin', 'register', 'verify', 'forgot', 'reset']) { P.AC.mode = m; modes[m] = P.s19Html(); }
+    for (const [m, h] of Object.entries(modes)) { for (const id of [...h.matchAll(/<input id="([a-z0-9]+)"/g)].map(x => x[1])) assert.ok(h.includes('<label for="' + id + '">'), m + ' ' + id); assert.ok(/id="acgo"/.test(h)); assert.ok(h.includes('id="acmsg" role="status"')); }
+    assert.ok(modes.signin.includes('id="acpw" type="password" autocomplete="current-password"')); assert.ok(modes.register.includes('id="acpw2" type="password" autocomplete="new-password"')); assert.ok(modes.reset.includes('autocomplete="one-time-code"'));
+    P.AC.msg = '<img src=x onerror=1>'; P.AC.ok = false; P.AC.email = '"><script>'; P.AC.mode = 'signin'; const h = P.s19Html(); assert.equal(/<img|<script/.test(h), false); assert.ok(h.includes('role="alert"'));
+    P.AC.busy = true; assert.equal(await P.s19Login(url, 'a@example.com', 'x'), false); assert.equal(P.AC.msg, '<img src=x onerror=1>'); assert.ok(/id="acgo"[^>]*disabled/.test(P.s19Html()));   // busy: nothing is sent
+    assert.equal(P.s19Err({ code: 'TOO_MANY_ATTEMPTS' }).includes('Too many attempts'), true);
+  } finally { srv.close(); }
+});
+
+test('F9. nothing is sent until the recipient has been checked, and a changed recipient must be checked again', async () => {
+  const { e, pu, tr, srv, signup, screen } = await boot();
+  try {
+    const a = await signup('a@example.com'), b = await signup('b@example.com'), c = await signup('c@example.com'); await pu.configure({ enabled: true }, SUP); await tr.configure({ enabled: true }, SUP); await fund(e, pu, a.id, '100', 9);
+    const A = screen(a.token), bn = (await screen(b.token).s17Load()).no, cn = (await screen(c.token).s17Load()).no;
+    A.PT.to = bn; A.PT.pts = '30'; await A.s17Send(PW); assert.match(A.PT.msg, /Check the recipient first/); assert.equal((await e.get('SELECT COUNT(*) c FROM member_point_transfers')).c, 0);   // no lookup yet: nothing leaves the page
+    await A.s17Fee(); A.PT.to = cn; await A.s17Send(PW); assert.match(A.PT.msg, /Check the recipient first/); assert.equal((await e.get('SELECT COUNT(*) c FROM member_point_transfers')).c, 0);   // the checked person is not the one in the field now
+    await A.s17Fee(); await A.s17Send(PW); assert.equal(A.PT.ok, true); assert.equal((await e.get('SELECT recipient FROM member_point_transfers')).recipient, c.id);
+    A.PT.to = '00000000'; A.PT.pts = '30'; await A.s17Fee(); assert.equal(A.PT.look, null); assert.equal(A.PT.msg, 'No active member has that Member ID.'); assert.ok(/id="ptssend"[^>]*disabled/.test(A.s17MemberHtml()));
+  } finally { srv.close(); }
+});
+test('F10. the referral panel shows the server\'s own numbers and statuses with masked identities, escaped', async () => {
+  const { e, srv, signup, screen } = await boot();
+  try {
+    const A = await signup('newbie@example.com'), B = await signup('inviter@example.com');
+    await e.run("INSERT INTO referrals(referrer,referred,code,registered_ms,status) VALUES (?,?,?,?,'QUALIFIED')", B.id, A.id, 'CODE1', 1700000000000);
+    const S = screen(B.token), d = await S.bnApi('/me/referral'), html = S.s20Html(d);
+    assert.equal(d.totals.qualified, 1); assert.ok(html.includes('Invite members') && html.includes('Qualified') && html.includes('id="refcode" readonly value="' + d.code + '"') && html.includes('Referral bonuses are not active'));
+    assert.equal(html.includes('newbie@example.com'), false); assert.ok(html.includes('n***@e***.com') && html.includes('registered 2023-'));   // the masked identity only; dates are shown in UTC
+    const x = S.s20Html({ code: '"><b>', link: '<i>', bonusesActive: true, heldPoints: 3, totals: { registrations: 1, qualified: 0, pending: 1, rejected: 0, earnedPoints: 0 }, referrals: [{ who: '<u>', status: '<s>', reason: '<q>', registeredMs: 1 }] });
+    assert.equal(/<b>"|<i>|<u>|<s>|<q>/.test(x.replace(/<b>\d+<\/b>/g, '')), false); assert.ok(x.includes('points waiting for conditions'));
+  } finally { srv.close(); }
+});
+
+test('F11. the shop works end to end: products, redeem (Reserve points first), out of stock, retries, orders and purchase history', async () => {
+  const { e, pu, srv, url, signup, screen } = await boot();
+  try {
+    const a = await signup('a@example.com'), b = await signup('b@example.com'); await e.upsertProduct({ id: 'p1', name: 'Notebook', pricePoints: 30, stock: 2 }, { role: 'ADMIN', id: 'adm1' }); await e.upsertProduct({ id: 'p2', name: 'Gone', pricePoints: 5, stock: 0 }, { role: 'ADMIN', id: 'adm1' });
+    // fund the points and their money obligations exactly as the engine would
+    await e.post('seed:shop', 'TEST', [{ account: 'EXTERNAL', amount: -12000 }, { account: 'OBLIG_AF', amount: 10000 }, { account: 'OBLIG_RESERVE', amount: 2000 }], {});
+    for (const [src, amt, k] of [['AF', 100, 's1'], ['RESERVE', 20, 's2']]) await e.run('INSERT INTO points(ts_ms,member,source,amount,type,ref,period,idem_key) VALUES (?,?,?,?,?,?,?,?)', 1, a.id, src, amt, 'AF_REWARD', 'p', '2026-01', k);
+    await pu.configure({ enabled: true }, SUP); const intent = await pu.createIntent({ member: a.id, amount: '100', idemKey: 'hist-0000001' });
+    const A = screen(a.token); Object.assign(A.SH, await A.s21Load());
+    assert.deepEqual(A.SH.products.map(p => [p.id, p.pricePoints]), [['p1', 30]]); assert.equal(A.SH.products[0].stock, undefined); assert.equal(A.SH.w.spendableNow, 120);   // the empty product is not listed; the exact stock is not shown
+    let h = A.s21Html(); assert.ok(h.includes('Notebook') && h.includes('30 points') && h.includes('id="shopspend">120') && h.includes('data-shopbuy="p1"') && h.includes('Waiting for payment') && h.includes(intent.ref) && h.includes('No orders yet.'));
+    A.SH.confirm = 'p1'; h = A.s21Html(); assert.ok(h.includes('Spend <b>30 points</b> on Notebook?') && h.includes('Reserve reward points are used first') && h.includes('data-shopok="p1"'));
+    assert.equal(await A.s21Redeem('p1'), true); assert.match(A.SH.msg, /You redeemed Notebook for 30 points/); assert.equal(A.SH.key, null); assert.equal(A.SH.confirm, null);
+    Object.assign(A.SH, await A.s21Load()); assert.equal(A.SH.w.total, 90); assert.equal(A.SH.w.sources.find(s => s.source === 'RESERVE').points, 0); assert.equal(A.SH.w.sources.find(s => s.source === 'LEVEL_REWARD').points, 90);   // the 20 Reserve points went first, then 10 Level points
+    assert.deepEqual(A.SH.reds.map(r => [r.name, r.points, r.status, r.fulfillment]), [['Notebook', 30, 'CONFIRMED', 'PENDING']]); assert.ok(A.s21Html().includes('Notebook') && A.s21Html().includes('Waiting for delivery'));
+    // a retry with the same key is one order (the page keeps the key until it gets an answer)
+    const r1 = await A.bnApi('/me/redeem', { method: 'POST', body: { productId: 'p1', idemKey: 'retry-key-0001' } }), r2 = await A.bnApi('/me/redeem', { method: 'POST', body: { productId: 'p1', idemKey: 'retry-key-0001' } }); assert.equal(r2.duplicate, true); assert.equal(r1.redemptionId, r2.redemptionId);
+    Object.assign(A.SH, await A.s21Load()); assert.equal(A.SH.products.length, 0); assert.ok(A.s21Html().includes('No products are available right now.'));   // stock is gone
+    A.SH.products = [{ id: 'p1', name: 'Notebook', pricePoints: 30 }]; assert.equal(await A.s21Redeem('p1'), false); assert.equal(A.SH.msg, 'This product is out of stock.'); assert.equal(A.SH.ok, false);
+    const B = screen(b.token); Object.assign(B.SH, await B.s21Load()); B.SH.products = [{ id: 'p1', name: 'Notebook', pricePoints: 30 }]; assert.equal(await B.s21Redeem('p1'), false); assert.ok(['This product is out of stock.', 'You do not have enough spendable points.'].includes(B.SH.msg));
+    B.SH.w = { spendableNow: 0 }; B.SH.products = [{ id: 'p1', name: 'Notebook', pricePoints: 30 }]; assert.ok(/data-shopbuy="p1" disabled/.test(B.s21Html()));   // not enough points: the button is off (the server still decides)
+    B.SH.busy = true; B.SH.msg = 'x'; assert.equal(await B.s21Redeem('p1'), false); assert.equal(B.SH.msg, 'x');   // a second click while one request runs does nothing
+    assert.equal((await fetch(url + '/me/redeem', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);   // no login, no redemption
+    assert.equal((await e.reconcile({ role: 'ADMIN', id: 'adm1' })).checks.find(c => /Double entry/.test(c.name)).ok, true);
+  } finally { srv.close(); }
+});
+test('F12. shop screens escape everything, and the shop routes are for members only', async () => {
+  const { srv, url, screen } = await boot();
+  try {
+    const S = screen(''); S.SH.w = { spendableNow: 5 }; S.SH.products = [{ id: '"><b>', name: '<img src=x onerror=1>', pricePoints: 5, fewLeft: true }]; S.SH.reds = [{ ts: 1, name: '<s>', points: 1, status: '<u>', fulfillment: '<q>' }]; S.SH.pur = [{ ref: '<i>', amount: '<em>', points: 1, status: '<a>' }]; S.SH.msg = '<script>1</script>'; S.SH.confirm = '"><b>';
+    const h = S.s21Html(); assert.equal(/<img|<script|<s>|<u>|<q>|<i>|<em>|<a>/.test(h), false, h.slice(0, 300));
+    for (const [m, p] of [['GET', '/me/products'], ['GET', '/me/redemptions'], ['POST', '/me/redeem']]) { const r = await fetch(url + p, { method: m, headers: { authorization: 'Bearer ' + require('../src/auth').signToken({ role: 'ADMIN', sub: 'adm1' }, 'sec'), 'content-type': 'application/json' }, body: m === 'POST' ? '{}' : undefined }); assert.equal(r.status, 403, m + ' ' + p); }
+  } finally { srv.close(); }
+});
