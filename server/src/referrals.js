@@ -50,9 +50,17 @@ const mask = e => { if (!e) return null; const [l, d] = e.split('@'), dom = d.sp
 async function attachReferrals(engine, wallet, opts = {}) {
   const { db, get, all, run, tx, err, clock, audit, authorize } = engine;
   const { baseUrl = '' } = opts;
-  db.exec(SCHEMA);
-  if (!(await all('PRAGMA table_info(referral_policies)')).some(c => c.name === 'shortfall_policy')) await run("ALTER TABLE referral_policies ADD COLUMN shortfall_policy TEXT NOT NULL DEFAULT 'HOLD' CHECK (shortfall_policy IN ('HOLD','REJECT'))");
-  const F = engine.foundation;
+    // Dialect-aware setup. SQLite creates its tables here; PostgreSQL already has them from db/postgres/001_schema.sql.
+  let isPg = false;
+  try { await all('PRAGMA user_version'); } catch (e) { if (/SQLite-only/.test(e && e.message)) isPg = true; else throw e; }
+  let policyCols;
+  if (isPg) {
+    policyCols = await all("SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'referral_policies'");
+  } else {
+    db.exec(SCHEMA);
+    policyCols = await all('PRAGMA table_info(referral_policies)');
+  }
+  if (policyCols.length && !policyCols.some(c => c.name === 'shortfall_policy')) await run("ALTER TABLE referral_policies ADD COLUMN shortfall_policy TEXT NOT NULL DEFAULT 'HOLD' CHECK (shortfall_policy IN ('HOLD','REJECT'))");
   const SYS = { role: 'SYSTEM', id: 'referrals' };
   await wallet.registerCategory({ code: 'REFERRAL_BONUS', label: 'Referral bonus points', transferable: 0, spendable: 0 });   // not transferable (approved rule); spending is not enabled
 
