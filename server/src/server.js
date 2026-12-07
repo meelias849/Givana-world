@@ -8,6 +8,7 @@ const { resolveDatabase } = require('./dbconfig');
 async function main() {
   const dbc = resolveDatabase(process.env);   // throws (and the process exits) on a missing or unsafe production database setting
   console.log('database:', dbc.kind === 'postgres' ? dbc.masked : 'sqlite ' + dbc.path);
+  await require('./autoMigrate')();           // opt-in: runs only when GIVANA_AUTO_MIGRATE=1
   const { server, engine } = await assemble({ env: ENV, dbPath: dbc.path, databaseUrl: dbc.url, secret: SECRET, storageDir: process.env.GIVANA_STORAGE_DIR, dataKey: process.env.GIVANA_DATA_KEY,
     publicUrl: process.env.GIVANA_PUBLIC_URL, origin: process.env.GIVANA_CORS_ORIGIN });
   server.listen(+process.env.PORT || 8787, () => console.log('givana-finance listening', ENV));
