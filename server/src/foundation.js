@@ -292,7 +292,7 @@ async function makeFoundation({ get, all, run, tx, err, clock, audit, authorize,
   const pointValueMinor = async ts => (await activeRule('POINT_VALUE', ts)).params.minor_per_point;
 
   async function reconcileChecks(chk) {
-    const drift = await all('SELECT l.account, SUM(l.amount_minor) s, COALESCE(b.balance_minor,0) b FROM ledger l LEFT JOIN ledger_balances b ON b.account=l.account GROUP BY l.account HAVING SUM(l.amount_minor) <> COALESCE(b.balance_minor,0)');
+    const drift = await all('SELECT l.account, SUM(l.amount_minor) s, COALESCE(b.balance_minor,0) b FROM ledger l LEFT JOIN ledger_balances b ON b.account=l.account GROUP BY l.account, b.balance_minor HAVING SUM(l.amount_minor) <> COALESCE(b.balance_minor,0)');
     chk('Locked balance rows equal the sum of ledger lines for every account', drift.length === 0 && (await get('SELECT COUNT(*) c FROM ledger_balances WHERE balance_minor <> 0 AND account NOT IN (SELECT account FROM ledger)')).c === 0, drift.slice(0, 5));
     chk('Every ledger event has a finance transaction header', (await get('SELECT COUNT(*) c FROM (SELECT DISTINCT event FROM ledger WHERE event NOT IN (SELECT event FROM finance_transactions)) d')).c === 0);
     chk('Header totals equal the ledger lines of their event', (await get('SELECT COUNT(*) c FROM finance_transactions t WHERE t.total_minor <> (SELECT COALESCE(SUM(amount_minor),0) FROM ledger l WHERE l.event=t.event AND l.amount_minor>0)')).c === 0);
