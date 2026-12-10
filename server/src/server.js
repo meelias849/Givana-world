@@ -1,5 +1,6 @@
 'use strict';
 const { assemble } = require('./assemble');
+const { makeMailer } = require('./mail');
 
 const ENV = process.env.GIVANA_ENV || 'sandbox';
 const SECRET = process.env.GIVANA_TOKEN_SECRET;
@@ -9,8 +10,10 @@ async function main() {
   const dbc = resolveDatabase(process.env);   // throws (and the process exits) on a missing or unsafe production database setting
   console.log('database:', dbc.kind === 'postgres' ? dbc.masked : 'sqlite ' + dbc.path);
   await require('./autoMigrate')();           // opt-in: runs only when GIVANA_AUTO_MIGRATE=1
+    const mailer = makeMailer() || undefined;
+  console.log('mail:', mailer ? 'Resend configured' : 'not configured');
   const { server, engine, accounts } = await assemble({ env: ENV, dbPath: dbc.path, databaseUrl: dbc.url, secret: SECRET, storageDir: process.env.GIVANA_STORAGE_DIR, dataKey: process.env.GIVANA_DATA_KEY,
-    publicUrl: process.env.GIVANA_PUBLIC_URL, origin: process.env.GIVANA_CORS_ORIGIN });
+    publicUrl: process.env.GIVANA_PUBLIC_URL, origin: process.env.GIVANA_CORS_ORIGIN, mailer });
   server.listen(+process.env.PORT || 8787, () => console.log('givana-finance listening', ENV));
   // One-time bootstrap of the first Super Admin. Runs only when both variables are set; refuses if a Super Admin already exists. Remove the variables after the first successful start.
   if (process.env.GIVANA_BOOTSTRAP_EMAIL && process.env.GIVANA_BOOTSTRAP_PASSWORD) {
