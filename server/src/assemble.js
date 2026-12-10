@@ -21,7 +21,7 @@ const M = require('./money');
 // The one place that builds the whole application from its modules. The real server and the tests both use it, so a test can never run a different assembly from production.
 // o: { env, dbPath, secret, storageDir, dataKey, publicUrl, origin, mailer, scryptN, clock }
 async function assemble(o) {
-  exposeTokens: ENV === 'sandbox' && !o.mailer,
+  
   // Database: PostgreSQL when a connection string (or an injected handle) is given, otherwise SQLite. Production never falls back silently (see server.js).
   let handle = o.dbHandle;
   if (!handle && o.databaseUrl) { const { openPostgres } = require('./db-postgres'); handle = await openPostgres({ connectionString: o.databaseUrl, serialize: o.pgSerialize !== false }); }
@@ -31,8 +31,7 @@ async function assemble(o) {
   const giving = attachGiving(engine, { hashKey: o.dataKey });   // inert until a SUPER_ADMIN enables giving_rule_enabled
 
   // Accounts: email + password, verification, sessions, Member ID. Production requires a real mailer (set up your email provider and pass it here).
-  const accounts = attachAccounts(engine, benefits, { exposeTokens: ENV === 'sandbox', mailer: o.mailer, scryptN: o.scryptN });
-
+    const accounts = attachAccounts(engine, benefits, { exposeTokens: ENV === 'sandbox' && !o.mailer, mailer: o.mailer, scryptN: o.scryptN });
   const wallet = attachWallet(engine);
   const beneficiaries = await attachBeneficiaries(engine);   // per-beneficiary restricted donation ledgers
   const withdrawals = await attachWithdrawals(engine, { storageDir: o.storageDir });   // withdrawal workflow; no real transfers are ever made by the software
