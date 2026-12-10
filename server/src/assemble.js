@@ -21,7 +21,7 @@ const M = require('./money');
 // The one place that builds the whole application from its modules. The real server and the tests both use it, so a test can never run a different assembly from production.
 // o: { env, dbPath, secret, storageDir, dataKey, publicUrl, origin, mailer, scryptN, clock }
 async function assemble(o) {
-  
+    const ENV = o.env || 'sandbox';
   // Database: PostgreSQL when a connection string (or an injected handle) is given, otherwise SQLite. Production never falls back silently (see server.js).
   let handle = o.dbHandle;
   if (!handle && o.databaseUrl) { const { openPostgres } = require('./db-postgres'); handle = await openPostgres({ connectionString: o.databaseUrl, serialize: o.pgSerialize !== false }); }
