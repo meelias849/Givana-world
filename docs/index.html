@@ -495,7 +495,7 @@ function nav(){const items=[["home","▦","nav.dashboard"],["wallet","◔","nav.
  $("side").querySelectorAll("button").forEach(b=>b.onclick=()=>{const k=b.dataset.t;if(k==="out"){S.session=null;save();tab="home";co=null}else if(k==="theme"){const r=document.documentElement;r.dataset.theme=r.dataset.theme==="light"?"dark":"light"}else{tab=k;if(k==="impact"){hm.view="landing";hmSetHash()}}render()});
  const lg=$("lang");if(lg)lg.onchange=e=>{S.lang=e.target.value;save();render()}}
 function render(){applyLang();tickStreams();nav();
- $("demo").innerHTML=`<b>DEMO MODE.</b> Sign-in, roles, payments and points are simulated in this browser and can be edited by anyone with access to it. A production server enforces every permission, payment and balance. Money allocation, the A–F pool, the Participation Reserve and point redemptions are simulated here until the Givana finance server is connected (Admin console).`;
+ $("demo").innerHTML=pubSrv()?`<b>Live server sign-in.</b> Sign-in and points on this page run on the Givana server. Sections that are still being connected may show sample content.`:`<b>DEMO MODE.</b> Sign-in, roles, payments and points are simulated in this browser and can be edited by anyone with access to it. A production server enforces every permission, payment and balance. Money allocation, the A–F pool, the Participation Reserve and point redemptions are simulated here until the Givana finance server is connected (Admin console).`;
  ({home,wallet,campaigns,market,impact,help,sponsors,admin,pay,network,profile,store:storePage,live,watch,blog:blogPage,benefits:benefitsPage})[tab]();if(tab==="admin"){finPanel();blogAdmin();bnAdmin()}if(tab!=="blog"){if(/^#\/blog/.test(location.hash)){try{history.replaceState(null,"",location.pathname+location.search)}catch(e){}}if(document.title!==BTITLE0)document.title=BTITLE0}if(tab!=="benefits"&&/^#\/benefits/.test(location.hash)){try{history.replaceState(null,"",location.pathname+location.search)}catch(e){}}window.scrollTo(0,0)}
 // ---- demo authentication
 async function hashPw(pw,salt){try{const d=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(salt+":"+pw));return[...new Uint8Array(d)].map(x=>x.toString(16).padStart(2,"0")).join("")}catch(e){let h=5381;for(const ch of salt+pw)h=((h<<5)+h+ch.charCodeAt(0))>>>0;return"w"+h}}
@@ -545,6 +545,15 @@ function roleHome(r){const u=U();let body="";
  $("app").innerHTML=`<div class="top"><div><div class="mu">${t("dash.welcome")}</div><h1>${esc(u.name)}</h1><span class="pill">${ROLE_LABEL[r]}</span></div></div><div class="card">${body}</div>`;
  document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>{tab=b.dataset.go;render()})}
 function home(){if(!S.session)return landing();return role()==="MEMBER"?dash():roleHome(role())}
+/* ===== Public site home: the real server account replaces the browser-only Join form ===== */
+function pubMount(){
+ if(!pubHome()||!$("app"))return;
+ const j=$("app").querySelector(".hero + .card");if(j)j.remove();   /* browser-only Join form: it would only create a fake account in this browser */
+ acctPanel();
+ if(AC.session&&FIN.token)ptsPanel();
+}
+{const _l7=landing;landing=function(){_l7();pubMount()}}
+/* ===== end public home ===== */
 // ---- campaigns: proof + manual review (replaces the 5-second wait)
 function campaigns(){if(guard())return;const today=new Date().toISOString().slice(0,10),mine=S.proofs.filter(p=>p.email===S.session);
  $("app").innerHTML=`<div class="card"><h2>Campaigns</h2><p class="mu">Bonus points are granted only after a reviewer approves your proof, once per task. This is manual review: submit a public link or your handle. Never share a password.</p></div>`+
@@ -647,6 +656,8 @@ function admin(){if(guard())return;const r=S.rules,o=opsCounts(),ym=ymOf(Date.no
 /* Public site (givanaworld.com): real server by default, demo accounts hidden. Anywhere else (file, localhost) or with ?demo the demo accounts stay, clearly marked. */
 const PUBLIC_HOST=/(^|\.)givanaworld\.com$/i.test(location.hostname||""),PUBLIC_SERVER="https://givana.app.aletcloud.com";
 const DEMO_ON=!PUBLIC_HOST||/[?&]demo(=|&|$)/.test(location.search||"");
+const pubSrv=()=>PUBLIC_HOST&&!DEMO_ON&&!S.session;   /* public site, nobody in the browser-only demo: the real server account is the way in */
+const pubHome=()=>tab==="home"&&pubSrv();
 const FIN={url:store.get("givana.fin.url","")||(PUBLIC_HOST?PUBLIC_SERVER:""),token:""};
 const etb=m=>(m<0?"-":"")+(Math.abs(m)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 async function finGet(p){const r=await fetch(FIN.url.replace(/\/$/,"")+p,{headers:{authorization:"Bearer "+FIN.token}});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||("HTTP "+r.status));return j}
@@ -1857,9 +1868,9 @@ async function s17Send(password){
   PT.msg=`Sent ${r.points} points to Member ID ${r.recipientMemberNo}. They received ${r.receivedPoints}; the fee was ${r.feePoints}.${r.duplicate?" (This request had already been processed.)":""}`;PT.ok=true;PT.key=null;PT.pts="";PT.tq=null;PT.look=null;
  }catch(e){PT.msg=s17Err(e);PT.ok=false}finally{PT.sending=false}}
 async function ptsPanel(){
- if(!FIN.url||!FIN.token||!$("app")||tab!=="wallet")return;
+ if(!FIN.url||!FIN.token||!$("app")||(tab!=="wallet"&&!(typeof pubHome==="function"&&pubHome())))return;
  let d;try{d=await s17Load()}catch(e){return}
- if(tab!=="wallet")return;Object.assign(PT,d);
+ if((tab!=="wallet"&&!(typeof pubHome==="function"&&pubHome())))return;Object.assign(PT,d);
  let box=$("ptsbox");if(!box){box=document.createElement("div");box.id="ptsbox";$("app").appendChild(box)}
  box.innerHTML=s17MemberHtml();
  const redo=async f=>{s17Read();await f();ptsPanel()};
@@ -1964,7 +1975,7 @@ function s19Wire(box,after){
  if($("aclogout"))$("aclogout").onclick=()=>run(()=>s19Logout());
  if($("acgo"))$("acgo").onclick=()=>run(()=>({signin:()=>s19Login(v("acurl"),v("acemail"),v("acpw")),register:()=>s19Register(v("acurl"),v("acemail"),v("acpw"),v("acpw2"),v("acref")),verify:()=>s19Verify(v("acurl"),v("actok")),forgot:()=>s19Forgot(v("acurl"),v("acemail")),reset:()=>s19Reset(v("acurl"),v("actok"),v("acpw"),v("acpw2"))})[AC.mode]())}
 function acctPanel(){
- if(!["wallet","network","admin"].includes(tab)||!$("app"))return;
+ if((!["wallet","network","admin"].includes(tab)&&!(typeof pubHome==="function"&&pubHome()))||!$("app"))return;
  let box=$("acctbox");if(!box){box=document.createElement("div");box.id="acctbox";$("app").appendChild(box)}
  box.innerHTML=s19Html();
  s19Wire(box,()=>{if(AC.session||!FIN.token){["ptsbox","bankbox","netbox"].forEach(i=>{const x=$(i);if(x)x.remove()})}render()})}
