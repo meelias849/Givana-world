@@ -76,16 +76,17 @@ const SEED_ACCOUNTS = [
   ['SPONSOR_REFUNDED', 'Sponsor budget refunds paid', 'SPONSOR', 'PAID_OUT', 0],
   ['OBLIG_PURCHASED', 'Purchased-points liability (never income)', 'REWARD_ACCOUNT', 'LIABILITY', 0],
   ['OBLIG_NETWORK', 'Network Points liability: cash set aside from the commission for points held by members (never income)', 'REWARD_ACCOUNT', 'LIABILITY', 0],
-  ['PURCHASE_COMMISSION_REWARD', 'Point-purchase commission: 50% share of the Reward Account (owner decision 14-15 Nov)', 'REWARD_ACCOUNT', 'INCOME', 0],
-  ['PURCHASE_COMMISSION_EDIR', 'Point-purchase commission: 50% share of the Edir & Badge Account (owner decision 14-15 Nov)', 'EDIR_BADGE', 'INCOME', 0]
+  ['PURCHASE_COMMISSION_REWARD', 'Point-purchase commission, Reward Account share: LEGACY, only for rows written under the cancelled 50/50 split; nothing new is posted here (90/10 decision, December 2026)', 'REWARD_ACCOUNT', 'INCOME', 0],
+  ['PURCHASE_COMMISSION_EDIR', 'Point-purchase commission: 100% to the Edir & Badge Account (90/10 decision, December 2026; rows before it were 50%)', 'EDIR_BADGE', 'INCOME', 0]
 ];
 // Owner-approved business invariants that a rule version may not violate.
 const RULE_TYPES = {
   REGISTRATION: p => { sumBps(p, ['standard_bps', 'reserve_bps']); },
   MONTHLY: p => { sumBps(p, ['standard_bps', 'af_bps', 'reserve_bps']); },
   POINT_COMMISSION: p => {
-    intIn(p, 'commission_bps', 0, 9999);
-    if (p.reward_share_bps !== 5000 || p.edir_badge_share_bps !== 5000) throw M.err('BAD_RULE', 'commission must be split 50% Reward Account / 50% Edir & Badge Account');
+    // Owner decision (December 2026): a point purchase is exactly 90% points / 10% Edir & Badge Account. The earlier 50/50 Reward / Edir split and any other rate are cancelled.
+    if (p.commission_bps !== 1000) throw M.err('BAD_RULE', 'the approved point purchase allocation is 90% points / 10% Edir & Badge (commission_bps must be 1000)');
+    if (p.reward_share_bps !== 0 || p.edir_badge_share_bps !== 10000) throw M.err('BAD_RULE', 'the whole commission goes to the Edir & Badge Account (reward_share_bps 0, edir_badge_share_bps 10000)');
   },
   REFERRAL: p => {
     if (!['FIXED_POINTS', 'RATE_BPS'].includes(p.mode)) throw M.err('BAD_RULE', 'mode must be FIXED_POINTS or RATE_BPS');
@@ -124,7 +125,7 @@ const SEED_RULES = [
   ['MONTHLY', { standard_bps: 7000, af_bps: 2500, reserve_bps: 500 }, 'approved monthly split 70 / 25 / 5', 0],
   ['REGISTRATION', { standard_bps: 9000, reserve_bps: 1000, reward_points: 10 }, 'LEGACY rule used before the 14 Nov owner decision; kept so earlier payments stay explainable', 1],
   ['POINT_VALUE', { minor_per_point: 100 }, '1 point = 1 ETB (owner approved 15 Nov)', 0],
-  ['POINT_COMMISSION', { commission_bps: 1000, reward_share_bps: 5000, edir_badge_share_bps: 5000 }, 'development default 10% (the earlier approved purchase fee); the Super Admin sets the real rate; split fixed 50/50 Reward / Edir & Badge (owner 14-15 Nov)', 0],
+  ['POINT_COMMISSION', { commission_bps: 1000, reward_share_bps: 0, edir_badge_share_bps: 10000 }, 'approved 90/10 purchase allocation: 90% points, 10% entirely to Edir & Badge (owner decision, December 2026; replaces the 50/50 split of 14-15 Nov)', 0],
   ['WITHDRAWAL_FEE', { fee_bps: 500, basis: 'DEDUCTED_FROM_REQUEST' }, 'initial 5% withdrawal service fee (owner); the calculation basis is configurable and DEDUCTED_FROM_REQUEST is the development default pending owner confirmation', 0],
   ['MARKETPLACE_COMMISSION', { commission_bps: 1000 }, 'owner confirmed 20 Nov: Givana earns 10% commission on products sold through the Sponsor Marketplace, only when the product is sold', 0],
   ['NETWORK_REWARD', { level1_bps: 500, level2_bps: 300, level3_bps: 100, monthly_cap_points: 5000 }, 'owner confirmed 20 Nov: 5% / 3% / 1% of Givana\'s eligible commission (9% in total), previously approved monthly cap of 5,000 points', 0],

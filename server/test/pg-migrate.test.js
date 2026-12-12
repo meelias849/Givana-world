@@ -18,18 +18,18 @@ function migPool({ existingTables = 0, recorded = {} } = {}) {
 }
 test('PM1. migrations apply once inside ONE transaction with the lock, are recorded with their checksum, and the file\'s own BEGIN/COMMIT are not sent', async () => {
   const { pool, rec } = migPool(); const r = await applyMigrations({ pool, schema: 'givana_x' });
-  assert.deepEqual(r.applied, ['001_schema.sql', '002_mfa.sql']); assert.equal(rec['001_schema.sql'], files()[0].checksum); assert.equal(rec['002_mfa.sql'], files()[1].checksum);
+  assert.deepEqual(r.applied, files().map(f => f.version)); assert.equal(files().length, 3); for (const f of files()) assert.equal(rec[f.version], f.checksum);
   const texts = pool.log.filter(l => l.text).map(l => l.text);
   assert.equal(texts[0], 'BEGIN'); assert.match(texts[1], /pg_advisory_xact_lock/); assert.ok(texts.includes('CREATE SCHEMA IF NOT EXISTS givana_x')); assert.equal(texts[texts.length - 1], 'COMMIT');
   assert.equal(texts.filter(t => t === 'BEGIN').length, 1); assert.equal(texts.filter(t => t === 'COMMIT').length, 1);   // still ONE transaction for both files
   const sent = texts.find(t => /CREATE TABLE config/.test(t)); assert.ok(sent && !/^\s*BEGIN;/m.test(sent) && !/^\s*COMMIT;/m.test(sent)); assert.equal(pool.open, 0);
 });
 test('PM2. a second run changes nothing (repeat safety)', async () => {
-  const { pool, rec } = migPool({ recorded: { '001_schema.sql': files()[0].checksum, '002_mfa.sql': files()[1].checksum } }); const r = await applyMigrations({ pool });
-  assert.deepEqual(r, { applied: [], skipped: ['001_schema.sql', '002_mfa.sql'] }); assert.ok(!pool.log.some(l => /CREATE TABLE config|CREATE TABLE user_mfa/.test(l.text || ''))); assert.equal(Object.keys(rec).length, 2);
+  const { pool, rec } = migPool({ recorded: Object.fromEntries(files().map(f => [f.version, f.checksum])) }); const r = await applyMigrations({ pool });
+  assert.deepEqual(r, { applied: [], skipped: files().map(f => f.version) }); assert.ok(!pool.log.some(l => /CREATE TABLE config|CREATE TABLE user_mfa/.test(l.text || ''))); assert.equal(Object.keys(rec).length, 3);
   // a database that was set up before two-step sign-in existed gets ONLY the new file, and 001 is not touched
   const old = migPool({ recorded: { '001_schema.sql': files()[0].checksum } }); const r2 = await applyMigrations({ pool: old.pool });
-  assert.deepEqual(r2, { applied: ['002_mfa.sql'], skipped: ['001_schema.sql'] }); assert.ok(!old.pool.log.some(l => /CREATE TABLE config/.test(l.text || ''))); assert.ok(old.pool.log.some(l => /CREATE TABLE user_mfa/.test(l.text || '')));
+  assert.deepEqual(r2, { applied: ['002_mfa.sql', '003_purchase_split_90_10.sql'], skipped: ['001_schema.sql'] }); assert.ok(!old.pool.log.some(l => /CREATE TABLE config/.test(l.text || ''))); assert.ok(old.pool.log.some(l => /CREATE TABLE user_mfa/.test(l.text || '')));
 });
 test('PM3. an already-applied migration whose file changed is refused, and the transaction is rolled back', async () => {
   const { pool } = migPool({ recorded: { '001_schema.sql': 'f'.repeat(64) } });
@@ -93,10 +93,17 @@ test('PM11. ORDER BY GUARD: the sort keys that are nullable columns somewhere ar
   assert.deepEqual(risky, ['bank_code', 'member', 'period', 'status', 'verified_ms']);
 });
 
-test('PM12. later migration files only ADD (CREATE TABLE / INDEX), never remove or change business data, use no SQLite-only syntax, and keep amounts and times as BIGINT', () => {
+test('PM12. later migration files only ADD (CREATE TABLE / INDEX) or make one reviewed constraint swap, never remove or change business data, use no SQLite-only syntax, and keep amounts and times as BIGINT', () => {
   for (const f of files().slice(1)) {
-    const sql = f.sql.replace(/--[^\n]*/g, '');
+    let sql = f.sql.replace(/--[^\n]*/g, '');
     assert.ok(/^\s*BEGIN;/m.test(sql) && /^\s*COMMIT;/m.test(sql), f.version + ' runs inside BEGIN/COMMIT (replaced by the runner\'s own transaction)');
+    if (f.version === '003_purchase_split_90_10.sql') {   // the ONE reviewed exception: replace the CHECK of point_purchases (the 50/50 split rule), nothing else
+      const swap = /DO \$\$[\s\S]*?DROP CONSTRAINT %I[\s\S]*?END \$\$;/, add = /ALTER TABLE point_purchases ADD CONSTRAINT point_purchases_commission_split_check\s+CHECK \(reward_commission_minor = 0 OR reward_commission_minor - edir_commission_minor IN \(0, 1\)\);/;
+      assert.ok(swap.test(sql) && add.test(sql), '003 has exactly the constraint swap'); assert.ok(/conrelid = 'point_purchases'::regclass/.test(sql), 'the DO block only looks at point_purchases');
+      sql = sql.replace(swap, '').replace(add, '');
+      assert.equal(sql.replace(/\s+/g, ' ').trim(), 'BEGIN; COMMIT;', '003 contains nothing besides the swap');
+      continue;
+    }
     for (const bad of [/\bDROP\b/i, /\bTRUNCATE\b/i, /\bDELETE\s+FROM\b/i, /\bUPDATE\s+\w+\s+SET\b/i, /\bALTER\s+TABLE\b/i, /AUTOINCREMENT|INSERT OR|PRAGMA/i, /\bINTEGER\b/i]) assert.ok(!bad.test(sql), f.version + ' contains ' + bad);
     assert.ok(/CREATE TABLE \w+/.test(sql), f.version);
   }

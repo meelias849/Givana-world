@@ -10,7 +10,7 @@ const ENGINE_SOURCES = [
   { code: 'RESERVE', label: 'Reserve reward points', engineSource: 'RESERVE', earn: 'Rewards funded by the Reserve (contributions and help-request donations)', spendable: true, transferable: false, pending: ['transfer', 'withdrawal', 'conversion', 'expiry'] }
 ];
 const CATEGORY_NOTES = {
-  PURCHASED: { earn: 'Points you bought (1 point = 1 ETB, after the commission)', pending: ['spending', 'withdrawal', 'conversion', 'expiry'] },
+  PURCHASED: { earn: 'Points you bought: 90 points for every 100 ETB paid (1 point = 1 ETB); the other 10% goes to the Edir & Badge Account', pending: ['spending', 'withdrawal', 'conversion', 'expiry'] },
   REFERRAL_BONUS: { earn: 'Qualified referrals', pending: ['spending', 'withdrawal', 'conversion', 'expiry'] },
   CAMPAIGN_BONUS: { earn: 'Sponsor challenges and campaigns', pending: ['spending', 'withdrawal', 'conversion', 'expiry'] },
   NETWORK: { earn: 'Givana\'s commission on products sold through the Sponsor Marketplace, up to three levels above the buyer', pending: ['transfer', 'spending', 'withdrawal', 'conversion', 'expiry'] },

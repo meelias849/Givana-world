@@ -1840,10 +1840,10 @@ function s17MemberHtml(){
  return `<div class="card"><h2>Your points wallet</h2>
  <p class="mu">Your Member ID: <b id="ptsno" style="letter-spacing:.08em">${esc(PT.no)}</b>. Share it so another member can send you points. Never share your password.</p>
  ${wal}
- <h3 style="margin-top:14px">Buy points</h3><p class="mu">1 point = 1 ETB. A commission set by Givana is taken from what you pay; the rest becomes points. Any part under 1 ETB that cannot buy a whole point is part of the commission.</p>
+ <h3 style="margin-top:14px">Buy points</h3><p class="mu">1 point = 1 ETB. For every 100 ETB you pay, 90 points go to your wallet and 10 ETB goes to the Edir &amp; Badge Account. Points are whole numbers: any part under 1 ETB that cannot buy a whole point stays with the Edir &amp; Badge Account.</p>
  <div class="grid"><div><label for="ptsamt">Amount to pay (ETB)</label><input id="ptsamt" inputmode="decimal" value="${esc(PT.amount)}"></div></div>
  <p><button class="btn" id="ptsquote">Show quote</button></p>
- ${q?`<p role="status">You pay <b>${esc(s17Etb(q.grossMinor))} ETB</b> \u2022 you receive <b>${esc(q.points)} points</b> \u2022 commission ${esc(s17Etb(q.commissionMinor))} ETB (${esc(q.commissionBps/100)}%).${q.enabled?"":" Point purchases are not available yet."}</p>${q.enabled?'<p><button class="btn pri" id="ptsbuy">Start purchase</button></p>':""}`:""}
+ ${q?`<p role="status">You pay <b>${esc(s17Etb(q.grossMinor))} ETB</b> \u2022 you receive <b>${esc(q.points)} points</b> \u2022 Edir &amp; Badge Account ${esc(s17Etb(q.edirCommissionMinor))} ETB.${q.enabled?"":" Point purchases are not available yet."}</p>${q.enabled?'<p><button class="btn pri" id="ptsbuy">Start purchase</button></p>':""}`:""}
  ${PT.intent?`<p role="status">Purchase <b>${esc(PT.intent.ref)}</b> is waiting for payment. Points are added only after the payment provider confirms your payment.</p>`:""}
  <h3 style="margin-top:14px">Send points</h3><p class="mu">Only purchased points can be sent. The fee is rounded up to a whole point and taken from what the other member receives. Minimum 20 points.</p>
  <div class="grid"><div><label for="ptsto">Recipient Member ID (8 digits)</label><input id="ptsto" inputmode="numeric" maxlength="8" autocomplete="off" value="${esc(PT.to)}"></div>

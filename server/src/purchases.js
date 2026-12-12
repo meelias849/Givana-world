@@ -1,10 +1,10 @@
 'use strict';
-// Point purchases (S11 rebuild, owner decisions 14-15 Nov 2026). A member starts an INTENT on the server; points are credited ONLY when a backend-verified
-// payment event arrives for that intent (webhook / provider API), never from the browser. 1 point = 1 ETB.
-// Money: the buyer's payment is booked in full (EXTERNAL -> ...). The buyer receives whole points equal to the non-commission amount; that amount is a
-// LIABILITY (OBLIG_PURCHASED, Reward Account group, never income). The COMMISSION (Super Admin versioned POINT_COMMISSION rule) is split 50% Reward Account /
-// 50% Edir & Badge Account, an odd minor unit going to the Reward Account. Nothing from a purchase is booked to Standard. A sub-1-ETB remainder that cannot
-// buy a whole point is part of the commission (development decision, flagged for owner confirmation).
+// Point purchases (S11 rebuild, owner decisions 14-15 Nov 2026; allocation replaced by the 90/10 decision of December 2026). A member starts an INTENT on the
+// server; points are credited ONLY when a backend-verified payment event arrives for that intent (webhook / provider API), never from the browser. 1 point = 1 ETB.
+// Money: the buyer's payment is booked in full (EXTERNAL -> ...). 90% becomes whole purchased points: that amount is a LIABILITY (OBLIG_PURCHASED, Reward Account
+// group, never income). The other 10% (the COMMISSION) goes 100% to the Edir & Badge Account. Nothing from a purchase is booked to Standard or to the Reward
+// Account. A sub-1-ETB remainder that cannot buy a whole point stays with the Edir & Badge share (deterministic: points are rounded down to whole ETB).
+// The earlier 50% Reward / 50% Edir split is CANCELLED. Rows written under it are kept as they are (history); new rows have reward_commission_minor = 0.
 // Three things stay apart: the BANK account where cash lands (Collection), the LEDGER accounts (commission income vs liability), and the purchase record.
 // Everything here is OFF until a Super Admin enables it, and production also needs the PURCHASED_POINTS release gate.
 const crypto = require('node:crypto');
@@ -30,19 +30,24 @@ CREATE TABLE IF NOT EXISTS point_purchases (
   UNIQUE (member, idem_key), UNIQUE (provider, provider_ref),
   CHECK (liability_minor = points * 100), CHECK (liability_minor + commission_minor = gross_minor),
   CHECK (reward_commission_minor + edir_commission_minor = commission_minor),
-  CHECK (reward_commission_minor - edir_commission_minor IN (0, 1))
+  CHECK (reward_commission_minor = 0 OR reward_commission_minor - edir_commission_minor IN (0, 1))   -- 0 under the 90/10 decision; the 0/1 difference only describes rows written under the cancelled 50/50 split
 );
 CREATE INDEX IF NOT EXISTS ix_purchases_member ON point_purchases(member, status);
 CREATE TRIGGER IF NOT EXISTS purchases_no_delete BEFORE DELETE ON point_purchases BEGIN SELECT RAISE(ABORT,'point purchases are never deleted'); END;
 `;
 const CATEGORY = 'PURCHASED', ACCOUNT = 'OBLIG_PURCHASED';
 const DEFAULTS = { enabled: false };
-const REWARD_ACC = 'PURCHASE_COMMISSION_REWARD', EDIR_ACC = 'PURCHASE_COMMISSION_EDIR';
+const REWARD_ACC = 'PURCHASE_COMMISSION_REWARD', EDIR_ACC = 'PURCHASE_COMMISSION_EDIR', COMMISSION_BPS = 1000;   // REWARD_ACC is only read for the history of the cancelled 50/50 split
 
 async function attachPurchases(engine, wallet) {
   const { db, get, all, run, tx, err, clock, audit, authorize, post } = engine;
   // The pre-S11 table kept a single fee for Standard. It never held real money (the feature has been off), so an empty one is rebuilt; a used one is refused.
   const oldT = db.dialect === 'postgres' ? null : await get("SELECT sql FROM sqlite_master WHERE type='table' AND name='point_purchases'");
+  const legacyCheck = !!oldT && !oldT.sql.includes('fee_bps') && /reward_commission_minor - edir_commission_minor IN \(0, 1\)\s*\)/.test(oldT.sql) && !/reward_commission_minor = 0 OR/.test(oldT.sql);
+  if (legacyCheck) {      // development databases only (production runs on PostgreSQL, migration 003): an empty table is rebuilt with the 90/10 constraint, a used one is refused
+    if ((await get('SELECT COUNT(*) c FROM point_purchases')).c > 0) throw err('MIGRATION_REQUIRED', 'point_purchases holds rows with the old 50/50 constraint; an explicit, approved migration is needed');
+    db.exec('DROP TRIGGER IF EXISTS purchases_no_delete'); db.exec('DROP TABLE point_purchases');
+  }
   if (oldT && oldT.sql.includes('fee_bps')) {
     if ((await get('SELECT COUNT(*) c FROM point_purchases')).c > 0) throw err('MIGRATION_REQUIRED', 'point_purchases holds rows in the pre-S11 layout; an explicit, approved migration is needed');
     db.exec('DROP TRIGGER IF EXISTS purchases_no_delete'); db.exec('DROP TABLE point_purchases');
@@ -66,16 +71,17 @@ async function attachPurchases(engine, wallet) {
       await audit(actor, 'PURCHASE_CONFIG_CHANGED', null, { old, now }); return now;
     });
   }
-  const commissionRule = async () => { const r = await engine.foundation.activeRule('POINT_COMMISSION'); if (!r) throw err('NO_COMMISSION_RULE', 'no approved point commission rule'); return r; };
-  const settings = async actor => { authorize(actor, 'ADMIN'); const r = await commissionRule(); return { enabled: await cfg('enabled'), commissionBps: r.params.commission_bps, ruleVersion: r.version, rewardShareBps: r.params.reward_share_bps, edirBadgeShareBps: r.params.edir_badge_share_bps }; };
+  // The approved allocation is exactly 90% points / 10% Edir & Badge. A rule with any other rate is refused here too, so an old rule row can never change the split.
+  const commissionRule = async () => { const r = await engine.foundation.activeRule('POINT_COMMISSION'); if (!r) throw err('NO_COMMISSION_RULE', 'no approved point commission rule'); if (r.params.commission_bps !== COMMISSION_BPS) throw err('COMMISSION_RULE_NOT_90_10', 'the active point commission rule is not the approved 10%; a Super Admin must approve a rule with commission_bps 1000'); return r; };
+  const settings = async actor => { authorize(actor, 'ADMIN'); const r = await commissionRule(); return { enabled: await cfg('enabled'), commissionBps: r.params.commission_bps, ruleVersion: r.version, rewardShareBps: 0, edirBadgeShareBps: 10000, pointsShareBps: 10000 - COMMISSION_BPS }; };
 
-  // ---- pricing: whole points only. Points = non-commission amount, rounded down to whole ETB; everything else is commission, split 50/50 (odd unit to Reward). ----
+  // ---- pricing: whole points only. Points = 90% of the payment, rounded down to whole ETB; everything else is the commission and goes 100% to Edir & Badge. ----
   function price(grossMinor, bps) {
     if (!Number.isSafeInteger(grossMinor) || grossMinor <= 0) throw err('BAD_AMOUNT', 'amount must be a positive amount of ETB');
     const points = Math.floor(M.mulDivFloor(grossMinor, 10000 - bps, 10000) / 100);
     if (points < 1) throw err('BAD_AMOUNT', 'amount is too small to buy at least 1 point after the commission');
-    const liabilityMinor = points * 100, commissionMinor = grossMinor - liabilityMinor, edirMinor = Math.floor(commissionMinor / 2);
-    return { grossMinor, commissionBps: bps, points, liabilityMinor, commissionMinor, rewardCommissionMinor: commissionMinor - edirMinor, edirCommissionMinor: edirMinor };
+    const liabilityMinor = points * 100, commissionMinor = grossMinor - liabilityMinor;
+    return { grossMinor, commissionBps: bps, points, liabilityMinor, commissionMinor, rewardCommissionMinor: 0, edirCommissionMinor: commissionMinor };
   }
   async function quote(amount) { const r = await commissionRule(), p = price(M.toMinor(amount), r.params.commission_bps); return { ...p, ruleVersion: r.version, enabled: await cfg('enabled') }; }
 
@@ -97,7 +103,7 @@ async function attachPurchases(engine, wallet) {
       return view(await get('SELECT * FROM point_purchases WHERE id=?', Number(r.lastInsertRowid)), false);
     });
   }
-  const view = (r, duplicate) => ({ id: r.id, ref: r.ref, status: r.status, amount: M.fmt(r.gross_minor), grossMinor: r.gross_minor, commissionPercent: r.commission_bps / 100, points: r.points, commission: M.fmt(r.commission_minor), ...(duplicate ? { duplicate: true } : {}) });
+  const view = (r, duplicate) => ({ id: r.id, ref: r.ref, status: r.status, amount: M.fmt(r.gross_minor), grossMinor: r.gross_minor, commissionPercent: r.commission_bps / 100, points: r.points, commission: M.fmt(r.commission_minor), edirBadge: M.fmt(r.edir_commission_minor), edirBadgeMinor: r.edir_commission_minor, ...(duplicate ? { duplicate: true } : {}) });
 
   // ---- verified payment (called ONLY from the signature-checked webhook / sandbox route) ----
   const reject = async (e, reason) => {
@@ -118,12 +124,12 @@ async function attachPurchases(engine, wallet) {
       if (p.status !== 'PENDING') return await reject(e, 'INTENT_ALREADY_PAID');
       if (e.amountMinor !== p.gross_minor) return await reject(e, 'AMOUNT_MISMATCH');
       const ts = clock(), period = M.periodOf(ts);
-      await post('purchase:' + p.id, 'POINT_PURCHASE', [{ account: 'EXTERNAL', amount: -p.gross_minor }, { account: REWARD_ACC, amount: p.reward_commission_minor }, { account: EDIR_ACC, amount: p.edir_commission_minor }, { account: ACCOUNT, amount: p.liability_minor }],
-        { member: p.member, period, ts, meta: { provider: e.provider, ref: e.providerRef, intent: p.ref, commissionBps: p.commission_bps, ruleVersion: p.rule_version } });
+      await post('purchase:' + p.id, 'POINT_PURCHASE', [{ account: 'EXTERNAL', amount: -p.gross_minor }, ...(p.reward_commission_minor ? [{ account: REWARD_ACC, amount: p.reward_commission_minor }] : []), { account: EDIR_ACC, amount: p.edir_commission_minor }, { account: ACCOUNT, amount: p.liability_minor }],
+        { member: p.member, period, ts, meta: { provider: e.provider, ref: e.providerRef, intent: p.ref, commissionBps: p.commission_bps, ruleVersion: p.rule_version, pointsMinor: p.liability_minor, edirBadgeMinor: p.edir_commission_minor } });
       const w = await wallet.credit({ member: p.member, category: CATEGORY, amount: p.points, type: 'POINT_PURCHASE', ref: p.ref, idemKey: 'purchase:' + p.id });
       await run("UPDATE point_purchases SET status='VERIFIED', verified_ms=?, provider=?, provider_ref=?, wallet_entry_id=? WHERE id=? AND status='PENDING'", ts, e.provider, e.providerRef, w.entryId, p.id);
       await audit(SYS, 'POINTS_PURCHASED', p.ref, { member: p.member, points: p.points, gross: p.gross_minor });
-      return { credited: true, purchaseId: p.id, points: p.points, commissionMinor: p.commission_minor };
+      return { credited: true, purchaseId: p.id, points: p.points, commissionMinor: p.commission_minor, edirBadgeMinor: p.edir_commission_minor };
     });
   }
 
@@ -145,7 +151,8 @@ async function attachPurchases(engine, wallet) {
     chk('OBLIG_PURCHASED is not negative', (await engine.balance(ACCOUNT)) >= 0);
     const sums = await get("SELECT COALESCE(SUM(reward_commission_minor),0) r, COALESCE(SUM(edir_commission_minor),0) e FROM point_purchases WHERE status='VERIFIED'");
     chk('Purchase commission accounts equal the commissions of verified purchases', (await engine.balance(REWARD_ACC)) === sums.r && (await engine.balance(EDIR_ACC)) === sums.e, sums);
-    chk('Every verified purchase split its commission 50/50 (an odd unit to the Reward Account)', (await get("SELECT COUNT(*) c FROM point_purchases WHERE status='VERIFIED' AND reward_commission_minor - edir_commission_minor NOT IN (0,1)")).c === 0);
+    chk('Every verified purchase gave 90% as points and the whole commission to Edir & Badge (rows from the cancelled 50/50 split are kept as history)', (await get("SELECT COUNT(*) c FROM point_purchases WHERE status='VERIFIED' AND (reward_commission_minor + edir_commission_minor <> commission_minor OR (reward_commission_minor <> 0 AND reward_commission_minor - edir_commission_minor NOT IN (0,1)))")).c === 0);
+    chk('Purchases made at 10% give exactly the whole-ETB share of 90% as points', (await get("SELECT COUNT(*) c FROM point_purchases WHERE status='VERIFIED' AND commission_bps=1000 AND reward_commission_minor=0 AND points <> (gross_minor * 9000 / 10000) / 100")).c === 0);
     chk('Point purchases never post to Standard', (await get("SELECT COUNT(*) c FROM ledger WHERE type='POINT_PURCHASE' AND account='STANDARD'")).c === 0);
     chk('No negative purchased-point balances', (await get('SELECT COUNT(*) c FROM (SELECT member FROM wallet_ledger WHERE category=? GROUP BY member HAVING SUM(amount)<0) neg', CATEGORY)).c === 0);
   };
