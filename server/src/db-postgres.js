@@ -69,7 +69,7 @@ function translate(sql, idTables) {
 const isDdl = sql => /^\s*(CREATE\s+(TABLE|INDEX|UNIQUE\s+INDEX|TRIGGER)|DROP\s+(TRIGGER|TABLE)\s+IF\s+EXISTS|PRAGMA)\b/i.test(sql);
 
 // pool: anything with the node-postgres Pool interface: connect() -> client{query,release}, query(). Injected so the adapter can be tested without a server.
-async function openPostgres({ pool, connectionString, schema, serialize = true, schemaFile = path.join(__dirname, '..', 'db', 'postgres', '001_schema.sql'), requireTables } = {}) {
+async function openPostgres({ pool, connectionString, schema, serialize = true, schemaFile = null, requireTables } = {}) {
   if (!pool) {
     let pg; try { pg = require('pg'); } catch (e) { throw new Error("The 'pg' package is not installed. Run: npm install pg   (PostgreSQL is only used when DATABASE_URL is set)"); }
     const num = v => { const n = Number(v); if (!Number.isFinite(n) || (Number.isInteger(n) && !Number.isSafeInteger(n))) throw new Error('database integer is outside the safe range: ' + v); return n; };
@@ -123,9 +123,11 @@ async function openPostgres({ pool, connectionString, schema, serialize = true, 
   };
   async function assertSchema() {
     const have = new Set((await pool.query("SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()")).rows.map(r => String(r.table_name).toLowerCase()));
-    const need = requireTables || (fs.existsSync(schemaFile) ? [...fs.readFileSync(schemaFile, 'utf8').matchAll(/^CREATE TABLE (?:IF NOT EXISTS )?("?)([A-Za-z_][A-Za-z0-9_]*)\1/gmi)].map(m => m[2].toLowerCase()) : []);
+    // every table of every migration file (001, 002, ...) must exist before the application starts; a file that was not applied is a start-up error, not a runtime surprise
+    const dir = path.join(__dirname, '..', 'db', 'postgres'), sql = schemaFile ? (fs.existsSync(schemaFile) ? fs.readFileSync(schemaFile, 'utf8') : '') : fs.readdirSync(dir).filter(f => /^\d{3}_.+\.sql$/.test(f)).sort().map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
+    const need = requireTables || [...sql.matchAll(/^CREATE TABLE (?:IF NOT EXISTS )?("?)([A-Za-z_][A-Za-z0-9_]*)\1/gmi)].map(m => m[2].toLowerCase());
     const missing = need.filter(t => !have.has(t));
-    if (missing.length) throw new Error(`The PostgreSQL database is missing ${missing.length} table(s) (${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ', ...' : ''}). Apply db/postgres/001_schema.sql first: node tools/pg-apply-schema.js`);
+    if (missing.length) throw new Error(`The PostgreSQL database is missing ${missing.length} table(s) (${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ', ...' : ''}). Apply the files in db/postgres/ first: node tools/pg-apply-schema.js`);
     return need.length;
   }
   const tableCount = await assertSchema();

@@ -13,7 +13,8 @@ async function main() {
     const mailer = makeMailer() || undefined;
   console.log('mail:', mailer ? 'Resend configured' : 'not configured');
   const { server, engine, accounts } = await assemble({ env: ENV, dbPath: dbc.path, databaseUrl: dbc.url, secret: SECRET, storageDir: process.env.GIVANA_STORAGE_DIR, dataKey: process.env.GIVANA_DATA_KEY,
-    publicUrl: process.env.GIVANA_PUBLIC_URL, origin: process.env.GIVANA_CORS_ORIGIN, mailer });
+    publicUrl: process.env.GIVANA_PUBLIC_URL, origin: process.env.GIVANA_CORS_ORIGIN, mailer,
+    mfaKey: process.env.GIVANA_MFA_KEY, mfaEnforce: process.env.GIVANA_MFA_ENFORCE === '1' });
   server.listen(+process.env.PORT || 8787, () => console.log('givana-finance listening', ENV));
   // One-time bootstrap of the first Super Admin. Runs only when both variables are set; refuses if a Super Admin already exists. Remove the variables after the first successful start.
   if (process.env.GIVANA_BOOTSTRAP_EMAIL && process.env.GIVANA_BOOTSTRAP_PASSWORD) {

@@ -495,7 +495,7 @@ function nav(){const items=[["home","▦","nav.dashboard"],["wallet","◔","nav.
  $("side").querySelectorAll("button").forEach(b=>b.onclick=()=>{const k=b.dataset.t;if(k==="out"){S.session=null;save();tab="home";co=null}else if(k==="theme"){const r=document.documentElement;r.dataset.theme=r.dataset.theme==="light"?"dark":"light"}else{tab=k;if(k==="impact"){hm.view="landing";hmSetHash()}}render()});
  const lg=$("lang");if(lg)lg.onchange=e=>{S.lang=e.target.value;save();render()}}
 function render(){applyLang();tickStreams();nav();
- $("demo").innerHTML=`<b>DEMO MODE.</b> Sign-in, roles, payments and points are simulated in this browser and can be edited by anyone with access to it. A production server enforces every permission, payment and balance. Money allocation, the A–F pool, the Participation Reserve and point redemptions are simulated here until the Givana finance server is connected (Admin console).`;
+ $("demo").innerHTML=pubSrv()?`<b>Live server sign-in.</b> Sign-in and points on this page run on the Givana server. Sections that are still being connected may show sample content.`:`<b>DEMO MODE.</b> Sign-in, roles, payments and points are simulated in this browser and can be edited by anyone with access to it. A production server enforces every permission, payment and balance. Money allocation, the A–F pool, the Participation Reserve and point redemptions are simulated here until the Givana finance server is connected (Admin console).`;
  ({home,wallet,campaigns,market,impact,help,sponsors,admin,pay,network,profile,store:storePage,live,watch,blog:blogPage,benefits:benefitsPage})[tab]();if(tab==="admin"){finPanel();blogAdmin();bnAdmin()}if(tab!=="blog"){if(/^#\/blog/.test(location.hash)){try{history.replaceState(null,"",location.pathname+location.search)}catch(e){}}if(document.title!==BTITLE0)document.title=BTITLE0}if(tab!=="benefits"&&/^#\/benefits/.test(location.hash)){try{history.replaceState(null,"",location.pathname+location.search)}catch(e){}}window.scrollTo(0,0)}
 // ---- demo authentication
 async function hashPw(pw,salt){try{const d=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(salt+":"+pw));return[...new Uint8Array(d)].map(x=>x.toString(16).padStart(2,"0")).join("")}catch(e){let h=5381;for(const ch of salt+pw)h=((h<<5)+h+ch.charCodeAt(0))>>>0;return"w"+h}}
@@ -526,7 +526,7 @@ function landing(){
  else form=!rec?`<form id="cf1" novalidate><label for="ce">${t("join.email")}</label><input id="ce" type="email"><p id="aerr" class="err" role="alert"></p><button class="pri">Send recovery code</button></form>`:`<form id="cf2" novalidate><p class="mu">DEMO: your recovery code is <b>${rec.code}</b> (in production it is emailed).</p><label for="cc">Recovery code</label><input id="cc" maxlength="6"><label for="cp">New password</label><input id="cp" type="password" autocomplete="new-password"><p id="aerr" class="err" role="alert"></p><button class="pri">Set new password</button></form>`;
  $("app").innerHTML=`<section class="hero"><h1>${t("home.title")}</h1><p>${t("home.sub")}</p><div class="flow"><span>${t("flow.give")}</span>→<span>${t("flow.participate")}</span>→<span>${t("flow.earn")}</span>→<span>${t("flow.rewards")}</span>→<b>${t("flow.impact")}</b></div></section>
  <div class="card"><h2 style="margin-bottom:12px">${t("join.title")}</h2><div role="tablist" class="chips" style="margin-bottom:8px">${tabs}</div>${form}</div>
- <div class="card"><h3>Demo accounts</h3><p class="mu">Password for all: <b>Demo-1234</b>. These exist only for trying each role.</p><div class="chips">${["member","sponsor","platinum","partner","admin","super","edir","honor","finance"].map(k=>`<button data-demo="${k}@demo.givana">${k}</button>`).join("")}</div></div>`;
+ ${DEMO_ON?`<div class="card" id="demoaccts"><h3>DEMO accounts — not real data</h3><p class="mu">Password for all: <b>Demo-1234</b>. These exist only for trying each role; nothing here is a real member, balance or payment.</p><div class="chips">${["member","sponsor","platinum","partner","admin","super","edir","honor","finance"].map(k=>`<button data-demo="${k}@demo.givana">${k}</button>`).join("")}</div></div>`:""}`;
  const E=m=>{const e=$("aerr");if(e)e.textContent=m||""};
  document.querySelectorAll("[data-am]").forEach(b=>b.onclick=()=>{authMode=b.dataset.am;rec=null;render()});
  document.querySelectorAll("[data-demo]").forEach(b=>b.onclick=()=>{authMode="login";render();$("le").value=b.dataset.demo;$("lp").value="Demo-1234";$("lp").focus()});
@@ -545,6 +545,15 @@ function roleHome(r){const u=U();let body="";
  $("app").innerHTML=`<div class="top"><div><div class="mu">${t("dash.welcome")}</div><h1>${esc(u.name)}</h1><span class="pill">${ROLE_LABEL[r]}</span></div></div><div class="card">${body}</div>`;
  document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>{tab=b.dataset.go;render()})}
 function home(){if(!S.session)return landing();return role()==="MEMBER"?dash():roleHome(role())}
+/* ===== Public site home: the real server account replaces the browser-only Join form ===== */
+function pubMount(){
+ if(!pubHome()||!$("app"))return;
+ const j=$("app").querySelector(".hero + .card");if(j)j.remove();   /* browser-only Join form: it would only create a fake account in this browser */
+ acctPanel();
+ if(AC.session&&FIN.token&&AC.session.role==="MEMBER")ptsPanel();   /* the wallet is a member screen; staff see the account card (and two-step setup) only */
+}
+{const _l7=landing;landing=function(){_l7();pubMount()}}
+/* ===== end public home ===== */
 // ---- campaigns: proof + manual review (replaces the 5-second wait)
 function campaigns(){if(guard())return;const today=new Date().toISOString().slice(0,10),mine=S.proofs.filter(p=>p.email===S.session);
  $("app").innerHTML=`<div class="card"><h2>Campaigns</h2><p class="mu">Bonus points are granted only after a reviewer approves your proof, once per task. This is manual review: submit a public link or your handle. Never share a password.</p></div>`+
@@ -644,7 +653,12 @@ function admin(){if(guard())return;const r=S.rules,o=opsCounts(),ym=ymOf(Date.no
  const rs=$("rbs");if(rs&&can("system:settings")){rs.onclick=()=>{const n={};RROLES.forEach(x=>n[x]=[]);document.querySelectorAll("[data-rb]").forEach(c=>{const[x,p]=c.dataset.rb.split("|");if(c.checked&&x!=="SUPER_ADMIN"&&p!=="system:settings")n[x].push(p)});delete n.SUPER_ADMIN;S.rbac=n;audit("RBAC_UPDATED","role permissions");save();render();toast("Role access saved.")};$("rbr").onclick=()=>{S.rbac=null;audit("RBAC_RESET","defaults");save();render();toast("Reset to defaults.")}}}
 
 // ---- Givana finance server (authoritative ledger). The browser never decides money; it only shows what the server returns.
-const FIN={url:store.get("givana.fin.url",""),token:""};
+/* Public site (givanaworld.com): real server by default, demo accounts hidden. Anywhere else (file, localhost) or with ?demo the demo accounts stay, clearly marked. */
+const PUBLIC_HOST=/(^|\.)givanaworld\.com$/i.test(location.hostname||""),PUBLIC_SERVER="https://givana.app.aletcloud.com";
+const DEMO_ON=!PUBLIC_HOST||/[?&]demo(=|&|$)/.test(location.search||"");
+const pubSrv=()=>PUBLIC_HOST&&!DEMO_ON&&!S.session;   /* public site, nobody in the browser-only demo: the real server account is the way in */
+const pubHome=()=>tab==="home"&&pubSrv();
+const FIN={url:store.get("givana.fin.url","")||(PUBLIC_HOST?PUBLIC_SERVER:""),token:""};
 const etb=m=>(m<0?"-":"")+(Math.abs(m)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 async function finGet(p){const r=await fetch(FIN.url.replace(/\/$/,"")+p,{headers:{authorization:"Bearer "+FIN.token}});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||("HTTP "+r.status));return j}
 function finPanel(){if(!can("audit:read"))return;const d=document.createElement("div");d.className="card";d.id="finpanel";$("app").appendChild(d);
@@ -1854,9 +1868,9 @@ async function s17Send(password){
   PT.msg=`Sent ${r.points} points to Member ID ${r.recipientMemberNo}. They received ${r.receivedPoints}; the fee was ${r.feePoints}.${r.duplicate?" (This request had already been processed.)":""}`;PT.ok=true;PT.key=null;PT.pts="";PT.tq=null;PT.look=null;
  }catch(e){PT.msg=s17Err(e);PT.ok=false}finally{PT.sending=false}}
 async function ptsPanel(){
- if(!FIN.url||!FIN.token||!$("app")||tab!=="wallet")return;
+ if(!FIN.url||!FIN.token||!$("app")||(tab!=="wallet"&&!(typeof pubHome==="function"&&pubHome())))return;
  let d;try{d=await s17Load()}catch(e){return}
- if(tab!=="wallet")return;Object.assign(PT,d);
+ if((tab!=="wallet"&&!(typeof pubHome==="function"&&pubHome())))return;Object.assign(PT,d);
  let box=$("ptsbox");if(!box){box=document.createElement("div");box.id="ptsbox";$("app").appendChild(box)}
  box.innerHTML=s17MemberHtml();
  const redo=async f=>{s17Read();await f();ptsPanel()};
@@ -1925,19 +1939,28 @@ function s18NetHtml(d){
 {const _n2=network;network=function(){_n2();netPanel()}}
 /* ===== end S18 ===== */
 /* ===== S19: server account (register, verify email, sign in, reset password, sign out). The password is sent once to the server and is never kept in this page; the session token lives in memory only. ===== */
-const AC={mode:"signin",msg:"",ok:true,busy:false,email:"",session:null};
-const s19Err=e=>({INVALID_CREDENTIALS:"Email or password is wrong.",TOO_MANY_ATTEMPTS:"Too many attempts. Please wait a few minutes or reset your password.",EMAIL_NOT_VERIFIED:"Please verify your email address first.",ACCOUNT_DISABLED:"This account is disabled. Please contact support.",BAD_EMAIL:"Enter a valid email address.",INVALID_TOKEN:"That code is invalid or has expired. Request a new one.",RATE_LIMITED:"Too many requests. Please wait a moment.",UNAUTHENTICATED:"Your session has ended. Please sign in again."})[e.code]||s17Err(e);
+const AC={mode:"signin",msg:"",ok:true,busy:false,email:"",session:null,mfaToken:"",setup:null,recovery:null};
+const s19Err=e=>({INVALID_CREDENTIALS:"Email or password is wrong.",TOO_MANY_ATTEMPTS:"Too many attempts. Please wait a few minutes or reset your password.",EMAIL_NOT_VERIFIED:"Please verify your email address first.",ACCOUNT_DISABLED:"This account is disabled. Please contact support.",BAD_EMAIL:"Enter a valid email address.",INVALID_TOKEN:"That code is invalid or has expired. Request a new one.",RATE_LIMITED:"Too many requests. Please wait a moment.",UNAUTHENTICATED:"Your session has ended. Please sign in again.",MFA_INVALID:"That code is wrong or has already been used. Wait for the next code and try again.",MFA_CHALLENGE_INVALID:"That took too long. Sign in with your password again.",MFA_SETUP_REQUIRED:"Set up two-step sign-in first (see Server account above).",MFA_ALREADY_ENABLED:"Two-step sign-in is already on for this account.",PASSWORD_INVALID:"The password is wrong.",MFA_NOT_CONFIGURED:"Two-step sign-in is not available on this server."})[e.code]||s17Err(e);
 function s19Url(u){u=String(u||"").trim().replace(/\/$/,"");if(!/^https?:\/\/[^\s/]+/.test(u))throw Object.assign(new Error("Enter the server address, for example https://api.givana.example"),{code:"BAD_URL"});FIN.url=u;store.set("givana.fin.url",u);return u}
 async function s19Do(f){if(AC.busy)return false;AC.busy=true;try{await f();return true}catch(e){AC.msg=s19Err(e);AC.ok=false;if(e.code==="EMAIL_NOT_VERIFIED")AC.mode="verify";return false}finally{AC.busy=false}}
 const s19Said=(m,mode)=>{AC.msg=m;AC.ok=true;if(mode)AC.mode=mode};
 const s19Same=(a,b)=>{if(a!==b)throw Object.assign(new Error("The two passwords are not the same."),{code:"MISMATCH"})};
 const s19Post=(p,body)=>bnApi(p,{method:"POST",body});
-const s19Login=(url,email,password)=>s19Do(async()=>{s19Url(url);AC.email=String(email||"").trim();const r=await s19Post("/auth/login",{email:AC.email,password});FIN.token=r.token;AC.session={role:r.role,member:r.member,expiresMs:r.expiresMs};AC.msg="";AC.ok=true});
+/* Two-step sign-in: staff accounts (Admin, Super Admin) are asked for a code after the password, and until it is set up the server lets them do nothing but set it up. */
+async function s19Finish(r){FIN.token=r.token;AC.session={role:r.role,member:r.member,expiresMs:r.expiresMs};AC.mfaToken="";AC.msg="";AC.ok=true;
+ if(r.usedRecoveryCode){AC.msg="You signed in with a recovery code ("+r.recoveryCodesLeft+" left). Make new ones when you can.";}
+ if(r.role==="ADMIN"||r.role==="SUPER_ADMIN"){try{const st=await bnApi("/auth/mfa/status");if(st&&st.required&&!st.enabled){AC.session.needsSetup=true;AC.msg="Your role must use two-step sign-in. Set it up now; the staff screens stay locked until it is on."}}catch(e){}}}
+const s19Login=(url,email,password)=>s19Do(async()=>{s19Url(url);AC.email=String(email||"").trim();const r=await s19Post("/auth/login",{email:AC.email,password});
+ if(r.mfaRequired){AC.mfaToken=r.mfaToken;AC.mode="mfa";AC.msg="Enter the 6-digit code from your authenticator app, or one of your recovery codes.";AC.ok=true;return}
+ await s19Finish(r)});
+const s19Mfa=code=>s19Do(async()=>{try{await s19Finish(await s19Post("/auth/login/mfa",{mfaToken:AC.mfaToken,code:String(code||"").trim()}))}catch(e){if(e.code==="MFA_CHALLENGE_INVALID"){AC.mfaToken="";AC.mode="signin"}throw e}});
+const s19SetupStart=pw=>s19Do(async()=>{const r=await s19Post("/auth/mfa/setup",{password:pw});AC.setup={secret:r.secret,uri:r.otpauthUri};AC.msg="";AC.ok=true});
+const s19SetupEnable=code=>s19Do(async()=>{const r=await s19Post("/auth/mfa/enable",{code:String(code||"").trim()});AC.recovery=r.recoveryCodes;AC.setup=null;AC.msg="";AC.ok=true});
 const s19Register=(url,email,password,again,referralCode)=>s19Do(async()=>{s19Url(url);s19Same(password,again);AC.email=String(email||"").trim();await s19Post("/auth/register",{email:AC.email,password,referralCode:String(referralCode||"").trim()||undefined});s19Said("If this email address can be registered, a verification code has been sent to it. Enter the code below.","verify")});
 const s19Verify=(url,token)=>s19Do(async()=>{s19Url(url);await s19Post("/auth/verify-email",{token:String(token||"").trim()});s19Said("Your email address is verified. You can sign in now.","signin")});
 const s19Forgot=(url,email)=>s19Do(async()=>{s19Url(url);AC.email=String(email||"").trim();await s19Post("/auth/forgot-password",{email:AC.email});s19Said("If an account exists for this email address, a reset code has been sent to it. Enter the code and a new password below.","reset")});
 const s19Reset=(url,token,password,again)=>s19Do(async()=>{s19Url(url);s19Same(password,again);await s19Post("/auth/reset-password",{token:String(token||"").trim(),newPassword:password});s19Said("Your password is changed and every other device was signed out. Sign in with the new password.","signin")});
-const s19Logout=()=>s19Do(async()=>{try{await s19Post("/auth/logout",{})}finally{FIN.token="";AC.session=null}s19Said("You are signed out.","signin")});
+const s19Logout=()=>s19Do(async()=>{try{await s19Post("/auth/logout",{})}finally{FIN.token="";AC.session=null;AC.mfaToken="";AC.setup=null;AC.recovery=null}s19Said("You are signed out.","signin")});
 function s19Html(){
  const u=`<div><label for="acurl">Server address</label><input id="acurl" value="${esc(FIN.url)}" placeholder="https://api.givana.example" autocomplete="url"></div>`;
  const em=`<div><label for="acemail">Email address</label><input id="acemail" type="email" autocomplete="username" value="${esc(AC.email)}"></div>`;
@@ -1945,23 +1968,33 @@ function s19Html(){
  const tok=l=>`<div><label for="actok">${l}</label><input id="actok" autocomplete="one-time-code" inputmode="text"></div>`;
  const link=(m,l)=>`<button class="btn" type="button" data-acmode="${m}">${l}</button>`;
  const msg=`<p id="acmsg" role="${AC.ok?"status":"alert"}">${esc(AC.msg)}</p>`, dis=AC.busy?" disabled":"";
+ const grp=x=>String(x||"").replace(/(.{4})/g,"$1 ").trim();
+ if(AC.session&&AC.session.needsSetup){
+  const out=`<p><button class="btn" id="aclogout" type="button"${dis}>Sign out</button></p>`;
+  if(AC.recovery)return `<div class="card"><h2>Two-step sign-in is on</h2><p><b>Save these recovery codes now.</b> They are shown only this once. Each works one time if you lose your phone. Keep them somewhere safe, not on this phone.</p><pre id="acrec" style="font-size:1.1em;line-height:1.7;user-select:all">${AC.recovery.map(esc).join("\n")}</pre><p><button class="btn pri" id="acrecdone" type="button">I have saved them</button></p>${msg}</div>`;
+  if(AC.setup)return `<div class="card"><h2>Set up two-step sign-in</h2><ol><li>Open an authenticator app on your phone (for example Google Authenticator, Microsoft Authenticator or Authy).</li><li>Choose <i>Enter a setup key</i> and type this key (spaces do not matter). Account: <b>${esc(AC.email)}</b>.</li></ol><p><code id="acsecret" style="font-size:1.2em;user-select:all">${esc(grp(AC.setup.secret))}</code></p><p class="mu">On a phone you can also <a href="${esc(AC.setup.uri)}">open it in your authenticator app</a>.</p><div class="grid"><div><label for="acsetcode">6-digit code now shown in the app</label><input id="acsetcode" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></div></div><p><button class="btn pri" id="acsetenable" type="button"${dis}>Turn on</button></p>${out}${msg}</div>`;
+  return `<div class="card"><h2>Two-step sign-in is required</h2><p>Your role (<b>${esc(AC.session.role)}</b>) must sign in with a code from an authenticator app as well as the password. Until it is set up, the staff screens are locked.</p><div class="grid">${pw("acsetpw","Your password (to confirm it is you)","current-password")}</div><p><button class="btn pri" id="acsetgo" type="button"${dis}>Start setup</button></p>${out}${msg}</div>`}
  if(AC.session)return `<div class="card"><h2>Server account</h2><p>Signed in as <b>${esc(AC.session.role)}</b>. Your session is kept in this page's memory only and ends when you close or reload it.</p><p><button class="btn" id="aclogout" type="button"${dis}>Sign out</button></p>${msg}</div>`;
  const form={
   signin:`<h3>Sign in</h3><div class="grid">${u}${em}${pw("acpw","Password","current-password")}</div><p><button class="btn pri" id="acgo" type="button"${dis}>Sign in</button></p><p>${link("register","Create an account")} ${link("forgot","Forgot password")} ${link("verify","I have a verification code")}</p>`,
   register:`<h3>Create an account</h3><div class="grid">${u}${em}${pw("acpw","Password (at least 10 characters, not only digits)","new-password")}${pw("acpw2","Repeat the password","new-password")}<div><label for="acref">Referral code (optional)</label><input id="acref" autocomplete="off"></div></div><p><button class="btn pri" id="acgo" type="button"${dis}>Create account</button></p><p>${link("signin","I already have an account")}</p>`,
   verify:`<h3>Verify your email address</h3><div class="grid">${u}${tok("Verification code from the email")}</div><p><button class="btn pri" id="acgo" type="button"${dis}>Verify</button></p><p>${link("signin","Back to sign in")}</p>`,
   forgot:`<h3>Reset your password</h3><div class="grid">${u}${em}</div><p><button class="btn pri" id="acgo" type="button"${dis}>Send a reset code</button></p><p>${link("reset","I have a reset code")} ${link("signin","Back to sign in")}</p>`,
+  mfa:`<h3>Two-step sign-in</h3><div class="grid">${tok("Code from your authenticator app (or a recovery code)")}</div><p><button class="btn pri" id="acgo" type="button"${dis}>Continue</button></p><p>${link("signin","Back to sign in")}</p>`,
   reset:`<h3>Choose a new password</h3><div class="grid">${u}${tok("Reset code from the email")}${pw("acpw","New password (at least 10 characters, not only digits)","new-password")}${pw("acpw2","Repeat the new password","new-password")}</div><p><button class="btn pri" id="acgo" type="button"${dis}>Change password</button></p><p>${link("signin","Back to sign in")}</p>`
  }[AC.mode]||"";
  return `<div class="card"><h2>Server account</h2><p class="mu">Sign in to see your real points, Member ID and transfers from the Givana server. Your password is sent to the server once and is not stored in this page.</p>${form}${msg}</div>`}
 function s19Wire(box,after){
- const v=id=>($(id)||{}).value||"",clear=()=>["acpw","acpw2"].forEach(i=>{if($(i))$(i).value=""});
+ const v=id=>($(id)||{}).value||"",clear=()=>["acpw","acpw2","acsetpw","actok","acsetcode"].forEach(i=>{if($(i))$(i).value=""});
  const run=async f=>{const ok=await f();clear();after(ok)};
  box.querySelectorAll("[data-acmode]").forEach(b=>b.onclick=()=>{AC.mode=b.dataset.acmode;AC.msg="";AC.ok=true;if($("acemail"))AC.email=v("acemail");after(true)});
  if($("aclogout"))$("aclogout").onclick=()=>run(()=>s19Logout());
- if($("acgo"))$("acgo").onclick=()=>run(()=>({signin:()=>s19Login(v("acurl"),v("acemail"),v("acpw")),register:()=>s19Register(v("acurl"),v("acemail"),v("acpw"),v("acpw2"),v("acref")),verify:()=>s19Verify(v("acurl"),v("actok")),forgot:()=>s19Forgot(v("acurl"),v("acemail")),reset:()=>s19Reset(v("acurl"),v("actok"),v("acpw"),v("acpw2"))})[AC.mode]())}
+ if($("acsetgo"))$("acsetgo").onclick=()=>run(()=>s19SetupStart(v("acsetpw")));
+ if($("acsetenable"))$("acsetenable").onclick=()=>run(()=>s19SetupEnable(v("acsetcode")));
+ if($("acrecdone"))$("acrecdone").onclick=()=>run(async()=>{AC.recovery=null;AC.setup=null;if(AC.session)AC.session.needsSetup=false;AC.msg="Two-step sign-in is on. You can use the staff screens now.";AC.ok=true;return true});
+ if($("acgo"))$("acgo").onclick=()=>run(()=>({signin:()=>s19Login(v("acurl"),v("acemail"),v("acpw")),register:()=>s19Register(v("acurl"),v("acemail"),v("acpw"),v("acpw2"),v("acref")),verify:()=>s19Verify(v("acurl"),v("actok")),forgot:()=>s19Forgot(v("acurl"),v("acemail")),mfa:()=>s19Mfa(v("actok")),reset:()=>s19Reset(v("acurl"),v("actok"),v("acpw"),v("acpw2"))})[AC.mode]())}
 function acctPanel(){
- if(!["wallet","network","admin"].includes(tab)||!$("app"))return;
+ if((!["wallet","network","admin"].includes(tab)&&!(typeof pubHome==="function"&&pubHome()))||!$("app"))return;
  let box=$("acctbox");if(!box){box=document.createElement("div");box.id="acctbox";$("app").appendChild(box)}
  box.innerHTML=s19Html();
  s19Wire(box,()=>{if(AC.session||!FIN.token){["ptsbox","bankbox","netbox"].forEach(i=>{const x=$(i);if(x)x.remove()})}render()})}

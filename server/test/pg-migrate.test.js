@@ -18,15 +18,18 @@ function migPool({ existingTables = 0, recorded = {} } = {}) {
 }
 test('PM1. migrations apply once inside ONE transaction with the lock, are recorded with their checksum, and the file\'s own BEGIN/COMMIT are not sent', async () => {
   const { pool, rec } = migPool(); const r = await applyMigrations({ pool, schema: 'givana_x' });
-  assert.deepEqual(r.applied, ['001_schema.sql']); assert.equal(rec['001_schema.sql'], files()[0].checksum);
+  assert.deepEqual(r.applied, ['001_schema.sql', '002_mfa.sql']); assert.equal(rec['001_schema.sql'], files()[0].checksum); assert.equal(rec['002_mfa.sql'], files()[1].checksum);
   const texts = pool.log.filter(l => l.text).map(l => l.text);
   assert.equal(texts[0], 'BEGIN'); assert.match(texts[1], /pg_advisory_xact_lock/); assert.ok(texts.includes('CREATE SCHEMA IF NOT EXISTS givana_x')); assert.equal(texts[texts.length - 1], 'COMMIT');
-  assert.equal(texts.filter(t => t === 'BEGIN').length, 1); assert.equal(texts.filter(t => t === 'COMMIT').length, 1);
+  assert.equal(texts.filter(t => t === 'BEGIN').length, 1); assert.equal(texts.filter(t => t === 'COMMIT').length, 1);   // still ONE transaction for both files
   const sent = texts.find(t => /CREATE TABLE config/.test(t)); assert.ok(sent && !/^\s*BEGIN;/m.test(sent) && !/^\s*COMMIT;/m.test(sent)); assert.equal(pool.open, 0);
 });
 test('PM2. a second run changes nothing (repeat safety)', async () => {
-  const { pool, rec } = migPool({ recorded: { '001_schema.sql': files()[0].checksum } }); const r = await applyMigrations({ pool });
-  assert.deepEqual(r, { applied: [], skipped: ['001_schema.sql'] }); assert.ok(!pool.log.some(l => /CREATE TABLE config/.test(l.text || ''))); assert.equal(Object.keys(rec).length, 1);
+  const { pool, rec } = migPool({ recorded: { '001_schema.sql': files()[0].checksum, '002_mfa.sql': files()[1].checksum } }); const r = await applyMigrations({ pool });
+  assert.deepEqual(r, { applied: [], skipped: ['001_schema.sql', '002_mfa.sql'] }); assert.ok(!pool.log.some(l => /CREATE TABLE config|CREATE TABLE user_mfa/.test(l.text || ''))); assert.equal(Object.keys(rec).length, 2);
+  // a database that was set up before two-step sign-in existed gets ONLY the new file, and 001 is not touched
+  const old = migPool({ recorded: { '001_schema.sql': files()[0].checksum } }); const r2 = await applyMigrations({ pool: old.pool });
+  assert.deepEqual(r2, { applied: ['002_mfa.sql'], skipped: ['001_schema.sql'] }); assert.ok(!old.pool.log.some(l => /CREATE TABLE config/.test(l.text || ''))); assert.ok(old.pool.log.some(l => /CREATE TABLE user_mfa/.test(l.text || '')));
 });
 test('PM3. an already-applied migration whose file changed is refused, and the transaction is rolled back', async () => {
   const { pool } = migPool({ recorded: { '001_schema.sql': 'f'.repeat(64) } });
@@ -46,14 +49,14 @@ test('PM6. a new numbered migration file is picked up after the applied ones, in
   const { pool, rec } = migPool({ recorded: { '001_a.sql': sha('CREATE TABLE a (x BIGINT);') } }); const r = await applyMigrations({ pool, dir });
   assert.deepEqual(r, { applied: ['002_b.sql'], skipped: ['001_a.sql'] }); assert.ok(rec['002_b.sql']); assert.equal(body('BEGIN;\nX;\nCOMMIT;\n').trim(), 'X;');
 });
-test('PM7. DRIFT GUARD: db/postgres/001_schema.sql contains exactly the tables, indexes and triggers the application creates (regenerate with tools/gen-postgres-schema.js)', async () => {
+test('PM7. DRIFT GUARD: the db/postgres/*.sql files together contain exactly the tables, indexes and triggers the application creates (regenerate with tools/gen-postgres-schema.js)', async () => {
   const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'drift-')), 'drift.db');   // a file path keeps this test on SQLite even in PostgreSQL mode: it reads SQLite's own catalogue (sqlite_master)
   const a = await assemble({ env: 'sandbox', secret: 's', scryptN: 1024, dbPath: tmp }); assert.equal(a.engine.db.dialect, undefined, 'the drift guard must run on SQLite'); const rows = await a.engine.all("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND type IN ('table','index','trigger')");
-  const sql = fs.readFileSync(path.join(__dirname, '..', 'db', 'postgres', '001_schema.sql'), 'utf8');
+  const sql = files().map(f => f.sql).join('\n');   // every migration file together: 001 is frozen once applied, later files add to it
   const inFile = (re) => new Set([...sql.matchAll(re)].map(m => m[1].toLowerCase()));
   const tables = inFile(/^CREATE TABLE (?:IF NOT EXISTS )?([A-Za-z_][A-Za-z0-9_]*)/gm), idx = inFile(/^CREATE (?:UNIQUE )?INDEX (?:IF NOT EXISTS )?([A-Za-z_][A-Za-z0-9_]*)/gm), trg = inFile(/^CREATE TRIGGER ([A-Za-z_][A-Za-z0-9_]*)/gm);
   const want = t => new Set(rows.filter(r => r.type === t).map(r => r.name.toLowerCase())), diff = (x, y) => [...x].filter(v => !y.has(v));
-  for (const [kind, w, h] of [['table', want('table'), tables], ['index', want('index'), idx], ['trigger', want('trigger'), trg]]) { assert.deepEqual(diff(w, h), [], `${kind}s missing from 001_schema.sql`); assert.deepEqual(diff(h, w).filter(n => !/_no_truncate$/.test(n)), [], `${kind}s in 001_schema.sql that the application does not create`); }
+  for (const [kind, w, h] of [['table', want('table'), tables], ['index', want('index'), idx], ['trigger', want('trigger'), trg]]) { assert.deepEqual(diff(w, h), [], `${kind}s missing from the migration files`); assert.deepEqual(diff(h, w).filter(n => !/_no_truncate$/.test(n)), [], `${kind}s in the migration files that the application does not create`); }
   assert.ok(tables.size >= 80);
 });
 test('PM8. the PostgreSQL schema has no SQLite-only syntax and keeps minor units as BIGINT', () => {
@@ -88,4 +91,13 @@ test('PM11. ORDER BY GUARD: the sort keys that are nullable columns somewhere ar
   // Reviewed 28 Nov: bank_code (bank_recon_lines: always set by bank reconciliation), member (members: primary key), period (periods / giving_allocations: always set), status (referrals: NOT NULL),
   // verified_ms (payments: NOT NULL; the nullable ones are other tables). No sort over real data has NULL keys, so NULL placement cannot change any result.
   assert.deepEqual(risky, ['bank_code', 'member', 'period', 'status', 'verified_ms']);
+});
+
+test('PM12. later migration files only ADD (CREATE TABLE / INDEX), never remove or change business data, use no SQLite-only syntax, and keep amounts and times as BIGINT', () => {
+  for (const f of files().slice(1)) {
+    const sql = f.sql.replace(/--[^\n]*/g, '');
+    assert.ok(/^\s*BEGIN;/m.test(sql) && /^\s*COMMIT;/m.test(sql), f.version + ' runs inside BEGIN/COMMIT (replaced by the runner\'s own transaction)');
+    for (const bad of [/\bDROP\b/i, /\bTRUNCATE\b/i, /\bDELETE\s+FROM\b/i, /\bUPDATE\s+\w+\s+SET\b/i, /\bALTER\s+TABLE\b/i, /AUTOINCREMENT|INSERT OR|PRAGMA/i, /\bINTEGER\b/i]) assert.ok(!bad.test(sql), f.version + ' contains ' + bad);
+    assert.ok(/CREATE TABLE \w+/.test(sql), f.version);
+  }
 });

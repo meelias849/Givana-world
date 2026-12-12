@@ -118,3 +118,10 @@ test('PG15. /ready answers 200 when the database answers and 503 (with no detail
 test('PG16. the static PostgreSQL scan finds no construct that can never work on PostgreSQL (tools/pg-readiness.js)', () => {
   const r = require('node:child_process').spawnSync(process.execPath, [require('node:path').join(__dirname, '..', 'tools', 'pg-readiness.js')], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stdout + r.stderr);
 });
+
+test('PG-mfa. start-up checks the tables of EVERY migration file, so an unapplied 002_mfa.sql stops the server at start instead of breaking sign-in later', async () => {
+  const fs = require('node:fs'), path = require('node:path'), all = ['config', 'users', 'sessions', 'user_mfa'];   // fakePool answers "has table" only for the names given
+  await assert.rejects(() => openPostgres({ pool: fakePool({ tables: ['config', 'users', 'sessions'] }) }), /user_mfa|missing \d+ table/);
+  const ok = await openPostgres({ pool: fakePool({ tables: [...fs.readdirSync(path.join(__dirname, '..', 'db', 'postgres')).filter(f => /\.sql$/.test(f)).flatMap(f => [...fs.readFileSync(path.join(__dirname, '..', 'db', 'postgres', f), 'utf8').matchAll(/^CREATE TABLE (\w+)/gm)].map(m => m[1]))] }) });
+  assert.ok(ok.tableCount >= 81); assert.ok(all.length);
+});

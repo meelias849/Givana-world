@@ -4,7 +4,7 @@ const { createEngine } = require('../src/engine'), { attachBenefits } = require(
 const { attachWallet } = require('../src/wallet'), { attachPurchases } = require('../src/purchases'), { buildServer } = require('../src/app'), { signToken } = require('../src/auth');
 const PW = 'correct horse 7';
 async function boot({ env = 'sandbox', adapters = {}, mailer } = {}) {
-  const e = await createEngine({ env }); const b = await attachBenefits(e, env === 'production' ? { vault: { seal: x => x, open: x => x } } : {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true, mailer }), w = attachWallet(e), pu = await attachPurchases(e, w);
+  const e = await createEngine({ env }); const b = await attachBenefits(e, env === 'production' ? { vault: { seal: x => x, open: x => x } } : {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true, mailer, mfaKey: 'test-mfa-key' }), w = attachWallet(e), pu = await attachPurchases(e, w);
   const srv = buildServer({ engine: e, benefits: b, accounts: a, purchases: pu, wallet: w, secret: 'sec', env, adapters }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
   const base = 'http://127.0.0.1:' + srv.address().port;
   const call = async (m, p, body, tok, headers = {}) => { const x = await fetch(base + p, { method: m, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined }); return { status: x.status, j: await x.json().catch(() => ({})) }; };

@@ -5,6 +5,7 @@
 const crypto = require('node:crypto');
 const { promisify } = require('node:util');
 const scrypt = promisify(crypto.scrypt);
+const MFA = require('./mfa');
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -37,6 +38,14 @@ CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT NOT NULL UNIQUE,
   created_ms INTEGER NOT NULL, expires_ms INTEGER NOT NULL, revoked_ms INTEGER
 );
+CREATE TABLE IF NOT EXISTS user_mfa (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id),
+  secret_enc TEXT NOT NULL,
+  enabled_ms INTEGER,
+  last_step INTEGER NOT NULL DEFAULT 0,
+  recovery_json TEXT NOT NULL DEFAULT '[]',
+  created_ms INTEGER NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_email_tokens_user ON email_tokens(user_id, kind);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE TRIGGER IF NOT EXISTS mn_no_update BEFORE UPDATE ON member_numbers BEGIN SELECT RAISE(ABORT,'member numbers never change'); END;
@@ -44,15 +53,19 @@ CREATE TRIGGER IF NOT EXISTS mn_no_delete BEFORE DELETE ON member_numbers BEGIN 
 `;
 
 const STAFF_ROLES = new Set(['ADMIN', 'FINANCE', 'EDIR_OFFICER', 'HONOR_REVIEWER', 'SPONSOR', 'CHARITY_PARTNER']);   // SUPER_ADMIN is created only by the bootstrap tool
-const LIMITS = { maxFailed: 5, lockMs: 15 * 60e3, verifyTtlMs: 24 * 3600e3, resetTtlMs: 3600e3, sessionTtlMs: 12 * 3600e3 };
+const LIMITS = { maxFailed: 5, lockMs: 15 * 60e3, verifyTtlMs: 24 * 3600e3, resetTtlMs: 3600e3, sessionTtlMs: 12 * 3600e3, mfaChallengeMs: 5 * 60e3 };
 const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const newToken = () => crypto.randomBytes(32).toString('base64url');
 const isUnique = e => e && (e.code === '23505' || /unique/i.test(String(e.message)));
 
 function attachAccounts(engine, benefits, opts = {}) {
   const { db, get, all, run, tx, err, clock, audit } = engine;
-  const { mailer = null, pepper = process.env.GIVANA_PW_PEPPER || '', randomInt = n => crypto.randomInt(0, n), exposeTokens = false, scryptN = 32768 } = opts;
+  const { mailer = null, pepper = process.env.GIVANA_PW_PEPPER || '', randomInt = n => crypto.randomInt(0, n), exposeTokens = false, scryptN = 32768,
+    mfaKey = null, mfaEnforce = false, mfaRoles = ['ADMIN', 'SUPER_ADMIN'], mfaIssuer = 'Givana' } = opts;
   if (engine.env === 'production' && !mailer) throw err('MAILER_REQUIRED', 'a mailer is required in production (verification and reset emails)');
+  if (engine.env === 'production' && !mfaKey) throw err('MFA_KEY_REQUIRED', 'a key for the two-step sign-in secrets is required in production (GIVANA_MFA_KEY, or GIVANA_DATA_KEY)');
+  if (mfaEnforce && !mfaKey) throw err('MFA_KEY_REQUIRED', 'two-step sign-in cannot be enforced without a key');
+  const MFA_ROLES = new Set(mfaRoles), ENFORCE = !!mfaEnforce || engine.env === 'production';   // production always enforces; it cannot be switched off
   db.exec(SCHEMA);
   const SYS = { role: 'SYSTEM', id: 'auth' };
 
@@ -182,6 +195,13 @@ function attachAccounts(engine, benefits, opts = {}) {
     if (!(await checkPassword(pw, u.pw_hash))) { await failedAttempt(u); throw err('INVALID_CREDENTIALS', 'email or password is wrong'); }
     if (u.status !== 'ACTIVE') throw err('ACCOUNT_DISABLED', 'account is disabled');
     if (!u.email_verified_ms) throw err('EMAIL_NOT_VERIFIED', 'verify your email address first');
+    if (mfaKey && MFA_ROLES.has(u.role) && await get('SELECT 1 x FROM user_mfa WHERE user_id=? AND enabled_ms IS NOT NULL', u.id)) {
+      const exp = clock() + LIMITS.mfaChallengeMs;   // the password was right: no session yet, only a short-lived proof to use on the second step
+      return { mfaRequired: true, mfaToken: MFA.signChallenge(u.id, exp, mfaKey), expiresMs: exp };
+    }
+    return await startSession(u);
+  }
+  async function startSession(u) {
     const token = newToken(), exp = clock() + LIMITS.sessionTtlMs;
     await tx(async () => {
       await run('UPDATE users SET failed_logins=0, locked_until_ms=NULL WHERE id=?', u.id);
@@ -192,9 +212,11 @@ function attachAccounts(engine, benefits, opts = {}) {
   }
   async function sessionActor(token) {
     if (!token) return null;
-    const s = await get('SELECT s.expires_ms, s.revoked_ms, u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?', sha(token));
+    const s = await get('SELECT s.expires_ms, s.revoked_ms, u.*, m.enabled_ms AS mfa_enabled_ms FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN user_mfa m ON m.user_id=u.id WHERE s.token_hash=?', sha(token));
     if (!s || s.revoked_ms || s.expires_ms <= clock() || s.status !== 'ACTIVE') return null;
-    return actorOf(s);
+    const a = actorOf(s);
+    if (ENFORCE && MFA_ROLES.has(s.role) && !s.mfa_enabled_ms) a.needsMfa = true;   // signed in with a password only: the server lets this session do nothing but set up two-step sign-in
+    return a;
   }
   async function logout(token) { await run('UPDATE sessions SET revoked_ms=? WHERE token_hash=? AND revoked_ms IS NULL', clock(), sha(token || '')); return { status: 'LOGGED_OUT' }; }
 
@@ -226,6 +248,105 @@ function attachAccounts(engine, benefits, opts = {}) {
     return true;
   }
 
+  // ---------- two-step sign-in (authenticator app + one-time recovery codes) ----------
+  const userIdOf = actor => { if (!actor) throw err('UNAUTHENTICATED'); const n = Number(String(actor.id).replace(/^u/, '')); if (!Number.isInteger(n) || actor.id === undefined) throw err('FORBIDDEN'); return n; };
+  function mfaAvailable(actor) {
+    if (!mfaKey) throw err('MFA_NOT_CONFIGURED', 'two-step sign-in is not configured on this server');
+    if (!actor || !MFA_ROLES.has(actor.role)) throw err('FORBIDDEN', 'two-step sign-in is for staff accounts');
+  }
+  const mfaRow = id => get('SELECT * FROM user_mfa WHERE user_id=?', id);
+  async function mfaStatus(actor) {
+    if (!actor) throw err('UNAUTHENTICATED');
+    const eligible = MFA_ROLES.has(actor.role), row = eligible && mfaKey ? await mfaRow(userIdOf(actor)) : null, on = !!(row && row.enabled_ms);
+    return { eligible, required: eligible && ENFORCE, enabled: on, pendingSetup: !!(row && !row.enabled_ms), recoveryCodesLeft: on ? JSON.parse(row.recovery_json).length : 0 };
+  }
+  async function mfaSetup(actor, { password } = {}) {
+    mfaAvailable(actor); const id = userIdOf(actor); await confirmPassword(actor, password);
+    const u = await get('SELECT email FROM users WHERE id=?', id);
+    return await tx(async () => {
+      const row = await mfaRow(id); if (row && row.enabled_ms) throw err('MFA_ALREADY_ENABLED', 'two-step sign-in is already on; a Super Admin must reset it first');
+      const secret = MFA.newSecret();
+      await run('DELETE FROM user_mfa WHERE user_id=? AND enabled_ms IS NULL', id);
+      await run('INSERT INTO user_mfa(user_id,secret_enc,created_ms) VALUES (?,?,?)', id, MFA.encrypt(secret, mfaKey, 'mfa:' + id), clock());
+      await audit(actor, 'MFA_SETUP_STARTED', String(id));
+      return { secret, otpauthUri: MFA.otpauthUri(mfaIssuer, u.email, secret), issuer: mfaIssuer, account: u.email };
+    });
+  }
+  async function makeRecoveryCodes(id) {
+    const codes = MFA.newRecoveryCodes(8, randomInt);
+    await run('UPDATE user_mfa SET recovery_json=? WHERE user_id=?', JSON.stringify(codes.map(MFA.hashRecovery)), id);
+    return codes;
+  }
+  async function mfaEnable(actor, { code } = {}) {
+    mfaAvailable(actor); const id = userIdOf(actor);
+    return await tx(async () => {
+      const row = await mfaRow(id);
+      if (!row) throw err('MFA_NOT_STARTED', 'start the setup first');
+      if (row.enabled_ms) throw err('MFA_ALREADY_ENABLED', 'two-step sign-in is already on');
+      const step = MFA.verifyTotp(Buffer.from(MFA.base32Decode(MFA.decrypt(row.secret_enc, mfaKey, 'mfa:' + id))), code, clock());
+      if (step === null) throw err('MFA_INVALID', 'the code is wrong or expired; check the time on your phone');
+      await run('UPDATE user_mfa SET enabled_ms=?, last_step=? WHERE user_id=?', clock(), step, id);
+      const recoveryCodes = await makeRecoveryCodes(id);
+      await audit(actor, 'MFA_ENABLED', String(id));
+      return { enabled: true, recoveryCodes };   // shown this once; only their hashes are kept
+    });
+  }
+  // Accepts an authenticator code or a recovery code. Each is single-use. Returns null when neither matches.
+  async function checkSecondFactor(u, row, code) {
+    const key = Buffer.from(MFA.base32Decode(MFA.decrypt(row.secret_enc, mfaKey, 'mfa:' + u.id)));
+    const step = MFA.verifyTotp(key, code, clock(), { minStep: row.last_step });
+    if (step !== null) {
+      const r = await run('UPDATE user_mfa SET last_step=? WHERE user_id=? AND last_step<?', step, u.id, step);   // a code works once, even if two requests race
+      return r.changes === 1 ? { kind: 'totp' } : null;
+    }
+    const norm = MFA.normalizeRecovery(code);
+    if (norm.length === 10) {
+      const h = MFA.hashRecovery(norm), list = JSON.parse(row.recovery_json), i = list.indexOf(h);
+      if (i >= 0) {
+        const left = list.filter((_, k) => k !== i);
+        const r = await run('UPDATE user_mfa SET recovery_json=? WHERE user_id=? AND recovery_json=?', JSON.stringify(left), u.id, row.recovery_json);
+        return r.changes === 1 ? { kind: 'recovery', recoveryCodesLeft: left.length } : null;
+      }
+    }
+    return null;
+  }
+  async function loginMfa({ mfaToken, code } = {}) {
+    if (!mfaKey) throw err('MFA_NOT_CONFIGURED', 'two-step sign-in is not configured on this server');
+    const c = MFA.verifyChallenge(mfaToken, clock(), mfaKey); if (!c) throw err('MFA_CHALLENGE_INVALID', 'sign in with your password again');
+    const u = await get('SELECT * FROM users WHERE id=?', c.userId);
+    const row = u && await get('SELECT * FROM user_mfa WHERE user_id=? AND enabled_ms IS NOT NULL', u.id);
+    if (!u || !row || u.status !== 'ACTIVE' || !u.email_verified_ms) throw err('MFA_CHALLENGE_INVALID', 'sign in with your password again');
+    if (isLocked(u)) throw err('TOO_MANY_ATTEMPTS', 'account temporarily locked; try again later');
+    const ok = await checkSecondFactor(u, row, code);
+    if (!ok) { await failedAttempt(u); throw err('MFA_INVALID', 'the code is wrong or has already been used'); }   // shares the 5-attempt lockout with passwords
+    if (ok.kind === 'recovery') await audit(SYS, 'MFA_RECOVERY_CODE_USED', String(u.id), { left: ok.recoveryCodesLeft });
+    const s = await startSession(u);
+    return ok.kind === 'recovery' ? { ...s, usedRecoveryCode: true, recoveryCodesLeft: ok.recoveryCodesLeft } : s;
+  }
+  async function mfaNewRecoveryCodes(actor, { password, code } = {}) {
+    mfaAvailable(actor); const id = userIdOf(actor); await confirmPassword(actor, password);
+    return await tx(async () => {
+      const row = await mfaRow(id); if (!row || !row.enabled_ms) throw err('MFA_NOT_STARTED', 'two-step sign-in is not on');
+      const step = MFA.verifyTotp(Buffer.from(MFA.base32Decode(MFA.decrypt(row.secret_enc, mfaKey, 'mfa:' + id))), code, clock(), { minStep: row.last_step });
+      if (step === null) throw err('MFA_INVALID', 'enter a current code from your authenticator app');
+      await run('UPDATE user_mfa SET last_step=? WHERE user_id=?', step, id);
+      const recoveryCodes = await makeRecoveryCodes(id); await audit(actor, 'MFA_RECOVERY_CODES_RENEWED', String(id));
+      return { recoveryCodes };
+    });
+  }
+  // A Super Admin clears another staff member's two-step sign-in (lost phone and no recovery codes). That person signs in with the password only and must set it up again.
+  async function resetMfa({ email } = {}, actor) {
+    engine.authorize(actor, 'SUPER_ADMIN');
+    const e = String(email || '').trim().toLowerCase(), u = await get('SELECT * FROM users WHERE email=?', e); if (!u) throw err('NOT_FOUND', 'no such account');
+    if (actor && String(actor.id) === 'u' + u.id) throw err('SELF_RESET', 'ask another Super Admin, or use the server tool');
+    return await tx(async () => { const r = await run('DELETE FROM user_mfa WHERE user_id=?', u.id); await run('UPDATE sessions SET revoked_ms=? WHERE user_id=? AND revoked_ms IS NULL', clock(), u.id); await audit(actor, 'MFA_RESET', String(u.id)); return { status: 'MFA_RESET', hadMfa: r.changes > 0 }; });
+  }
+  // For the person who runs the server (tools/reset-mfa.js), like bootstrapSuperAdmin: no API route calls this.
+  async function operatorResetMfa(email) {
+    const u = await get('SELECT * FROM users WHERE email=?', String(email || '').trim().toLowerCase()); if (!u) throw err('NOT_FOUND', 'no such account');
+    return await tx(async () => { const r = await run('DELETE FROM user_mfa WHERE user_id=?', u.id); await run('UPDATE sessions SET revoked_ms=? WHERE user_id=? AND revoked_ms IS NULL', clock(), u.id); await audit(SYS, 'MFA_RESET_BY_OPERATOR', String(u.id)); return { hadMfa: r.changes > 0 }; });
+  }
+
   // ---------- staff accounts (Super Admin only; Super Admin itself comes from the bootstrap tool) ----------
   async function createStaff({ email, password, role }, actor) {
     engine.authorize(actor, 'SUPER_ADMIN');
@@ -245,7 +366,8 @@ function attachAccounts(engine, benefits, opts = {}) {
       await audit(SYS, 'SUPER_ADMIN_BOOTSTRAPPED', String(id)); return { userId: id };
     });
   }
-  return { register, verifyEmail, login, logout, sessionActor, forgotPassword, resetPassword, confirmPassword, createStaff, bootstrapSuperAdmin,
+  return { register, verifyEmail, login, loginMfa, logout, sessionActor, forgotPassword, resetPassword, confirmPassword, createStaff, bootstrapSuperAdmin,
+    mfaStatus, mfaSetup, mfaEnable, mfaNewRecoveryCodes, resetMfa, operatorResetMfa,
     assignMemberNo, memberNoOf, myMemberNo, lookupMemberNo, backfillMemberNos, LIMITS };
 }
 module.exports = { attachAccounts, SCHEMA };

@@ -31,7 +31,8 @@ async function assemble(o) {
   const giving = attachGiving(engine, { hashKey: o.dataKey });   // inert until a SUPER_ADMIN enables giving_rule_enabled
 
   // Accounts: email + password, verification, sessions, Member ID. Production requires a real mailer (set up your email provider and pass it here).
-    const accounts = attachAccounts(engine, benefits, { exposeTokens: ENV === 'sandbox' && !o.mailer, mailer: o.mailer, scryptN: o.scryptN });
+    const accounts = attachAccounts(engine, benefits, { exposeTokens: ENV === 'sandbox' && !o.mailer, mailer: o.mailer, scryptN: o.scryptN,
+    mfaKey: o.mfaKey || o.dataKey || (ENV === 'production' ? null : o.secret), mfaEnforce: !!o.mfaEnforce });   // two-step sign-in for Admin and Super Admin; production always enforces it (key: GIVANA_MFA_KEY, else GIVANA_DATA_KEY)
   const wallet = attachWallet(engine);
   const beneficiaries = await attachBeneficiaries(engine);   // per-beneficiary restricted donation ledgers
   const withdrawals = await attachWithdrawals(engine, { storageDir: o.storageDir });   // withdrawal workflow; no real transfers are ever made by the software

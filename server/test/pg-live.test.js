@@ -24,8 +24,8 @@ test.after(async () => { if (!URL_) return; for (const s of schemas) { try { awa
 
 T('L1. migrations on a clean schema create every table; a repeat run changes nothing', async () => {
   const schema = `givana_l_${process.pid}_mig`; schemas.push(schema);
-  const r1 = await applyMigrations({ pool, schema }); assert.deepEqual(r1.applied, ['001_schema.sql']);
-  const r2 = await applyMigrations({ pool, schema }); assert.deepEqual(r2, { applied: [], skipped: ['001_schema.sql'] });
+  const r1 = await applyMigrations({ pool, schema }); assert.deepEqual(r1.applied, ['001_schema.sql', '002_mfa.sql']);
+  const r2 = await applyMigrations({ pool, schema }); assert.deepEqual(r2, { applied: [], skipped: ['001_schema.sql', '002_mfa.sql'] });
   const c = await pool.query('SELECT COUNT(*)::int n FROM information_schema.tables WHERE table_schema=$1', [schema]); assert.ok(c.rows[0].n >= 80);
 });
 T('L2. the adapter: ids, ignore-on-conflict, null-safe compare, BIGINT/SUM/COUNT come back as numbers', async () => {

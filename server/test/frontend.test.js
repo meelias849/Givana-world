@@ -12,14 +12,14 @@ const BNAPI = HTML.slice(HTML.indexOf('async function bnApi('), HTML.indexOf('co
 const S17 = between('/* ===== S17:', '/* ===== end S17 ===== */').replace(/\{const _w2=wallet;[^\n]*\n/, '').replace(/\{const _a2=admin;[^\n]*\n/, '') + '\n' + between('/* ===== S18:', '/* ===== end S18 ===== */').replace(/\{const _n2=network;[^\n]*\n/, '') + '\n' + between('/* ===== S19:', '/* ===== end S19 ===== */').replace(/^\{const _[a-z0-9]+=(wallet|network|admin);.*$/gm, '') + '\n' + between('/* ===== S20:', '/* ===== end S20 ===== */').replace(/^\{const _[a-z0-9]+=(wallet|network|admin);.*$/gm, '') + '\n' + between('/* ===== S21:', '/* ===== end S21 ===== */').replace(/^\{const _[a-z0-9]+=(wallet|network|admin);.*$/gm, '');
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-async function boot() {
+async function boot(acc = {}) {
   const mails = [];
   let t = Date.UTC(2026, 0, 10, 9); const e = await createEngine({ clock: () => t });
-  const b = await attachBenefits(e, {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true, mailer: async m => { mails.push(m); } }), w = attachWallet(e), pu = await attachPurchases(e, w), tr = await attachTransfers(e, w, a), br = await attachBankRecon(e); const rf = await attachReferrals(e, w, {}); const mk = await attachMarketplace(e, w); const uw = await attachUnifiedWallet(e, w); const shop = await attachShop(e);
+  const b = await attachBenefits(e, {}), a = attachAccounts(e, b, { scryptN: 1024, exposeTokens: true, mailer: async m => { mails.push(m); }, ...acc }), w = attachWallet(e), pu = await attachPurchases(e, w), tr = await attachTransfers(e, w, a), br = await attachBankRecon(e); const rf = await attachReferrals(e, w, {}); const mk = await attachMarketplace(e, w); const uw = await attachUnifiedWallet(e, w); const shop = await attachShop(e);
   const srv = buildServer({ engine: e, benefits: b, accounts: a, purchases: pu, transfers: tr, marketplace: mk, unified: uw, shop, referrals: rf, bankRecon: br, wallet: w, secret: 'sec', env: 'sandbox', adapters: {} }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
   const url = 'http://127.0.0.1:' + srv.address().port;
   const signup = async email => { const x = await a.register({ email, password: PW }); await a.verifyEmail(x.devToken); const l = await a.login({ email, password: PW }); return { token: l.token, id: (await e.get('SELECT member FROM users WHERE email=?', email)).member }; };
-  const screen = (token, extra = {}) => { const ctx = { FIN: { url, token }, esc, fetch, crypto: require('crypto').webcrypto, Date, Number, String, encodeURIComponent, $: () => null, document: {}, tab: 'wallet', store: { set() {}, get() { return ''; } }, render() {}, ...extra }; vm.createContext(ctx); vm.runInContext(BNAPI + '\n' + S17 + '\nthis.PT=PT;this.BK=BK;this.s17Err=s17Err;this.s18NetHtml=s18NetHtml;this.AC=AC;this.s19Html=s19Html;this.s19Err=s19Err;this.s19Login=s19Login;this.s19Register=s19Register;this.s19Verify=s19Verify;this.s19Forgot=s19Forgot;this.s19Reset=s19Reset;this.s19Logout=s19Logout;this.s20Html=s20Html;this.SH=SH;this.s21Load=s21Load;this.s21Html=s21Html;this.s21Redeem=s21Redeem;this.s17Fee=s17Fee;', ctx); return ctx; };
+  const screen = (token, extra = {}) => { const ctx = { FIN: { url, token }, esc, fetch, crypto: require('crypto').webcrypto, Date, Number, String, encodeURIComponent, $: () => null, document: {}, tab: 'wallet', store: { set() {}, get() { return ''; } }, render() {}, ...extra }; vm.createContext(ctx); vm.runInContext(BNAPI + '\n' + S17 + '\nthis.PT=PT;this.BK=BK;this.s17Err=s17Err;this.s18NetHtml=s18NetHtml;this.AC=AC;this.s19Html=s19Html;this.s19Err=s19Err;this.s19Login=s19Login;this.s19Register=s19Register;this.s19Verify=s19Verify;this.s19Forgot=s19Forgot;this.s19Reset=s19Reset;this.s19Logout=s19Logout;this.s19Mfa=s19Mfa;this.s19SetupStart=s19SetupStart;this.s19SetupEnable=s19SetupEnable;this.s20Html=s20Html;this.SH=SH;this.s21Load=s21Load;this.s21Html=s21Html;this.s21Redeem=s21Redeem;this.s17Fee=s17Fee;', ctx); return ctx; };
   return { mails, e, a, pu, tr, br, mk, srv, url, signup, screen, adv: ms => { t += ms; }, now: () => t, F: e.foundation };
 }
 const fund = async (e, pu, member, amount, n) => { const i = await pu.createIntent({ member, amount, idemKey: 'fund-' + n + '-0000' }); await pu.ingest({ provider: 'SANDBOX', providerRef: 'fp' + n, status: 'SUCCEEDED', currency: 'ETB', amountMinor: i.grossMinor, intentRef: i.ref, sandbox: true }); };
@@ -202,4 +202,64 @@ test('F12. shop screens escape everything, and the shop routes are for members o
     const h = S.s21Html(); assert.equal(/<img|<script|<s>|<u>|<q>|<i>|<em>|<a>/.test(h), false, h.slice(0, 300));
     for (const [m, p] of [['GET', '/me/products'], ['GET', '/me/redemptions'], ['POST', '/me/redeem']]) { const r = await fetch(url + p, { method: m, headers: { authorization: 'Bearer ' + require('../src/auth').signToken({ role: 'ADMIN', sub: 'adm1' }, 'sec'), 'content-type': 'application/json' }, body: m === 'POST' ? '{}' : undefined }); assert.equal(r.status, 403, m + ' ' + p); }
   } finally { srv.close(); }
+});
+
+test('F-pub. the public site defaults to the real server and hides demo accounts; other hosts and ?demo keep them, clearly marked', () => {
+  const src = between('const PUBLIC_HOST=', '\nconst etb=');   // the shipped lines, including the real FIN definition
+  const run = (hostname, search, saved) => JSON.parse(JSON.stringify(vm.runInNewContext(src + '({PUBLIC_HOST,DEMO_ON,url:FIN.url})', { location: { hostname, search }, store: { get: (k, d) => saved || d } })));
+  const SRV = 'https://givana.app.aletcloud.com';
+  assert.deepEqual(run('www.givanaworld.com', '', ''), { PUBLIC_HOST: true, DEMO_ON: false, url: SRV });
+  assert.deepEqual(run('givanaworld.com', '', ''), { PUBLIC_HOST: true, DEMO_ON: false, url: SRV });
+  assert.equal(run('www.givanaworld.com', '?demo', '').DEMO_ON, true);
+  assert.equal(run('www.givanaworld.com', '?x=1&demo=1', '').DEMO_ON, true);
+  assert.equal(run('www.givanaworld.com', '?demonstration=1', '').DEMO_ON, false);
+  assert.equal(run('evilgivanaworld.com', '', '').PUBLIC_HOST, false, 'a look-alike host is not the public site');
+  assert.deepEqual(run('localhost', '', ''), { PUBLIC_HOST: false, DEMO_ON: true, url: '' });
+  assert.equal(run('www.givanaworld.com', '', 'https://other.example').url, 'https://other.example', 'a saved address is kept');
+  assert.ok(HTML.includes('DEMO accounts \u2014 not real data') && HTML.includes('${DEMO_ON?`<div class="card" id="demoaccts">'), 'the demo card is gated and marked');
+});
+
+test('F-pub2. public home: the real server account replaces the browser-only Join form, and the server panels stay on the home page only', () => {
+  const src = between('const PUBLIC_HOST=', '\nconst etb=');
+  const run = (hostname, search, session, tab) => JSON.parse(JSON.stringify(vm.runInNewContext(src + '({pubSrv:pubSrv(),pubHome:pubHome()})', { location: { hostname, search }, store: { get: (k, d) => d }, S: { session }, tab })));
+  assert.deepEqual(run('www.givanaworld.com', '', null, 'home'), { pubSrv: true, pubHome: true });
+  assert.deepEqual(run('www.givanaworld.com', '', null, 'blog'), { pubSrv: true, pubHome: false }, 'never on other pages');
+  assert.deepEqual(run('www.givanaworld.com', '', 'member@demo.givana', 'home'), { pubSrv: false, pubHome: false }, 'a browser-only demo session keeps the demo screens');
+  assert.deepEqual(run('www.givanaworld.com', '?demo', null, 'home'), { pubSrv: false, pubHome: false });
+  assert.deepEqual(run('localhost', '', null, 'home'), { pubSrv: false, pubHome: false });
+  // the wiring the browser check relies on is present in the shipped page
+  assert.ok(HTML.includes('{const _l7=landing;landing=function(){_l7();pubMount()}}'));
+  assert.ok(HTML.includes('.hero + .card') && HTML.includes('Live server sign-in.'));
+  const pp = between('async function ptsPanel(){', '\n}\n');
+  assert.equal((pp.match(/pubHome\(\)/g) || []).length, 2, 'the wallet panel is allowed on the public home only through pubHome');
+});
+
+test('F-mfa. the account card handles two-step sign-in against the real server: setup is forced for staff, the code step is asked for, wrong codes are explained, recovery codes are shown once', async () => {
+  const MFA = require('../src/mfa'), SUPER = { role: 'SUPER_ADMIN', id: 'root' }, PWS = 'correct horse 7';
+  const { a, srv, url, screen, adv, now } = await boot({ mfaKey: 'frontend-test-key', mfaEnforce: true });
+  try {
+    await a.createStaff({ email: 'staff@example.com', password: PWS, role: 'ADMIN' }, SUPER);
+    const P = screen('', {}); P.FIN.url = url; const code = secret => MFA.hotp(MFA.base32Decode(secret), MFA.stepOf(now()));
+    assert.equal(await P.s19Login(url, 'staff@example.com', PWS), true);
+    assert.equal(P.AC.session.role, 'ADMIN'); assert.equal(P.AC.session.needsSetup, true); assert.match(P.AC.msg, /must use two-step sign-in/);
+    assert.match(P.s19Html(), /Two-step sign-in is required/);
+    assert.equal(await P.s19SetupStart('wrong password 1'), false); assert.equal(P.AC.msg, 'The password is wrong.'); assert.equal(P.AC.setup, null);
+    assert.equal(await P.s19SetupStart(PWS), true); assert.match(P.AC.setup.secret, /^[A-Z2-7]{32}$/); assert.match(P.s19Html(), /Set up two-step sign-in/); assert.ok(P.s19Html().includes(P.AC.setup.secret.slice(0, 4)));
+    assert.equal(await P.s19SetupEnable('000000'), false); assert.match(P.AC.msg, /wrong or has already been used/); assert.equal(P.AC.recovery, null);
+    const secret = P.AC.setup.secret; assert.equal(await P.s19SetupEnable(' ' + code(secret) + ' '), true);
+    assert.equal(P.AC.recovery.length, 8); assert.equal(P.AC.setup, null); assert.match(P.s19Html(), /Save these recovery codes now/); assert.ok(P.s19Html().includes(P.AC.recovery[0]));
+    P.AC.recovery = null; P.AC.session.needsSetup = false;
+    assert.equal(await P.s19Logout(), true); assert.equal(P.FIN.token, ''); assert.equal(P.AC.mfaToken, '');
+    assert.equal(await P.s19Login(url, 'staff@example.com', PWS), true);                     // password right: not signed in yet, the code is asked for
+    assert.equal(P.AC.mode, 'mfa'); assert.ok(P.AC.mfaToken); assert.equal(P.FIN.token, ''); assert.equal(P.AC.session, null); assert.match(P.s19Html(), /Code from your authenticator app/);
+    assert.equal(await P.s19Mfa('123456'), false); assert.match(P.AC.msg, /wrong or has already been used/); assert.equal(P.FIN.token, '');
+    adv(30e3); assert.equal(await P.s19Mfa(code(secret)), true); assert.ok(P.FIN.token); assert.equal(P.AC.session.role, 'ADMIN'); assert.equal(P.AC.session.needsSetup, undefined); assert.equal(P.AC.mfaToken, '');
+    assert.equal(await P.s19Logout(), true); adv(6 * 60e3);
+    assert.equal(await P.s19Login(url, 'staff@example.com', PWS), true); adv(6 * 60e3);        // the password step expires after 5 minutes
+    assert.equal(await P.s19Mfa(code(secret)), false); assert.match(P.AC.msg, /took too long/); assert.equal(P.AC.mode, 'signin');
+    // members never see any of this
+    const m = await a.register({ email: 'abebe@example.com', password: PWS }); await a.verifyEmail(m.devToken);
+    assert.equal(await P.s19Login(url, 'abebe@example.com', PWS), true); assert.equal(P.AC.session.role, 'MEMBER'); assert.equal(P.AC.session.needsSetup, undefined);
+  } finally { srv.close(); }
+  assert.ok(HTML.includes('"/auth/login/mfa"') && HTML.includes('"/auth/mfa/setup"') && HTML.includes('"/auth/mfa/enable"') && HTML.includes('MFA_SETUP_REQUIRED'));
 });
