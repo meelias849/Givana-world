@@ -1,4 +1,4 @@
-'use strict';
+ 'use strict';
 const http = require('node:http');
 const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
@@ -29,9 +29,15 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       if (p === '/ready') { try { await engine.get('SELECT 1 AS ok'); return send(res, 200, { ok: true }); } catch { return send(res, 503, { ok: false }); } }   // readiness: the database answers (no detail is ever returned)
       if (p === '/public/policy' && req.method === 'GET') return send(res, 200, await B.publicPolicy());   // non-sensitive: amounts, thresholds, limits
       if (req.method === 'POST' && (m = /^\/webhooks\/(\w+)$/.exec(p))) {
-        const provider = m[1].toLowerCase(); if (!adapters[provider]) return send(res, 404, { error: 'UNKNOWN_PROVIDER' });
-        if (!verifyWebhook(provider, raw, req.headers['x-givana-signature'])) return send(res, 401, { error: 'BAD_SIGNATURE' });
-        const ev = adapters[provider](body);
+        const provider = m[1].toLowerCase(); const adapter = adapters[provider]; if (!adapter) return send(res, 404, { error: 'UNKNOWN_PROVIDER' });
+        let ev;
+        if (provider === 'chapa' && adapter && typeof adapter.verifyAndMap === 'function') {
+          if (!adapter.authenticate(req.headers, raw)) return send(res, 401, { error: 'BAD_WEBHOOK_AUTH' });
+          ev = await adapter.verifyAndMap(body);
+        } else {
+          if (!verifyWebhook(provider, raw, req.headers['x-givana-signature'])) return send(res, 401, { error: 'BAD_SIGNATURE' });
+          ev = typeof adapter === 'function' ? await adapter(body) : await adapter.verifyAndMap(body);
+        }
         if (ev.kind === 'POINT_PURCHASE') return PU ? send(res, 200, await PU.ingest(ev)) : send(res, 404, { error: 'NOT_FOUND' });
         if (ev.kind === 'MARKETPLACE_SALE') return MK ? send(res, 200, await MK.ingestSale(ev)) : send(res, 404, { error: 'NOT_FOUND' });
         if (ev.kind === 'CAMPAIGN_BUDGET') return CP ? send(res, 200, await CP.ingestFunding(ev)) : send(res, 404, { error: 'NOT_FOUND' });
