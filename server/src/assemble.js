@@ -18,6 +18,7 @@ const { attachCampaigns } = require('./campaigns');
 const { buildServer } = require('./app');
 const M = require('./money');
 const { createChapaAdapter } = require('./chapa');
+const { attachBackup } = require('./backup');
 
 // The one place that builds the whole application from its modules.
 // The real server and the tests both use it.
@@ -119,6 +120,11 @@ async function assemble(o) {
         adapters.chapa = chapa;
     }
 
+    const backup = attachBackup(engine, accounts, {
+        dialect: (handle && handle.dialect) || 'sqlite',
+        clock: o.clock
+    });
+
     const server = buildServer({
         engine,
         benefits,
@@ -135,6 +141,7 @@ async function assemble(o) {
         withdrawals,
         campaigns,
         wallet,
+        backup,
         secret: o.secret,
         env: ENV,
         origin: o.origin || '',
@@ -157,7 +164,8 @@ async function assemble(o) {
         beneficiaries,
         withdrawals,
         campaigns,
-        wallet
+        wallet,
+        backup
     };
 }
 

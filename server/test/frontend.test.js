@@ -263,3 +263,14 @@ test('F-mfa. the account card handles two-step sign-in against the real server: 
   } finally { srv.close(); }
   assert.ok(HTML.includes('"/auth/login/mfa"') && HTML.includes('"/auth/mfa/setup"') && HTML.includes('"/auth/mfa/enable"') && HTML.includes('MFA_SETUP_REQUIRED'));
 });
+
+test('F-backup. the backup card appears only for a signed-in Super Admin, never while two-step setup is pending, and its fields are password fields', async () => {
+  const { srv, screen } = await boot(); try {
+  const html = role => { const P = screen('', {}); P.AC.session = role ? { role } : null; return P.s19Html(); };
+  const SA = html('SUPER_ADMIN'); assert.ok(SA.includes('id="acbackup"') && SA.includes('id="acbkgo"') && SA.includes('Database backup'));
+  for (const f of ['acbkpw', 'acbkp1', 'acbkp2']) assert.match(SA, new RegExp('<input id="' + f + '" type="password"'));
+  for (const r of ['ADMIN', 'FINANCE', 'MEMBER', null]) assert.ok(!html(r).includes('acbackup'), String(r));
+  const P = screen('', {}); P.AC.session = { role: 'SUPER_ADMIN', needsSetup: true }; assert.ok(!P.s19Html().includes('acbackup'), 'setup first');
+  assert.ok(HTML.includes('"/admin/backup"') && HTML.includes('SHA-256') && HTML.includes('two different safe places outside AletCloud'));
+  } finally { srv.close(); }
+});

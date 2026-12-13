@@ -1,3 +1,37 @@
+# Built-in encrypted backup (Super Admin) — added December 2026
+
+AletCloud's Solo plan has no database backups, so Givana can take its own. **This does not replace the provider's backups on a paid plan; it complements them.**
+
+## Take a backup
+1. Sign in as Super Admin (with two-step sign-in). Under "Server account" the card **Database backup** appears.
+2. Type your password, then a **backup passphrase** (at least 14 characters, different from your password) twice, and press **Download backup**.
+3. The browser saves one file, `givana-backup-YYYYMMDD-HHMM.gvb`, and the page shows its size, row count and SHA-256.
+4. Store the **file** and the **passphrase** in two different safe places **outside AletCloud** (for example the file on an external drive or a second cloud, the passphrase in a password manager and on paper). Without the passphrase the file can never be opened; nobody, including Givana, can recover it.
+- At most 3 finished downloads per hour; wrong tries are limited too. Every backup is written to the audit log (time, size, SHA-256, who), never the passphrase.
+- The file is encrypted (AES-256-GCM, key from the passphrase with scrypt) and tamper-evident: a single changed byte makes it refuse to open.
+- It contains every table (members, ledger, points, audit, rules). It does **not** contain uploaded evidence files, the server's secret keys, or the environment variables; keep those backed up separately (`GIVANA_DATA_KEY` above all).
+- How often: before every deployment that changes the database, before any migration, and at least weekly once real money flows. A scheduled automatic backup needs the paid AletCloud plan or a server-side job and is not built yet.
+
+## Check a backup without any database (do this after every download)
+On a computer with Node 22 and this repository (no database or internet needed):
+```
+GIVANA_BACKUP_PASSPHRASE='your passphrase' node server/tools/verify-backup.js givana-backup-20261213-0930.gvb
+```
+It must print `OK: the passphrase is right and the file is intact`, the date, the tables and rows, and `Money ledger sum (must be 0): 0`. A wrong passphrase or a damaged file prints `FAILED`.
+
+## Restore drill (PostgreSQL) — do this once before real money, then every few months
+A backup that was never restored is not a backup. Restore into a **new, empty** database, never the live one.
+1. Create a second, empty PostgreSQL database (a new database on AletCloud, or a local PostgreSQL).
+2. Apply the schema to it: `DATABASE_URL=<new database url> node server/tools/pg-apply-schema.js`.
+3. Restore: `GIVANA_BACKUP_FILE=givana-backup-….gvb GIVANA_BACKUP_PASSPHRASE='…' DATABASE_URL=<new database url> node server/tools/restore-backup.js`.
+4. It must end with `RESTORED AND VERIFIED: N rows in M tables; every table matches the backup. Ledger sum: 0.` (it re-reads the new database and compares every table's row count and digest). It refuses a database that already holds data.
+5. Start the application against the restored database (a separate test deployment) and open **Admin → Reconcile**: all checks must be green; sign in as a member and see the same balance.
+SQLite (development): `GIVANA_DB=./restored.db` instead of `DATABASE_URL`; the same tool creates the empty schema.
+
+**Honest status:** the backup, the verification and the restore are tested end to end on SQLite (including through the real page and the command-line tools). The PostgreSQL restore uses the same code through the PostgreSQL adapter but has **not been run against a real PostgreSQL server yet**; the drill above is exactly that test, so do it before relying on this.
+
+---
+
 # Backup and restore (PostgreSQL)
 
 **Status:** procedure only. Nothing here has been run against AletCloud or any real data. The commands are standard PostgreSQL tools; **test them in staging before trusting them.**
