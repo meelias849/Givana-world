@@ -1,4 +1,4 @@
-'use strict';
+ 'use strict';
 // Phase A / S2 foundation: account registry, bank accounts, locked-balance rows, transaction headers and versioned (Super Admin) rate rules.
 // Nothing here changes an amount the engine posts. It adds: (1) every ledger account must be registered, (2) non-negative accounts can never be
 // overdrawn, (3) every posted event gets one immutable header (type, source, destination, amount), (4) rate rules have a version history.
@@ -175,7 +175,7 @@ async function makeFoundation({ get, all, run, tx, err, clock, audit, authorize,
   }
   async function commit(delta, event, type, entries, ctx, ts, actor) {
     for (const [account, d] of delta) {
-      await run('INSERT INTO ledger_balances(account,balance_minor) VALUES (?,?) ON CONFLICT(account) DO UPDATE SET balance_minor = balance_minor + excluded.balance_minor', account, d);
+      await run('INSERT INTO ledger_balances(account,balance_minor) VALUES (?,?) ON CONFLICT(account) DO UPDATE SET balance_minor = ledger_balances.balance_minor + excluded.balance_minor', account, d);
     }
     const lines = entries.filter(e => e.amount !== 0), neg = lines.filter(e => e.amount < 0), pos = lines.filter(e => e.amount > 0);
     const top = arr => arr.slice().sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount))[0];
