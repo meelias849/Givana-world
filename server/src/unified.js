@@ -1,14 +1,16 @@
 'use strict';
 // UNIFIED POINTS WALLET (owner decision, 22 Nov 2026): one member-facing wallet with a combined total and a breakdown by point source.
-// It is a READ MODEL only. It merges nothing: Level Reward and Reserve reward points stay in the engine `points` table (source AF / RESERVE), every other type stays in its own
+// It is a READ MODEL only. It merges nothing: Level Reward points stay in the engine `points` table (source AF; old source RESERVE rows are kept only as a read-only legacy balance, no new ones can be issued), every other type stays in its own
 // wallet category with its own ledger, rules, eligibility and money accounting. Every transaction shown carries its original source. Nothing here makes points transferable,
 // withdrawable or interchangeable: each source states what its own approved rules allow, and what has no approved rule is marked PENDING_APPROVAL.
 const M = require('./money');
 // What each source's own approved rules allow today. `pending` lists actions that have NO approved rule yet.
 const ENGINE_SOURCES = [
-  { code: 'LEVEL_REWARD', label: 'Level reward points', engineSource: 'AF', earn: 'Monthly Queue result (levels A to F)', spendable: true, transferable: false, pending: ['transfer', 'withdrawal', 'conversion', 'expiry'] },
-  { code: 'RESERVE', label: 'Reserve reward points', engineSource: 'RESERVE', earn: 'Rewards funded by the Reserve (contributions and help-request donations)', spendable: true, transferable: false, pending: ['transfer', 'withdrawal', 'conversion', 'expiry'] }
+  { code: 'LEVEL_REWARD', label: 'Level reward points', engineSource: 'AF', earn: 'Monthly Queue result (levels A to F)', spendable: true, transferable: false, pending: ['transfer', 'withdrawal', 'conversion', 'expiry'] }
 ];
+// Reserve Reward is NOT an approved category and cannot be issued. Balances issued before its removal are never erased or moved: they appear here,
+// labelled as legacy, only for members who still have such points, until the owner decides how they are treated.
+const LEGACY = { code: 'LEGACY_RESERVE', label: 'Earlier reward points (legacy)', engineSource: 'RESERVE', earn: 'Issued before this type was removed; no new ones are issued', spendable: true, transferable: false, pending: ['transfer', 'withdrawal', 'conversion', 'expiry'], store: 'ENGINE' };
 const CATEGORY_NOTES = {
   PURCHASED: { earn: 'Points you bought: 90 points for every 100 ETB paid (1 point = 1 ETB); the other 10% goes to the Edir & Badge Account', pending: ['spending', 'withdrawal', 'conversion', 'expiry'] },
   REFERRAL_BONUS: { earn: 'Qualified referrals', pending: ['spending', 'withdrawal', 'conversion', 'expiry'] },
@@ -17,15 +19,15 @@ const CATEGORY_NOTES = {
   TASK: { earn: 'No earning rule is approved yet', pending: ['earning', 'transfer', 'spending', 'withdrawal', 'conversion', 'expiry'] }
 };
 const TYPE_LABELS = { AF_REWARD: 'Monthly Queue reward', AF_REWARD_RETAINED: 'Reward kept after giving', CLAWBACK: 'Reversed', REDEMPTION: 'Spent in the shop', REDEMPTION_REFUND: 'Shop purchase refunded',
-  TRANSFER_OUT: 'Sent to another member', TRANSFER_IN: 'Received from another member', NETWORK_REWARD: 'Network reward', POINT_PURCHASE: 'Points bought', HELP_DONATION_REWARD: 'Help-request donation reward' };
+  TRANSFER_OUT: 'Sent to another member', TRANSFER_IN: 'Received from another member', GIFT_OUT: 'Gift sent', GIFT_IN: 'Gift received', NETWORK_REWARD: 'Network reward', POINT_PURCHASE: 'Points bought', HELP_DONATION_REWARD: 'Help-request donation reward' };
 const labelOfType = t => TYPE_LABELS[t] || String(t).toLowerCase().replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 
 async function attachUnifiedWallet(engine, wallet) {
   const { get, all, err } = engine;
   await wallet.registerCategory({ code: 'TASK', label: 'Task points', transferable: 0, spendable: 0 });   // the type exists; no earning rule is approved, so nothing creates these points
-  const registry = async () => {
+  const registry = async (withLegacy) => {
     const cats = await all('SELECT code, label, transferable, spendable FROM point_categories ORDER BY code');
-    return [...ENGINE_SOURCES.map(s => ({ ...s, store: 'ENGINE' })),
+    return [...ENGINE_SOURCES.map(s => ({ ...s, store: 'ENGINE' })), ...(withLegacy ? [LEGACY] : []),
       ...cats.map(c => { const n = CATEGORY_NOTES[c.code] || { earn: 'See the rules of this point type', pending: ['spending', 'withdrawal', 'conversion', 'expiry'] };
         return { code: c.code, label: c.label, store: 'WALLET', earn: n.earn, spendable: !!c.spendable, transferable: !!c.transferable, pending: n.pending }; })];
   };
@@ -33,7 +35,7 @@ async function attachUnifiedWallet(engine, wallet) {
 
   async function myWallet(actor, { source, limit } = {}) {
     if (!actor || actor.role !== 'MEMBER') throw err('FORBIDDEN');
-    const reg = await registry(), lim = limit === undefined || limit === null || limit === '' ? 50 : Number(limit);
+    const legacyRows = (await get("SELECT COUNT(*) c FROM points WHERE member=? AND source='RESERVE'", actor.id)).c > 0, reg = await registry(legacyRows), lim = limit === undefined || limit === null || limit === '' ? 50 : Number(limit);
     if (!Number.isInteger(lim) || lim < 1 || lim > 100) throw err('BAD_REQUEST', 'limit must be a whole number from 1 to 100');
     if (source !== undefined && source !== null && source !== '' && !reg.some(s => s.code === source)) throw err('BAD_REQUEST', 'unknown point source');
     const sources = []; let total = 0, spendable = 0;
@@ -43,7 +45,7 @@ async function attachUnifiedWallet(engine, wallet) {
     }
     const want = source || null, labelOf = new Map(reg.map(s => [s.code, s.label]));
     const rows = await all(`SELECT ts_ms ts, src, amount, type FROM (
-        SELECT ts_ms, CASE source WHEN 'AF' THEN 'LEVEL_REWARD' ELSE 'RESERVE' END src, amount, type FROM points WHERE member=?
+        SELECT ts_ms, CASE source WHEN 'AF' THEN 'LEVEL_REWARD' ELSE 'LEGACY_RESERVE' END src, amount, type FROM points WHERE member=?
         UNION ALL SELECT ts_ms, category src, amount, type FROM wallet_ledger WHERE member=?) u WHERE (CAST(? AS TEXT) IS NULL OR src=?) ORDER BY ts DESC, src, type LIMIT ?`, actor.id, actor.id, want, want, lim);
     const recent = rows.map(r => ({ ts: r.ts, source: r.src, sourceLabel: labelOf.get(r.src) || r.src, type: r.type, typeLabel: labelOfType(r.type), points: r.amount }));   // no references: they can name other people or sales
     // `balances` keeps the shape older screens read: wallet categories only.
@@ -53,8 +55,8 @@ async function attachUnifiedWallet(engine, wallet) {
   const prev = engine.sinks.extraChecks;
   engine.sinks.extraChecks = async chk => {
     if (prev) await prev(chk);
-    const reg = await registry(), codes = new Set(reg.map(s => s.code));
-    chk('Every point type appears in the unified wallet with its own source label', reg.every(s => s.label) && (await all('SELECT DISTINCT category c FROM wallet_ledger')).every(r => codes.has(r.c)) && codes.has('LEVEL_REWARD') && codes.has('RESERVE'));
+    const reg = await registry(true), codes = new Set(reg.map(s => s.code));
+    chk('Every point type appears in the unified wallet with its own source label', reg.every(s => s.label) && (await all('SELECT DISTINCT category c FROM wallet_ledger')).every(r => codes.has(r.c)) && codes.has('LEVEL_REWARD'));
     let bySource = 0; for (const x of reg) bySource += x.store === 'ENGINE' ? (await get('SELECT COALESCE(SUM(amount),0) s FROM points WHERE source=?', x.engineSource)).s : await wallet.categoryTotal(x.code);
     chk('Unified wallet totals equal the separate ledgers (nothing merged, nothing hidden)', bySource === (await get('SELECT COALESCE(SUM(amount),0) s FROM points')).s + (await get('SELECT COALESCE(SUM(amount),0) s FROM wallet_ledger')).s, { bySource });
   };

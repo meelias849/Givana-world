@@ -18,7 +18,10 @@ async function make(start = JAN, opts = {}) {
 let seq = 0, fseq = 0;
 // Registration gives no points (owner decision 14 Nov), so tests that need a member with spendable points fund the reserve through a monthly
 // payment (5% of it goes to the reserve) and make a funded admin grant.
-const seedPoints = async (e, member, pts) => { await pay(e, 'MONTHLY', 'funder' + (++fseq), pts * 20); const g = await e.adminGrant({ member, points: pts, reason: 'test funding', key: 'seed' + (++seq) }, SUPER); assert.equal(g.status, 'ISSUED'); };
+const seedPoints = async (e, member, pts) => { await pay(e, 'MONTHLY', 'funder' + (++fseq), pts * 4);   // 25% of the payment funds the A-F pool by exactly pts ETB
+  const c = pts * 100, n = ++seq;   // a funded Level Reward credit (source AF): pool -> obligation, plus the points row; the same two writes the monthly reveal makes
+  await e.tx(async () => { await e.post('seed:' + n, 'POINTS_ISSUED', [{ account: 'REWARD_AF_POOL', amount: -c }, { account: 'OBLIG_AF', amount: c }], { member });
+    await e.run('INSERT INTO points(ts_ms,member,source,amount,type,period,idem_key) VALUES (?,?,?,?,?,?,?)', Date.now(), member, 'AF', pts, 'AF_REWARD', '2026-01', 'seed' + n); }); };
 const pay = async (e, kind, member, amountEtb, extra = {}) => await e.ingestPaymentEvent({ provider: 'SANDBOX', providerRef: 'r' + (++seq), status: 'SUCCEEDED', kind, member, amountMinor: ETB(amountEtb), currency: 'ETB', sandbox: true, ...extra });
 const rejectsWith = async (fn, code) => await assert.rejects(async () => fn(), e => e.code === code, 'expected ' + code);
 
@@ -62,19 +65,19 @@ test('6. registration never issues points, even with repeat payments or webhooks
   const e = await make(); await pay(e, 'REGISTRATION', 'a', 100); await pay(e, 'REGISTRATION', 'a', 100);
   assert.equal(await e.pointsBalance('a'), 0); assert.equal((await e.pendingRewards(ADMIN)).length, 0);
   assert.equal((await pay(e, 'REGISTRATION', 'b', 100, { registrationComplete: false })).rewards.length, 0);
-  assert.equal((await e.requestReward({ member: 'a', type: 'REGISTRATION_REWARD', points: 10, key: 'reg:a' })).status, 'PENDING');   // empty reserve: waits, never unfunded
+  await rejectsWith(async () => await e.requestReward({ member: 'a', type: 'REGISTRATION_REWARD', points: 10, key: 'reg:a' }), 'RESERVE_REWARD_REMOVED');   // Reserve Reward is not a category: nothing can request it
   assert.equal(await e.pointsBalance('a'), 0);
 });
 
 // ---------- 7: reserve is never overspent ----------
-test('7. reserve-funded rewards can never exceed the reserve; extra rewards wait (FIFO) until funded', async () => {
-  const e = await make(); await pay(e, 'MONTHLY', 'f1', 1000);                       // 5% of 1,000 ETB = 50 ETB in the reserve
-  for (let i = 1; i <= 4; i++) await e.adminGrant({ member: 'u' + i, points: 30, reason: 'test', key: 'k' + i }, SUPER);
-  assert.equal(await e.pointsBalance('u1'), 30); assert.equal(await e.pointsBalance('u2'), 0);   // only one 30-point grant fits in 50 ETB
-  assert.equal((await e.balances(ADMIN)).REWARD_RESERVE, ETB(20)); assert.equal((await e.pendingRewards(ADMIN)).length, 3);
-  await pay(e, 'MONTHLY', 'f2', 1000);                                              // +50 ETB: strict FIFO funds u2 then u3, u4 keeps waiting
-  assert.equal(await e.pointsBalance('u2'), 30); assert.equal(await e.pointsBalance('u3'), 30); assert.equal(await e.pointsBalance('u4'), 0);
-  assert.ok((await e.balance('REWARD_RESERVE')) >= 0); assert.equal((await e.reconcile(ADMIN)).ok, true);
+test('7. Reserve Reward is removed: no path issues Reserve-funded points, and the Referral Reserve itself is untouched', async () => {
+  const e = await make(); await pay(e, 'MONTHLY', 'f1', 1000);                       // 5% of 1,000 ETB = 50 ETB in the Referral Reserve
+  for (let i = 1; i <= 4; i++) await rejectsWith(async () => await e.adminGrant({ member: 'u' + i, points: 30, reason: 'test', key: 'k' + i }, SUPER), 'RESERVE_REWARD_REMOVED');
+  for (let i = 1; i <= 4; i++) assert.equal(await e.pointsBalance('u' + i), 0);
+  assert.equal((await e.balances(ADMIN)).REWARD_RESERVE, ETB(50));                    // the 5% Referral Reserve keeps every cent: it only funds referral bonuses
+  assert.equal((await e.balances(ADMIN)).OBLIG_RESERVE, 0); assert.equal((await e.pendingRewards(ADMIN)).length, 0);
+  assert.equal(await e.processPending(), 0); assert.equal((await e.get("SELECT COUNT(*) c FROM points WHERE source='RESERVE'")).c, 0);
+  assert.equal((await e.reconcile(ADMIN)).ok, true);
 });
 
 // ---------- 8, 9, 10: A-F ----------
@@ -150,7 +153,7 @@ test('14. points cannot be redeemed twice', async () => {
   assert.equal(await e.pointsBalance('a'), 0);
   await rejectsWith(async () => await e.redeem({ member: 'a', productId: 'p1', idemKey: 'k2' }), 'INSUFFICIENT_POINTS');
   assert.equal((await e.get('SELECT stock s FROM products WHERE id=?', 'p1')).s, 4);
-  assert.equal((await e.reconcile(ADMIN)).ok, true); assert.equal((await e.balances(ADMIN)).REDEEMED_RESERVE, ETB(10));
+  assert.equal((await e.reconcile(ADMIN)).ok, true); assert.equal((await e.balances(ADMIN)).REDEEMED_AF, ETB(10));
 });
 test('15. inventory cannot be oversold', async () => {
   const e = await make(); await seedPoints(e, 'a', 10); await seedPoints(e, 'b', 10); await e.upsertProduct({ id: 'p', name: 'Last one', pricePoints: 10, stock: 1 }, ADMIN);
@@ -165,7 +168,7 @@ test('15. inventory cannot be oversold', async () => {
 // ---------- 16: reversals ----------
 test('16. refunds produce traceable reversing entries and claw back funded points', async () => {
   const e = await make(); await pay(e, 'MONTHLY', 'f', 400);                        // reserve holds 20 ETB
-  const r = await pay(e, 'HELP_DONATION', 'a', 1000, { caseId: 'c1' }); assert.equal(await e.pointsBalance('a'), 10);
+  const r = await pay(e, 'HELP_DONATION', 'a', 1000, { caseId: 'c1' }); assert.equal(await e.pointsBalance('a'), 0);   // donations never become member points
   const before = (await e.get('SELECT COUNT(*) c FROM ledger')).c;
   const out = await e.reversePayment(r.paymentId, 'customer refund', ADMIN);
   assert.equal(out.reversed, true); assert.equal(out.pointsShortfall, 0); assert.equal(await e.pointsBalance('a'), 0);
@@ -183,13 +186,13 @@ test('16. refunds produce traceable reversing entries and claw back funded point
   // ... but once Standard has funds again the refund goes through
   await pay(e, 'SPONSOR', null, 100); assert.equal((await e.reversePayment(r2.paymentId, 'refund after spend', ADMIN)).reversed, true);
   // points already spent cannot be clawed back: the refund still goes through and the unrecoverable points are recorded as a shortfall (not hidden)
-  const r3 = await pay(e, 'HELP_DONATION', 'c', 1000, { caseId: 'c2' }); await e.upsertProduct({ id: 'g', name: 'Gift', pricePoints: 10, stock: 1 }, ADMIN); await e.redeem({ member: 'c', productId: 'g', idemKey: 'g1' });
-  assert.equal((await e.reversePayment(r3.paymentId, 'refund after spend', ADMIN)).pointsShortfall, 10);
+  const r3 = await pay(e, 'HELP_DONATION', 'c', 1000, { caseId: 'c2' }); await seedPoints(e, 'c', 10); await e.upsertProduct({ id: 'g', name: 'Gift', pricePoints: 10, stock: 1 }, ADMIN); await e.redeem({ member: 'c', productId: 'g', idemKey: 'g1' });
+  assert.equal((await e.reversePayment(r3.paymentId, 'refund after spend', ADMIN)).pointsShortfall, 0);   // the spent points came from a Level Reward credit, not from the donation, so the refund claws nothing back
   assert.equal((await e.reconcile(ADMIN)).ok, true);
 });
 
 test('ledger, points and audit are append-only at the database level', async () => {
-  const e = await make(); await pay(e, 'MONTHLY', 'a', 100); await seedPoints(e, 'b', 10);
+  const e = await make(); await pay(e, 'MONTHLY', 'a', 100); await seedPoints(e, 'b', 10); await e.audit(SUPER, 'TEST_ROW', 'b', {});   // the tables must hold a row, or a row-level trigger has nothing to refuse
   for (const sql of ['UPDATE ledger SET amount_minor=1', 'DELETE FROM ledger', 'UPDATE points SET amount=1', 'DELETE FROM audit']) await assert.rejects(async () => e.run(sql), /append-only/);
 });
 
@@ -205,9 +208,8 @@ test('17. unauthorized users cannot change balances, policies, or grant themselv
   await rejectsWith(async () => await e.setConfig('donation_block_minor', -5, SUPER), 'BAD_CONFIG');
   await rejectsWith(async () => await e.setConfig('monthly_af_bps', 9000, SUPER), 'UNKNOWN_CONFIG');                 // the split is a versioned rule now, not a config key
   assert.equal(await e.pointsBalance('m1'), 0);
-  // even a SUPER_ADMIN grant is funded: with an empty reserve it stays pending, never unfunded
-  const g = await e.adminGrant({ member: 'm1', points: 1000, reason: 'goodwill', key: 'g1' }, SUPER); assert.equal(g.status, 'PENDING'); assert.equal(await e.pointsBalance('m1'), 0);
-  await assert.ok((await e.auditPage(ADMIN)).some(a => a.action === 'ADMIN_GRANT_REQUESTED'));
+  // even a SUPER_ADMIN cannot create points: arbitrary grants are removed (every credit needs an approved source and verified funding)
+  await rejectsWith(async () => await e.adminGrant({ member: 'm1', points: 1000, reason: 'goodwill', key: 'g1' }, SUPER), 'RESERVE_REWARD_REMOVED'); assert.equal(await e.pointsBalance('m1'), 0);
 });
 test('tokens and webhook signatures', () => {
   const tok = signToken({ role: 'MEMBER', sub: 'm1' }, 's3cret'); assert.deepEqual(verifyToken(tok, 's3cret'), { role: 'MEMBER', id: 'm1' });
@@ -226,16 +228,15 @@ test('production refuses to allocate until the accounting policy is approved', a
 });
 
 // ---------- help-request donations ----------
-test('help-request donations: 1 point per COMPLETED 100 ETB, verified only, funded by the Reserve', async () => {
-  const e = await make(); await pay(e, 'MONTHLY', 'seed1', 1000); await pay(e, 'MONTHLY', 'seed2', 1000);                    // 5% of 2,000 ETB = 100 ETB of reserve funding
-  const cases = [[100, 1], [200, 2], [250, 2], [300, 3], [99, 0]];
-  await mapA(cases, async ([etb, pts], i) => { const m = 'd' + i; await pay(e, 'HELP_DONATION', m, etb, { caseId: 'c1' }); assert.equal(await e.pointsBalance(m), pts, etb + ' ETB'); });
+test('help-request donations: held for the case, verified only, and never turned into member points', async () => {
+  const e = await make(); await pay(e, 'MONTHLY', 'seed1', 1000); await pay(e, 'MONTHLY', 'seed2', 1000);                    // the Referral Reserve holds 100 ETB
+  const cases = [100, 200, 250, 300, 99];
+  await mapA(cases, async (etb, i) => { const m = 'd' + i; await pay(e, 'HELP_DONATION', m, etb, { caseId: 'c1' }); assert.equal(await e.pointsBalance(m), 0, etb + ' ETB'); });
   await e.ingestPaymentEvent({ provider: 'P', providerRef: 'fd', status: 'FAILED', kind: 'HELP_DONATION', member: 'dz', amountMinor: ETB(500), currency: 'ETB' });
   assert.equal(await e.pointsBalance('dz'), 0);
   assert.equal((await e.balances(ADMIN)).HELP_REQUEST_FUNDS, ETB(100 + 200 + 250 + 300 + 99));           // donated money is held for the case, not Standard income
-  const e2 = await make(); await pay(e2, 'HELP_DONATION', 'x', 1000); assert.equal(await e2.pointsBalance('x'), 0); assert.equal((await e2.pendingRewards(ADMIN))[0].points, 10);   // empty reserve -> pending
-  await pay(e2, 'MONTHLY', 'y', 1000); await pay(e2, 'MONTHLY', 'y2', 1000);                                   // reserve funded by monthly payments
-  assert.equal(await e2.pointsBalance('x'), 10); assert.equal((await e2.reconcile(ADMIN)).ok, true);
+  assert.equal((await e.balances(ADMIN)).REWARD_RESERVE, ETB(100)); assert.equal((await e.pendingRewards(ADMIN)).length, 0);   // the Referral Reserve is not touched by donations
+  assert.equal((await e.reconcile(ADMIN)).ok, true);
 });
 test('sponsor income and support go to Standard and are not member contributions', async () => {
   const e = await make(); await pay(e, 'SPONSOR', null, 5000); await pay(e, 'SUPPORT', null, 700);

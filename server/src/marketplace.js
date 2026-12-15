@@ -5,7 +5,7 @@
 // level 1 / 2 / 3 = the buyer's referrer chain (qualified referrals only), 5% / 3% / 1% of the commission (NETWORK_REWARD rule), whole points (1 point = 1 ETB, rounded down).
 // A level's share goes to Givana's Standard Account instead (owner decision) when there is no upline, the upline has not paid this month's contribution (server-verified,
 // at or before the sale), the member's monthly cap (5,000 points) is used up, or the share is under 1 point. Credited points are backed by cash set aside from the commission in
-// OBLIG_NETWORK, so Network Points never create an unfunded liability. They are not transferable, not spendable and not withdrawable until separate rules are approved
+// OBLIG_NETWORK, so Network Points never create an unfunded liability. They may be transferred or gifted (owner decision, Dec 2026) but are not spendable or withdrawable until separate rules are approved
 // (PENDING_APPROVAL). Network Point Monthly Income stays disabled. Refunds and reversals of marketplace sales are PENDING_APPROVAL and refused. Duplicate events never reward twice.
 const crypto = require('crypto'), M = require('./money');
 const SCHEMA = `
@@ -42,7 +42,7 @@ async function attachMarketplace(engine, wallet) {
   const { db, get, all, run, tx, err, clock, audit, authorize, post } = engine;
   db.exec(SCHEMA);
   await run("INSERT OR IGNORE INTO marketplace_config(key,value) VALUES ('enabled','false')");
-  await wallet.registerCategory({ code: CATEGORY, label: 'Network points', transferable: 0, spendable: 0 });   // transfers, withdrawals, conversion and spending: PENDING_APPROVAL
+  await wallet.registerCategory({ code: CATEGORY, label: 'Network points', transferable: 1, spendable: 0 });   // may be transferred or gifted (owner decision, Dec 2026); withdrawal, conversion and spending: PENDING_APPROVAL
   const enabled = async () => JSON.parse((await get("SELECT value FROM marketplace_config WHERE key='enabled'")).value);
   const rule = async type => { const r = await engine.foundation.activeRule(type); if (!r) throw err('NO_RULE', 'no approved ' + type + ' rule'); return r; };
 
@@ -118,7 +118,7 @@ async function attachMarketplace(engine, wallet) {
     if (!actor || actor.role !== 'MEMBER') throw err('FORBIDDEN');
     const net = await rule('NETWORK_REWARD'), period = M.periodOf(clock()), earned = await earnedInMonth(actor.id, period);
     const recent = await all("SELECT created_ms createdMs, level, points FROM network_rewards WHERE recipient=? AND points>0 ORDER BY id DESC LIMIT 50", actor.id);   // only what the member earned: never who bought what
-    return { period, monthlyCapPoints: net.params.monthly_cap_points, earnedThisMonth: earned, remainingThisMonth: Math.max(0, net.params.monthly_cap_points - earned), totalPoints: await wallet.balance(actor.id, CATEGORY), recent, transferable: false, withdrawable: false, spendable: false, monthlyIncomeEnabled: false };
+    return { period, monthlyCapPoints: net.params.monthly_cap_points, earnedThisMonth: earned, remainingThisMonth: Math.max(0, net.params.monthly_cap_points - earned), totalPoints: await wallet.balance(actor.id, CATEGORY), recent, transferable: true, withdrawable: false, spendable: false, monthlyIncomeEnabled: false };
   }
   async function adminReport(actor) {
     authorize(actor, 'ADMIN');
@@ -135,7 +135,7 @@ async function attachMarketplace(engine, wallet) {
     chk('Network Points x 100 equal the OBLIG_NETWORK liability (no unfunded points)', out * 100 === liab, { points: out, liabilityMinor: liab });
     chk('Every marketplace sale adds up (commission = network liability + Standard; rewards equal the sale)', (await get('SELECT COUNT(*) c FROM marketplace_sales s WHERE s.network_liability_minor <> COALESCE((SELECT SUM(liability_minor) FROM network_rewards WHERE sale_id=s.id),0) OR (SELECT COUNT(*) FROM network_rewards WHERE sale_id=s.id) <> 3')).c === 0);
     chk('Network rewards never exceed the monthly cap stored with them', await (async () => { const tot = new Map(); for (const r of await all('SELECT recipient, created_ms, points, cap_points FROM network_rewards WHERE points>0')) { const k = r.recipient + '|' + new Date(r.created_ms).toISOString().slice(0, 7), c = tot.get(k) || { p: 0, cap: 0 }; c.p += r.points; c.cap = Math.max(c.cap, r.cap_points); tot.set(k, c); } return [...tot.values()].filter(c => c.p > c.cap).length === 0; })());
-    chk('Network Points are never transferable or spendable (rules PENDING_APPROVAL)', (await get("SELECT COUNT(*) c FROM point_categories WHERE code=? AND (transferable<>0 OR spendable<>0)", CATEGORY)).c === 0);
+    chk('Network Points are never spendable (rule PENDING_APPROVAL); transfer and gift follow the shared transfer rules', (await get("SELECT COUNT(*) c FROM point_categories WHERE code=? AND spendable<>0", CATEGORY)).c === 0);
     chk('Every sale with a commission is in the ledger exactly once', (await get("SELECT COUNT(*) c FROM marketplace_sales s WHERE s.commission_minor > 0 AND (SELECT COUNT(*) FROM ledger WHERE event='sale:'||s.id AND account='EXTERNAL') <> 1")).c === 0);
   };
   return { configure, ingestSale, reverseSale, myNetwork, adminReport, CATEGORY, ACCOUNT };

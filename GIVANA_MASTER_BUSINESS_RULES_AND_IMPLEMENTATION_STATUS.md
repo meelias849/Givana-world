@@ -160,7 +160,7 @@ This is the single authoritative record of what the owner has decided, what has 
 | B-124 | **Live gifts stay disabled until rules are approved**; the live-session backend stays disabled until LiveKit credentials exist. | Owner | CONFIRMED · NOT IMPLEMENTED (page demo only) |
 | B-125 | Blog & Media Center (public, five languages, admin management, no fake articles shown as real news) and the Member Benefits section with six categories (Health, Education, Business Discounts, Employment, Edir, Honor Badges). | Owner | CONFIRMED · PARTIAL (screens in the page; Edir and badges are server-backed; the other benefit categories and Blog are front-end only) |
 | B-126 | "Help me" is the single help entry (the old "Request help" menu item was removed; the help-request system stays). | Owner | CONFIRMED · IMPLEMENTED (page) |
-| B-127 | Redemption spends **Reserve-funded points first, then Level Reward points**. | DEV-DEFAULT in force since the first build; owner has not objected | DEV-DEFAULT · IMPLEMENTED |
+| B-127 | Redemption spends **legacy (removed Reserve category) points first if any exist, then Level Reward points**; Reserve Reward is REMOVED (Dec 2026 spec, no new issuance). | DEV-DEFAULT in force since the first build; owner has not objected | DEV-DEFAULT · IMPLEMENTED |
 
 ---
 
@@ -240,7 +240,7 @@ The wallet read model is `GET /me/wallet` (server) and the "Your points wallet" 
 | Point type (wallet label) | Source / earning rule | Stored in | Backing liability | Spendable | Transferable | Withdrawable |
 |---|---|---|---|---|---|---|
 | **Level Reward Points** | Monthly Queue result, levels A–F (B-22) | engine `points`, source `AF` | `OBLIG_AF` | **Yes** (points shop) | No (no approved rule) | No |
-| **Reserve reward points** | Reserve-funded rewards: contributions and help-request donations (B-37) | engine `points`, source `RESERVE` | `OBLIG_RESERVE` | **Yes** (points shop, spent first) | No (no approved rule) | No |
+| **Reserve reward points (REMOVED, legacy balance only)** | No longer issued; old rows kept for audit (B-37 superseded) | engine `points`, source `RESERVE` | `OBLIG_RESERVE` | **Yes** (points shop, spent first) | No (no approved rule) | No |
 | **Purchased Points** | Verified point purchase (B-50) | wallet category `PURCHASED` | `OBLIG_PURCHASED` | Not yet (PENDING_APPROVAL) | **Yes** (B-60 to B-64) | No |
 | **Referral Points** | Qualified referral bonus (B-41) | wallet category `REFERRAL_BONUS` | `OBLIG_REFERRAL` | Not yet | No | No |
 | **Campaign Bonus Points** | Sponsor challenge bonus to wallet (B-81) | wallet category `CAMPAIGN_BONUS` | `OBLIG_CAMPAIGN_WALLET` | Not yet | No | No |

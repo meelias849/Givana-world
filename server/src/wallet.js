@@ -31,7 +31,10 @@ function attachWallet(engine) {
   db.exec(SCHEMA);
   async function registerCategory({ code, label, transferable = 0, spendable = 0 }) {
     const have = await get('SELECT * FROM point_categories WHERE code=?', code);
-    if (have) return have;
+    if (have) {   // the flags are approved policy kept in code: an older database follows the current rule at start-up
+      if (have.transferable !== (transferable ? 1 : 0) || have.spendable !== (spendable ? 1 : 0)) await run('UPDATE point_categories SET transferable=?, spendable=? WHERE code=?', transferable ? 1 : 0, spendable ? 1 : 0, code);
+      return await get('SELECT * FROM point_categories WHERE code=?', code);
+    }
     await run('INSERT INTO point_categories(code,label,transferable,spendable,cash_redeemable) VALUES (?,?,?,?,0)', code, label, transferable ? 1 : 0, spendable ? 1 : 0);
     return await get('SELECT * FROM point_categories WHERE code=?', code);
   }

@@ -40,6 +40,12 @@ test('F1. the member screens work end to end against the real server: Member ID,
     Object.assign(A.PT, await A.s17Load()); html = A.s17MemberHtml(); assert.ok(html.includes('40 points') && html.includes('Sent 50 points to Member ID ' + bd.no));
     Object.assign(B.PT, await B.s17Load()); html = B.s17MemberHtml(); assert.ok(html.includes('47 points') && html.includes('Received 47 points from Member ID ' + d.no) && !html.includes('fee'.concat(' 3')));
     await A.s17Send(PW); assert.equal(A.PT.ok, false);   // a new request with 0 points left in the field: refused, nothing moves
+    // gift: chosen in the panel, no fee, shown as a gift on both sides; the point type selector lists only types that can be sent
+    html = A.s17MemberHtml(); assert.ok(html.includes('id="ptskind"') && html.includes('Gift (no fee)') && html.includes('id="ptscat"') && html.includes('Purchased points (40)'));
+    A.PT.kind = 'GIFT'; A.PT.cat = 'PURCHASED'; A.PT.pts = '25'; await A.s17Fee(); assert.deepEqual([A.PT.tq.kind, A.PT.tq.feePoints, A.PT.tq.receivedPoints], ['GIFT', 0, 25]);
+    await A.s17Send(PW); assert.equal(A.PT.ok, true); assert.match(A.PT.msg, /Gift sent: 25 points to Member ID \d{8}\. They received all 25; there was no fee\./);
+    Object.assign(A.PT, await A.s17Load()); html = A.s17MemberHtml(); assert.ok(html.includes('Gift of 25 points to Member ID ' + bd.no));
+    Object.assign(B.PT, await B.s17Load()); html = B.s17MemberHtml(); assert.ok(html.includes('Gift received: 25 points from Member ID ' + d.no));
   } finally { srv.close(); }
 });
 test('F2. friendly messages when a feature is off or input is wrong; nothing is sent twice while a request is running', async () => {
@@ -169,7 +175,7 @@ test('F10. the referral panel shows the server\'s own numbers and statuses with 
   } finally { srv.close(); }
 });
 
-test('F11. the shop works end to end: products, redeem (Reserve points first), out of stock, retries, orders and purchase history', async () => {
+test('F11. the shop works end to end: products, redeem (legacy points first), out of stock, retries, orders and purchase history', async () => {
   const { e, pu, srv, url, signup, screen } = await boot();
   try {
     const a = await signup('a@example.com'), b = await signup('b@example.com'); await e.upsertProduct({ id: 'p1', name: 'Notebook', pricePoints: 30, stock: 2 }, { role: 'ADMIN', id: 'adm1' }); await e.upsertProduct({ id: 'p2', name: 'Gone', pricePoints: 5, stock: 0 }, { role: 'ADMIN', id: 'adm1' });
@@ -180,9 +186,9 @@ test('F11. the shop works end to end: products, redeem (Reserve points first), o
     const A = screen(a.token); Object.assign(A.SH, await A.s21Load());
     assert.deepEqual(A.SH.products.map(p => [p.id, p.pricePoints]), [['p1', 30]]); assert.equal(A.SH.products[0].stock, undefined); assert.equal(A.SH.w.spendableNow, 120);   // the empty product is not listed; the exact stock is not shown
     let h = A.s21Html(); assert.ok(h.includes('Notebook') && h.includes('30 points') && h.includes('id="shopspend">120') && h.includes('data-shopbuy="p1"') && h.includes('Waiting for payment') && h.includes(intent.ref) && h.includes('No orders yet.'));
-    A.SH.confirm = 'p1'; h = A.s21Html(); assert.ok(h.includes('Spend <b>30 points</b> on Notebook?') && h.includes('Reserve reward points are used first') && h.includes('data-shopok="p1"'));
+    A.SH.confirm = 'p1'; h = A.s21Html(); assert.ok(h.includes('Spend <b>30 points</b> on Notebook?') && h.includes('Any earlier (legacy) reward points are used first') && h.includes('data-shopok="p1"'));
     assert.equal(await A.s21Redeem('p1'), true); assert.match(A.SH.msg, /You redeemed Notebook for 30 points/); assert.equal(A.SH.key, null); assert.equal(A.SH.confirm, null);
-    Object.assign(A.SH, await A.s21Load()); assert.equal(A.SH.w.total, 90); assert.equal(A.SH.w.sources.find(s => s.source === 'RESERVE').points, 0); assert.equal(A.SH.w.sources.find(s => s.source === 'LEVEL_REWARD').points, 90);   // the 20 Reserve points went first, then 10 Level points
+    Object.assign(A.SH, await A.s21Load()); assert.equal(A.SH.w.total, 90); assert.equal(A.SH.w.sources.find(s => s.source === 'LEGACY_RESERVE').points, 0); assert.equal(A.SH.w.sources.find(s => s.source === 'LEVEL_REWARD').points, 90);   // the 20 legacy points went first, then 10 Level points
     assert.deepEqual(A.SH.reds.map(r => [r.name, r.points, r.status, r.fulfillment]), [['Notebook', 30, 'CONFIRMED', 'PENDING']]); assert.ok(A.s21Html().includes('Notebook') && A.s21Html().includes('Waiting for delivery'));
     // a retry with the same key is one order (the page keeps the key until it gets an answer)
     const r1 = await A.bnApi('/me/redeem', { method: 'POST', body: { productId: 'p1', idemKey: 'retry-key-0001' } }), r2 = await A.bnApi('/me/redeem', { method: 'POST', body: { productId: 'p1', idemKey: 'retry-key-0001' } }); assert.equal(r2.duplicate, true); assert.equal(r1.redemptionId, r2.redemptionId);

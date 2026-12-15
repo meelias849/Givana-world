@@ -86,13 +86,13 @@ test('P7. intents are idempotent per member and key; the commission rule version
   await setCommission(e, 1000); await pu.configure({ enabled: false }, SUP); await paid(i);   // a later rule version and switching off change nothing for an intent already made
   assert.equal((await e.get('SELECT rule_version v FROM point_purchases WHERE ref=?', i.ref)).v, 1); assert.equal(await w.balance(m, 'PURCHASED'), 90); assert.equal((await e.reconcile(ADM)).ok, true);
 });
-test('P8. only active members can buy; the ledger and purchase rows cannot be edited or deleted; PURCHASED is the only transferable category', async () => {
+test('P8. only active members can buy; the ledger and purchase rows cannot be edited or deleted; PURCHASED is flagged transferable by its own module', async () => {
   const { e, pu, w, signup, paid } = await make(); const m = await signup('a@example.com'); await e.run("UPDATE members SET status='SUSPENDED' WHERE member=?", m);
   await assert.rejects(pu.createIntent({ member: m, amount: '100', idemKey: 'key-0000001' }), code('ACCOUNT_NOT_ACTIVE'));
   await e.run("UPDATE members SET status='ACTIVE' WHERE member=?", m); const i = await pu.createIntent({ member: m, amount: '100', idemKey: 'key-0000001' }); await paid(i);
   await assert.rejects(e.run('DELETE FROM point_purchases'), /never deleted/); await assert.rejects(e.run("UPDATE wallet_ledger SET amount=999"), /append-only/);
   await assert.rejects(e.run('UPDATE point_purchases SET points=999, liability_minor=99900 WHERE id=1'), /CHECK/i);   // liability must equal points x 100 and add up to the amount
-  const cats = await e.all('SELECT code FROM point_categories WHERE transferable=1'); assert.deepEqual(cats.map(c => c.code), ['PURCHASED']);
+  const cats = await e.all('SELECT code FROM point_categories WHERE transferable=1'); assert.deepEqual(cats.map(c => c.code), ['PURCHASED']);   // this engine loads only the purchases module; other modules register their own flags
 });
 test('P9. admin report matches the books', async () => {
   const { pu, signup, paid } = await make(); const m = await signup('a@example.com');

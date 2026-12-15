@@ -1,5 +1,5 @@
 'use strict';
-// The member's side of the points shop: what can be bought and what was bought. Spending itself stays in engine.redeem (Reserve reward points first, then Level reward
+// The member's side of the points shop: what can be bought and what was bought. Spending itself stays in engine.redeem (legacy points from the removed Reserve category first, if a member still has any, then Level reward
 // points, one atomic transaction, idempotent on the member's key, stock checked inside it). Only the sources whose own rules allow spending are used; nothing here changes that.
 async function attachShop(engine) {
   const { all, err } = engine;

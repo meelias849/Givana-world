@@ -84,7 +84,7 @@ test('N9. production refuses sandbox sales; members see only their own rewards o
   try {
     const get = async (p, tok) => { const x = await fetch(base + p, { headers: { authorization: 'Bearer ' + tok } }); return { status: x.status, j: await x.json() }; };
     const n = await get('/me/network', B.token); assert.equal(n.status, 200); assert.deepEqual([n.j.earnedThisMonth, n.j.monthlyCapPoints, n.j.remainingThisMonth, n.j.totalPoints], [50, 5000, 4950, 50]);
-    assert.deepEqual([n.j.transferable, n.j.withdrawable, n.j.spendable, n.j.monthlyIncomeEnabled], [false, false, false, false]); assert.deepEqual(n.j.recent.map(x => [x.level, x.points]), [[1, 50]]);
+    assert.deepEqual([n.j.transferable, n.j.withdrawable, n.j.spendable, n.j.monthlyIncomeEnabled], [true, false, false, false]); assert.deepEqual(n.j.recent.map(x => [x.level, x.points]), [[1, 50]]);
     assert.equal(/buyer|sponsor|product|price|MS-/i.test(JSON.stringify(n.j)), false); assert.equal((await get('/me/network', A.token)).j.totalPoints, 0);
     assert.equal((await get('/admin/marketplace/report', B.token)).status, 403);
     const rep = await mk.adminReport(ADM); assert.equal(rep.sales, 1); assert.equal(rep.networkPointsOutstanding, 50); assert.equal(rep.monthlyIncomeEnabled, false);

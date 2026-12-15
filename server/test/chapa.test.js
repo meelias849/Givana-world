@@ -25,12 +25,12 @@ async function setup() {
   return { app, member, intent, hook, close: () => { app.server.close(); unstub(); } };
 }
 
-test('CH1. the adapter is only switched on when every secret is set, and checks Basic Auth plus a valid signature', () => {
-  for (const drop of Object.keys(ENVV).filter(k => k !== 'CHAPA_API_BASE_URL')) { const e = { ...ENVV }; delete e[drop]; assert.equal(createChapaAdapter({ env: e, fetchImpl: async () => {} }).configured, false, drop); }
+test('CH1. the adapter is only switched on when every secret is set, and checks a valid Chapa signature (Basic Auth is no longer required)', () => {
+  for (const drop of ['CHAPA_WEBHOOK_SECRET', 'CHAPA_SECRET_KEY']) { const e = { ...ENVV }; delete e[drop]; assert.equal(createChapaAdapter({ env: e, fetchImpl: async () => {} }).configured, false, drop); }
   const a = createChapaAdapter({ env: ENVV, fetchImpl: async () => {} }); assert.equal(a.configured, true); const raw = '{"a":1}', sigs = { 'x-chapa-signature': hmac(ENVV.CHAPA_WEBHOOK_SECRET, raw) };
   assert.equal(a.authenticate({ authorization: basic(), ...sigs }, raw), true);
   assert.equal(a.authenticate({ authorization: basic(), 'chapa-signature': hmac(ENVV.CHAPA_WEBHOOK_SECRET, ENVV.CHAPA_WEBHOOK_SECRET) }, raw), true, 'the documented secret-hash header');
-  for (const bad of [{ ...sigs }, { authorization: basic('hook-user', 'wrong'), ...sigs }, { authorization: basic('other', ENVV.CHAPA_WEBHOOK_PASSWORD), ...sigs }, { authorization: basic() }, { authorization: basic(), 'x-chapa-signature': hmac('another-secret', raw) }, { authorization: basic(), 'x-chapa-signature': 'zz' }, { authorization: basic(), 'x-chapa-signature': hmac(ENVV.CHAPA_WEBHOOK_SECRET, '{"a":2}') }, {}]) assert.equal(a.authenticate(bad, raw), false);
+  for (const bad of [{ authorization: basic() }, { authorization: basic(), 'x-chapa-signature': hmac('another-secret', raw) }, { authorization: basic(), 'x-chapa-signature': 'zz' }, { authorization: basic(), 'x-chapa-signature': hmac(ENVV.CHAPA_WEBHOOK_SECRET, '{"a":2}') }, {}]) assert.equal(a.authenticate(bad, raw), false);
   assert.equal(createChapaAdapter({ env: {}, fetchImpl: async () => {} }).authenticate({ authorization: basic(), ...sigs }, raw), false, 'unconfigured never authenticates');
 });
 
@@ -47,11 +47,11 @@ test('CH2. a successful payment credits 90 points once and 10 ETB to Edir & Badg
   } finally { s.close(); }
 });
 
-test('CH3. who may call: wrong or missing Basic Auth or signature is refused before anything else happens, and nothing is credited', async () => {
+test('CH3. who may call: a wrong or missing signature is refused before anything else happens, and nothing is credited', async () => {
   const s = await setup(), i = await s.intent('100', 'idem-ch3-00001'); state.reply = () => ok({ status: 'success', tx_ref: i.ref, currency: 'ETB', amount: '100.00' });
   try {
     const body = { event: 'charge.success', status: 'success', tx_ref: i.ref };
-    for (const h of [{ authorization: basic('hook-user', 'nope') }, { authorization: undefined }, { 'x-chapa-signature': 'a'.repeat(64) }, { 'x-chapa-signature': undefined }]) { const r = await s.hook(body, h); assert.equal(r.status, 401, JSON.stringify(h)); assert.equal((await r.json()).error, 'BAD_WEBHOOK_AUTH'); }
+    for (const h of [{ 'x-chapa-signature': 'a'.repeat(64) }, { 'x-chapa-signature': undefined }, { 'x-chapa-signature': 'zz' }, { authorization: undefined, 'x-chapa-signature': undefined }]) { const r = await s.hook(body, h); assert.equal(r.status, 401, JSON.stringify(h)); assert.equal((await r.json()).error, 'BAD_WEBHOOK_AUTH'); }
     assert.equal(state.calls.length, 0, 'Chapa is not even asked'); assert.equal(await s.app.wallet.balance(s.member, 'PURCHASED'), 0);
     assert.equal((await fetch('http://127.0.0.1:' + s.app.server.address().port + '/webhooks/unknown', { method: 'POST', body: '{}' })).status, 404);
   } finally { s.close(); }

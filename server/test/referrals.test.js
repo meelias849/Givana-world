@@ -108,9 +108,9 @@ test('R12. disabling bonuses stops new awards and leaves earned ones untouched',
   await pay(m1); await r.deactivatePolicy(SUP1); await pay(m2);
   assert.equal(await w.balance(ref), 50); assert.equal((await row(e, m2)).status, 'PENDING');
 });
-test('R13. wallet ledger: categories lock cash redemption off, referral points are not transferable, entries are append-only and credits idempotent', async () => {
+test('R13. wallet ledger: categories lock cash redemption off, referral points can be transferred or gifted but not cashed out, entries are append-only and credits idempotent', async () => {
   const { e, w, signup } = await make(); const m = await signup('w@example.com');
-  const cat = await e.get("SELECT * FROM point_categories WHERE code='REFERRAL_BONUS'"); assert.deepEqual([cat.transferable, cat.spendable, cat.cash_redeemable], [0, 0, 0]);
+  const cat = await e.get("SELECT * FROM point_categories WHERE code='REFERRAL_BONUS'"); assert.deepEqual([cat.transferable, cat.spendable, cat.cash_redeemable], [1, 0, 0]);
   await assert.rejects(e.run("UPDATE point_categories SET cash_redeemable=1 WHERE code='REFERRAL_BONUS'"), /CHECK/i);
   const a = await w.credit({ member: m, category: 'REFERRAL_BONUS', amount: 5, type: 'T', idemKey: 'k1' }), b = await w.credit({ member: m, category: 'REFERRAL_BONUS', amount: 5, type: 'T', idemKey: 'k1' });
   assert.equal(b.duplicate, true); assert.equal(a.entryId, b.entryId); assert.equal(await w.balance(m), 5);

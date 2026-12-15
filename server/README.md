@@ -29,7 +29,7 @@ Rounding: A–F and Reserve are floored; Standard takes the remainder, so no cen
 Ledger, points and audit tables are append-only (database triggers). Corrections are reversing entries.
 
 Points: 1 point = 1 ETB. Every point is funded when issued (money moves Pool → Obligation) and keeps its source (AF or RESERVE).
-Reserve rewards that cannot be funded wait as PENDING and are issued strictly first-in-first-out when funds arrive.
+Reserve rewards were REMOVED in Dec 2026 (not an approved category): nothing can issue Reserve-funded points, old PENDING rows are left untouched, and points already issued stay as a read-only legacy balance until the owner decides how to treat them.
 
 A–F month: queue = first verified monthly payment per member, ordered by server verification time (ms).
 Levels A 1–10, B 11–110, C 111–1,110, D 1,111–11,110, E 11,111–111,110, F 111,111+. Weights 6/5/4/3/2/1.
@@ -38,7 +38,7 @@ Each level's reward = floor(budget × weight ÷ total weight) in whole points; t
 
 ## Decisions applied (from the product owner)
 1. (Changed 14 Nov 2026) Registration is 100% Standard and gives no points; it is recorded separately from the monthly contribution. The earlier 90/10 split and 10-point reward are retired and kept only as legacy rule history.
-2. The 5% reserve is the Referral Reserve Fund; reserve-funded points are still never unfunded (they wait if the reserve is short).
+2. The 5% reserve is the Referral Reserve Fund; the Referral Reserve funds referral bonuses only and no member points can be issued from it.
 3. FIXED reward mode retired; only the 25% pool. Levels, boundaries, weights and monthly reveal kept.
 4. Members can still give points to help requests; verified money donations also earn 1 point per completed 100 ETB (250 ETB = 2), funded by the Reserve.
 5. A–F rounding remainder stays in the A–F pool and carries forward.
@@ -224,4 +224,4 @@ Owner decisions of 20 Nov 2026. A sale is recorded only from a backend-verified,
 `GET /me/wallet` is the one member-facing wallet: a combined `total`, `spendableNow` (only sources whose own rules allow spending), a breakdown by `sources` (Level reward, Reserve reward, Purchased, Referral bonus, Campaign bonus, Network, Task) and a merged `recent` activity list in which every row names its original source and transaction type. Optional `?source=CODE` narrows the history (never the balances) and `?limit=1..100`. It is a read model in `src/unified.js`: nothing is merged in the accounting. Level reward and Reserve reward points stay in the engine `points` table; every other type keeps its own wallet category, ledger rows, rules and money accounts. Each source states what its own approved rules allow (`spendable`, `transferable`, `withdrawable`) and lists actions with no approved rule as `pendingApproval`; Task points exist as a type with no earning rule (`PENDING_APPROVAL`). References that could name a sale or another person are never returned. Reconciliation checks that every point type appears with its own label and that the per-source totals equal the separate ledgers. The older `balances` field is kept.
 
 ## Points shop (member side)
-`GET /me/products`, `GET /me/redemptions`, `POST /me/redeem {productId, idemKey}` (members only). The shop spends only Reserve reward and Level reward points (Reserve first), as before; no other point type can be spent until its rules are approved.
+`GET /me/products`, `GET /me/redemptions`, `POST /me/redeem {productId, idemKey}` (members only). The shop spends only Level reward points (and any legacy balance from the removed Reserve category) (Reserve first), as before; no other point type can be spent until its rules are approved.

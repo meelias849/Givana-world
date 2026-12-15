@@ -1,3 +1,15 @@
+## Gift and multi-type transfer (Dec 2026, owner decisions)
+- Transfers now work for every point type flagged transferable: Purchased, Referral bonus, Campaign bonus and Network points (owner decision: all eligible points share usage rights). Level reward points and the legacy balance are NOT yet transferable (they live in the engine points table; next step). Task points stay off.
+- New GIFT kind: same minimum, password re-confirmation, idempotency and audit as a transfer, no fee (no gift fee was approved), own record type (ref GF-, wallet types GIFT_OUT / GIFT_IN, rule_id NULL). Transfers keep the approved 5% rule; fees are held in the category that was sent. No database migration is needed.
+- Page: "Send as" (Transfer or Gift) and "Point type" selectors, gift wording in the history.
+- Wallet category flags are code-managed policy and are synced at start-up.
+
+## Slice 2: Reserve Reward removed (Dec 2026)
+- `Reserve Reward` points are not an approved category and can no longer be created: `requestReward` and `adminGrant` refuse with `RESERVE_REWARD_REMOVED`, `processPending` issues nothing, registration and help-request donations no longer request points.
+- The 5% Referral Reserve (`REWARD_RESERVE`) and the 25% A-F pool are untouched. Old PENDING rows and points already issued under source RESERVE are kept (nothing erased or moved); members who still hold them see one read-only "Earlier reward points (legacy)" line, other members see exactly the six approved sources. Redemption honours legacy points first. OWNER DECISION NEEDED: how legacy balances and old PENDING rows are treated.
+- Page: Reserve wording removed ("Referral Reserve Fund (5%)").
+- Found and fixed earlier on real PostgreSQL: ambiguous `balance_minor` in the ledger balance upsert (`foundation.js`).
+
 # Change log
 ## 2026-11-08
 - `baseline-2026-11-08`: files exactly as received. Server 72 tests pass. Protected copies in `backups/` with SHA256SUMS; a commit hook blocks changes to existing backups.

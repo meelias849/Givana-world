@@ -1,4 +1,4 @@
- 'use strict';
+'use strict';
 // Phase A / S2 foundation: account registry, bank accounts, locked-balance rows, transaction headers and versioned (Super Admin) rate rules.
 // Nothing here changes an amount the engine posts. It adds: (1) every ledger account must be registered, (2) non-negative accounts can never be
 // overdrawn, (3) every posted event gets one immutable header (type, source, destination, amount), (4) rate rules have a version history.
@@ -60,9 +60,9 @@ const SEED_ACCOUNTS = [
   ['REWARD_AF_POOL', 'A-F Monthly Reward Pool', 'REWARD_ACCOUNT', 'POOL', 0],
   ['REWARD_RESERVE', 'Referral Reserve Fund (the 5%; legacy name Participation Reserve)', 'REWARD_ACCOUNT', 'POOL', 0],
   ['OBLIG_AF', 'A-F reward obligation to members', 'REWARD_ACCOUNT', 'OBLIGATION', 0],
-  ['OBLIG_RESERVE', 'Reserve-funded points obligation to members', 'REWARD_ACCOUNT', 'OBLIGATION', 0],
+  ['OBLIG_RESERVE', 'Legacy obligation: points issued under the removed Reserve category (no new ones)', 'REWARD_ACCOUNT', 'OBLIGATION', 0],
   ['REDEEMED_AF', 'A-F points redeemed', 'REWARD_ACCOUNT', 'PAID_OUT', 0],
-  ['REDEEMED_RESERVE', 'Reserve-funded points redeemed', 'REWARD_ACCOUNT', 'PAID_OUT', 0],
+  ['REDEEMED_RESERVE', 'Legacy: removed-Reserve points redeemed', 'REWARD_ACCOUNT', 'PAID_OUT', 0],
   ['GIVING_PAYABLE', 'Mandatory Giving payable to beneficiaries (ETB)', 'REWARD_ACCOUNT', 'OBLIGATION', 0],
   ['GIVING_PAID', 'Mandatory Giving paid to beneficiaries', 'REWARD_ACCOUNT', 'PAID_OUT', 0],
   ['HELP_REQUEST_FUNDS', 'Help-request donations (restricted, aggregate; per-beneficiary split comes in S8)', 'RESTRICTED', 'RESTRICTED', 0],

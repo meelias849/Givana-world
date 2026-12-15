@@ -76,3 +76,34 @@ test('T8. the transfer record and wallet rows are append-only; reconciliation ca
   await e.run(require('../testlib/dialect').dropTriggerSql(e, 'holdings_no_update', 'platform_point_holdings')); await e.run('UPDATE platform_point_holdings SET amount = amount + 1');
   assert.equal((await e.reconcile(ADM)).ok, false);
 });
+
+test('T9. a gift moves points with no fee and its own record type; the same safeguards apply (minimum, password, idempotency, atomic, books balance)', async () => {
+  const { e, w, tr, signup, buy, send } = await make(); const a = await signup('ga@x.com'), b = await signup('gb@x.com'); await buy(a, '100');   // 90 purchased points
+  const q = await tr.quote(50, 'GIFT'); assert.deepEqual([q.kind, q.points, q.feePoints, q.receivedPoints, q.feeBps], ['GIFT', 50, 0, 50, 0]);
+  const g = await send(a, b, 50, { kind: 'GIFT' }); assert.equal(g.kind, 'GIFT'); assert.match(g.ref, /^GF-/); assert.deepEqual([g.points, g.feePoints, g.receivedPoints], [50, 0, 50]);
+  assert.equal(await w.balance(a.id, 'PURCHASED'), 40); assert.equal(await w.balance(b.id, 'PURCHASED'), 50);   // the recipient gets every point
+  const row = await e.get('SELECT * FROM member_point_transfers WHERE ref=?', g.ref); assert.equal(row.rule_id, null); assert.equal(row.fee_points, 0);
+  assert.deepEqual((await e.all("SELECT type FROM wallet_ledger WHERE ref=? ORDER BY id", g.ref)).map(r => r.type), ['GIFT_OUT', 'GIFT_IN']);
+  assert.equal((await e.get("SELECT COUNT(*) c FROM platform_point_holdings")).c, 0);                      // no fee was held
+  const mine = await tr.myTransfers(b.actor); assert.deepEqual([mine[0].direction, mine[0].kind, mine[0].points], ['RECEIVED', 'GIFT', 50]);
+  await assert.rejects(send(a, b, 10, { kind: 'GIFT' }), code('BELOW_MINIMUM'));                         // the approved minimum still applies
+  await assert.rejects(send(a, b, 20, { kind: 'GIFT', password: 'wrong password 1' }), code('PASSWORD_INVALID'));
+  await assert.rejects(send(a, b, 20, { kind: 'PRESENT' }), code('BAD_REQUEST'));
+  const again = await tr.transfer({ actor: a.actor, toMemberNo: b.no, points: 30, password: PW, idemKey: 'gift-key-0001', kind: 'GIFT' });
+  const dup = await tr.transfer({ actor: a.actor, toMemberNo: b.no, points: 30, password: PW, idemKey: 'gift-key-0001', kind: 'GIFT' }); assert.equal(dup.duplicate, true); assert.equal(dup.ref, again.ref);
+  await assert.rejects(tr.transfer({ actor: a.actor, toMemberNo: b.no, points: 30, password: PW, idemKey: 'gift-key-0001', kind: 'TRANSFER' }), code('IDEM_CONFLICT'));   // same key, different kind
+  assert.equal(await w.balance(a.id, 'PURCHASED'), 10); assert.equal((await e.reconcile({ role: 'ADMIN', id: 'x' })).ok, true);
+});
+test('T10. any category flagged transferable can be sent or gifted; others cannot; the fee is held in the category that was sent', async () => {
+  const { e, w, tr, signup, send } = await make(); const a = await signup('ta@x.com'), b = await signup('tb@x.com');
+  await w.registerCategory({ code: 'REFERRAL_BONUS', label: 'Referral bonus points', transferable: 1 }); await w.registerCategory({ code: 'TASK', label: 'Task points', transferable: 0 });
+  await w.credit({ member: a.id, category: 'REFERRAL_BONUS', amount: 100, type: 'REFERRAL_BONUS', ref: 'R1', idemKey: 'rb-1' }); await w.credit({ member: a.id, category: 'TASK', amount: 100, type: 'T', idemKey: 'task-1' });
+  const t = await send(a, b, 40, { category: 'REFERRAL_BONUS' }); assert.deepEqual([t.points, t.feePoints, t.receivedPoints, t.category], [40, 2, 38, 'REFERRAL_BONUS']);
+  assert.equal(await w.balance(a.id, 'REFERRAL_BONUS'), 60); assert.equal(await w.balance(b.id, 'REFERRAL_BONUS'), 38); assert.equal(await w.holdingTotal('REFERRAL_BONUS', tr.HOLDER), 2);
+  const g = await send(a, b, 30, { category: 'REFERRAL_BONUS', kind: 'GIFT' }); assert.equal(g.category, 'REFERRAL_BONUS'); assert.equal(await w.balance(b.id, 'REFERRAL_BONUS'), 68);
+  await assert.rejects(send(a, b, 20, { category: 'TASK' }), code('NOT_TRANSFERABLE'));                    // not flagged transferable
+  await assert.rejects(send(a, b, 20, { category: 'NO_SUCH_TYPE' }), code('NOT_TRANSFERABLE'));
+  await assert.rejects(send(a, b, 20, { category: 'purchased; drop' }), code('BAD_REQUEST'));
+  await assert.rejects(send(a, b, 90, { category: 'REFERRAL_BONUS' }), e2 => e2.code === 'INSUFFICIENT_POINTS' || /enough|insufficient/i.test(e2.message));   // only the sent category counts
+  assert.equal((await e.reconcile({ role: 'ADMIN', id: 'x' })).ok, true);
+});

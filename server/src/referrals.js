@@ -63,7 +63,7 @@ async function attachReferrals(engine, wallet, opts = {}) {
   if (policyCols.length && !policyCols.some(c => c.name === 'shortfall_policy')) await run("ALTER TABLE referral_policies ADD COLUMN shortfall_policy TEXT NOT NULL DEFAULT 'HOLD' CHECK (shortfall_policy IN ('HOLD','REJECT'))");
   const F = engine.foundation;
   const SYS = { role: 'SYSTEM', id: 'referrals' };
-  await wallet.registerCategory({ code: 'REFERRAL_BONUS', label: 'Referral bonus points', transferable: 0, spendable: 0 });   // not transferable (approved rule); spending is not enabled
+  await wallet.registerCategory({ code: 'REFERRAL_BONUS', label: 'Referral bonus points', transferable: 1, spendable: 0 });   // may be transferred or gifted (owner decision, Dec 2026); spending is not enabled
   // ---------- codes ----------
   async function ensureCode(member) {
     const have = await get('SELECT code FROM referral_codes WHERE member=?', member); if (have) return have.code;

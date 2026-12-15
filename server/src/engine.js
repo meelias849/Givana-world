@@ -90,34 +90,13 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
   const OBLIG = { AF: 'OBLIG_AF', RESERVE: 'OBLIG_RESERVE' };
   const POOL = { AF: 'REWARD_AF_POOL', RESERVE: 'REWARD_RESERVE' };
 
-  // Funded issuance from the Participation Reserve. Never creates unfunded points.
-  async function issueFromReserve(member, points, type, key, paymentId, ts) {
-    const cost = points * 100;
-    await post('issue:' + key, 'POINTS_ISSUED', [{ account: POOL.RESERVE, amount: -cost }, { account: OBLIG.RESERVE, amount: cost }], { member, paymentId, period: await M.periodOf(ts || clock()) });
-    await run('INSERT INTO points(ts_ms,member,source,amount,type,payment_id,period,idem_key) VALUES (?,?,?,?,?,?,?,?)', ts || clock(), member, 'RESERVE', points, type, paymentId || null, await M.periodOf(ts || clock()), key);
-  }
-  async function processPending() {
-    return await tx(async () => {
-      let issued = 0;
-      for (const r of (await all("SELECT * FROM pending_rewards WHERE status='PENDING' ORDER BY id"))) {   // strict FIFO
-        if ((await balance(POOL.RESERVE)) < r.points * 100) break;
-        await issueFromReserve(r.member, r.points, r.type, r.idem_key, r.payment_id);
-        await run("UPDATE pending_rewards SET status='ISSUED', issued_ms=? WHERE id=?", clock(), r.id); issued++;
-      }
-      return issued;
-    });
-  }
-  // Returns ISSUED | PENDING | DUPLICATE. Idempotent on `key`.
-  async function requestReward({ member, type, points, key, paymentId }) {
-    if (!(Number.isInteger(points) && points > 0)) throw err('BAD_POINTS');
-    return await tx(async () => {
-      if ((await get('SELECT 1 x FROM pending_rewards WHERE idem_key=?', key))) return { status: 'DUPLICATE' };
-      await run("INSERT INTO pending_rewards(created_ms,member,type,points,payment_id,idem_key,status) VALUES (?,?,?,?,?,?,'PENDING')", clock(), member, type, points, paymentId || null, key);
-      await processPending();
-      const st = (await get('SELECT status FROM pending_rewards WHERE idem_key=?', key)).status;
-      return { status: st === 'ISSUED' ? 'ISSUED' : 'PENDING' };
-    });
-  }
+  // RESERVE REWARD REMOVED (owner spec, Dec 2026): "Reserve Reward" points were never an approved category. The 5% Referral Reserve (account
+  // REWARD_RESERVE) funds referral bonuses only, so nothing may issue member points from it. Points already issued under the old category stay in
+  // the `points` table (source RESERVE) and stay redeemable, so no historical balance is erased or moved; whether and how they are converted is an
+  // owner policy decision. Old PENDING rows in pending_rewards are left exactly as they are (never issued, never cancelled).
+  const reserveRewardRemoved = () => err('RESERVE_REWARD_REMOVED', 'Reserve reward points are not an approved point category; no new ones can be issued');
+  async function processPending() { return 0; }
+  async function requestReward() { throw reserveRewardRemoved(); }
 
   // ---------- payments ----------
   const rejectEvent = async (e, reason) => { await run('INSERT INTO payment_events_rejected(ts_ms,provider,provider_ref,status,reason) VALUES (?,?,?,?,?)', clock(), e.provider || null, e.providerRef || null, e.status || null, reason); return { allocated: false, reason }; };
@@ -156,8 +135,6 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
         const rr = (await F.activeRule('REGISTRATION', ts)).params;   // versioned rule in force at the verification time (owner: 100% Standard, no points)
         alloc = M.allocateRegistration(amt, { reserveBps: rr.reserve_bps });
         await post('pay:' + pid, 'ALLOCATION', [{ account: 'EXTERNAL', amount: -amt }, { account: 'STANDARD', amount: alloc.standard }, { account: POOL.RESERVE, amount: alloc.reserve }], ctx);
-        const pts = rr.reward_points;
-        if (pts > 0 && e.registrationComplete !== false) rewards.push(await requestReward({ member: e.member, type: 'REGISTRATION_REWARD', points: pts, key: 'reg:' + e.member, paymentId: pid }));
       } else if (e.kind === 'MONTHLY') {
         const mr = (await F.activeRule('MONTHLY', ts)).params;
         alloc = M.allocateMonthly(amt, { afBps: mr.af_bps, reserveBps: mr.reserve_bps });
@@ -168,9 +145,6 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
         const dest = sinks.donationAccount ? await sinks.donationAccount(e.caseId) : 'HELP_REQUEST_FUNDS';   // per-beneficiary restricted ledger when the beneficiary is approved
         alloc = { helpFunds: amt, account: dest };
         await post('pay:' + pid, 'ALLOCATION', [{ account: 'EXTERNAL', amount: -amt }, { account: dest, amount: amt }], ctx);
-        const blocks = Math.floor(amt / (await cfg('donation_block_minor')));
-        const pts = blocks * (await cfg('donation_points_per_block'));
-        if (pts > 0) rewards.push(await requestReward({ member: e.member, type: 'HELP_DONATION_REWARD', points: pts, key: 'hd:' + pid, paymentId: pid }));
       } else { // SPONSOR | SUPPORT -> Standard, never counted as member contribution
         alloc = { standard: amt };
         await post('pay:' + pid, 'ALLOCATION', [{ account: 'EXTERNAL', amount: -amt }, { account: 'STANDARD', amount: amt }], ctx);
@@ -287,7 +261,7 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
       if ((await run('UPDATE products SET stock=stock-1 WHERE id=? AND stock>0', productId)).changes !== 1) throw err('OUT_OF_STOCK');
       const id = Number((await run("INSERT INTO redemptions(ts_ms,member,product_id,points,status,fulfillment,idem_key) VALUES (?,?,?,?, 'CONFIRMED','PENDING',?)", clock(), member, productId, p.price_points, idemKey)).lastInsertRowid);
       let left = p.price_points;
-      for (const src of ['RESERVE', 'AF']) {            // spend Reserve-funded points first, then A-F (documented policy)
+      for (const src of ['RESERVE', 'AF']) {            // legacy points (old Reserve category, no longer issued) are honoured first, then A-F
         const take = Math.min(left, await pointsBalance(member, src)); if (take <= 0) continue;
         await run('INSERT INTO points(ts_ms,member,source,amount,type,ref,period,idem_key) VALUES (?,?,?,?,?,?,?,?)', clock(), member, src, -take, 'REDEMPTION', 'redemption:' + id, await M.periodOf(clock()), `red:${id}:${src}`);
         await post(`redeem:${id}:${src}`, 'REDEMPTION', [{ account: OBLIG[src], amount: -take * 100 }, { account: 'REDEEMED_' + src, amount: take * 100 }], { member, period: await M.periodOf(clock()), meta: { product: productId, fulfiller: p.fulfiller } });
@@ -324,11 +298,9 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
   async function setFulfillment(id, status, actor) { authorize(actor, 'ADMIN'); if (!Number.isSafeInteger(id) || id < 1) throw err('BAD_REQUEST', 'order id must be a positive whole number'); if (!(await get('SELECT 1 x FROM redemptions WHERE id=?', id))) throw err('NOT_FOUND'); if (!['PENDING', 'SHIPPED', 'DELIVERED'].includes(status)) throw err('BAD_STATUS'); await run('UPDATE redemptions SET fulfillment=? WHERE id=?', status, id); await audit(actor, 'FULFILLMENT', id, { status }); }
 
   // ---------- admin adjustment: still funded, still audited ----------
-  async function adminGrant({ member, points, reason, key }, actor) {
+  async function adminGrant(_args, actor) {
     authorize(actor, 'SUPER_ADMIN');
-    if (!reason || !key) throw err('REASON_AND_KEY_REQUIRED');
-    await audit(actor, 'ADMIN_GRANT_REQUESTED', member, { points, reason, key });
-    return await requestReward({ member, type: 'ADMIN_GRANT', points, key: 'grant:' + key });
+    throw reserveRewardRemoved();   // arbitrary point creation is not allowed; every credit needs an approved source and verified funding
   }
 
   // ---------- reporting & reconciliation ----------

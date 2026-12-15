@@ -77,7 +77,7 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       const id = n => Number(m[n]);
       const R = (method, re, fn) => { if (req.method !== method) return false; m = re.exec(p); if (!m) return false; return fn; };
       // ---- existing finance routes ----
-      if (p === '/me/points' && req.method === 'GET') return send(res, 200, { total: await engine.pointsBalance(actor.id), reserve: await engine.pointsBalance(actor.id, 'RESERVE'), af: await engine.pointsBalance(actor.id, 'AF') });
+      if (p === '/me/points' && req.method === 'GET') return send(res, 200, { total: await engine.pointsBalance(actor.id), legacy: await engine.pointsBalance(actor.id, 'RESERVE'), af: await engine.pointsBalance(actor.id, 'AF') });
       if ((m = /^\/me\/period\/(\d{4}-\d{2})$/.exec(p))) return send(res, 200, await engine.memberResult(actor.id, m[1]));
       if (SH && p === '/me/products' && req.method === 'GET') return send(res, 200, await SH.products(actor));
       if (SH && p === '/me/redemptions' && req.method === 'GET') return send(res, 200, await SH.myRedemptions(actor));
@@ -242,9 +242,9 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         if (p === '/admin/settlement/position' && req.method === 'GET') return send(res, 200, await BR.position(actor));
       }
       if (TR) {
-        if (p === '/points/transfer-quote' && req.method === 'GET') return send(res, 200, await TR.quote(q.get('points')));
+        if (p === '/points/transfer-quote' && req.method === 'GET') return send(res, 200, await TR.quote(q.get('points'), q.get('kind')));
         if (p === '/me/points/transfers' && req.method === 'GET') return send(res, 200, await TR.myTransfers(actor));
-        if (p === '/me/points/transfers' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('xfer:' + actor.id, 10, 3600e3); return send(res, 200, await TR.transfer({ actor, toMemberNo: body.toMemberNo, points: body.points, password: body.password, idemKey: body.idemKey })); }
+        if (p === '/me/points/transfers' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('xfer:' + actor.id, 10, 3600e3); return send(res, 200, await TR.transfer({ actor, toMemberNo: body.toMemberNo, points: body.points, password: body.password, idemKey: body.idemKey, category: body.category, kind: body.kind })); }
         if (p === '/admin/transfers/report' && req.method === 'GET') return send(res, 200, await TR.adminReport(actor));
         if (p === '/admin/transfers/settings' && req.method === 'GET') return send(res, 200, await TR.settings(actor));
         if (p === '/admin/transfers/settings' && req.method === 'POST') return send(res, 200, await TR.configure(body, actor));

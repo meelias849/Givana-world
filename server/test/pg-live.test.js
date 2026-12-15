@@ -20,6 +20,11 @@ async function fresh(opts = {}) {
 }
 const SUPER = { role: 'SUPER_ADMIN', id: 'root' }, ADMIN = { role: 'ADMIN', id: 'adm' };
 const pay = (e, ref, member = 'a', amountMinor = 10000, kind = 'MONTHLY') => e.ingestPaymentEvent({ provider: 'SANDBOX', providerRef: ref, status: 'SUCCEEDED', kind, member, amountMinor, currency: 'ETB', sandbox: true });
+
+let lseq = 0;
+const seedLevel = async (e, member, pts) => { const c = pts * 100, n = ++lseq;   // a funded Level Reward credit (source AF), the same two writes the monthly reveal makes; Reserve-funded grants no longer exist
+  await e.tx(async () => { await e.post('lseed:' + n, 'POINTS_ISSUED', [{ account: 'REWARD_AF_POOL', amount: -c }, { account: 'OBLIG_AF', amount: c }], { member });
+    await e.run('INSERT INTO points(ts_ms,member,source,amount,type,period,idem_key) VALUES (?,?,?,?,?,?,?)', Date.now(), member, 'AF', pts, 'AF_REWARD', '2026-01', 'lseed' + n); }); };
 test.after(async () => { if (!URL_) return; for (const s of schemas) { try { await pool.query(`DROP SCHEMA IF EXISTS ${s} CASCADE`); } catch (_) {} } for (const r of roles) { try { await pool.query(`DROP OWNED BY ${r}`); await pool.query(`DROP ROLE IF EXISTS ${r}`); } catch (_) {} } await pool.end(); });
 
 T('L1. migrations on a clean schema create every table; a repeat run changes nothing', async () => {
@@ -43,7 +48,7 @@ T('L3. rollback: an error inside a transaction leaves nothing behind; nested tra
   assert.equal(await e.get('SELECT 1 x FROM config WHERE key=?', 'n1'), undefined);
 });
 T('L4. unique constraints raise 23505; append-only tables refuse UPDATE, DELETE and TRUNCATE', async () => {
-  const e = await fresh(); await pay(e, 'u1');
+  const e = await fresh(); await pay(e, 'u1'); await e.run("INSERT INTO points(ts_ms,member,source,amount,type,period,idem_key) VALUES (1,'seed','RESERVE',1,'TEST','2026-01','l4-seed')"); await e.run("INSERT INTO audit(ts_ms,actor,action) VALUES (1,'seed','L4_SEED')");   // a row must exist, or a row-level trigger has nothing to refuse
   await assert.rejects(e.run("INSERT INTO payments(provider,provider_ref,kind,amount_minor,currency,status,sandbox,verified_ms,period) VALUES ('SANDBOX','u1','MONTHLY',1,'ETB','VERIFIED',1,1,'2026-01')"), err => err.code === '23505');
   for (const sql of ['UPDATE ledger SET amount_minor=1', 'DELETE FROM ledger', 'TRUNCATE ledger', 'UPDATE points SET amount=1', 'DELETE FROM audit']) await assert.rejects(e.run(sql), /append-only|never|cannot/i, sql);
 });
@@ -64,7 +69,7 @@ T('L7. concurrent payments from many members: all posted once, totals exact, boo
   assert.equal((await e.get("SELECT COALESCE(SUM(amount_minor),0) s FROM ledger WHERE type='ALLOCATION'")).s, 0); assert.equal((await e.reconcile(ADMIN)).ok, true);
 });
 T('L8. concurrent point operations: stock never oversold, points never negative, the member is charged only for confirmed orders', async () => {
-  const e = await fresh(); await pay(e, 'fund', 'funder', 100000); await e.adminGrant({ member: 'shopper', points: 40, reason: 'live test funding', key: 'live-grant-1' }, SUPER);
+  const e = await fresh(); await pay(e, 'fund', 'funder', 100000); await seedLevel(e, 'shopper', 40);
   await e.upsertProduct({ id: 'cup', name: 'Cup', pricePoints: 10, stock: 3 }, ADMIN);
   const rs = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => e.redeem({ member: 'shopper', productId: 'cup', idemKey: 'live-key-' + i })));
   const ok = rs.filter(r => r.status === 'fulfilled' && r.value.status === 'CONFIRMED').length; assert.equal(ok, 3);
@@ -109,9 +114,9 @@ T('L13. SEPARATE ROLES: the migration role owns the schema; the application role
   try {
     const who = await appPool.query('SELECT current_user u, (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) su'); assert.equal(who.rows[0].u, role); assert.equal(who.rows[0].su, false);
     let t = Date.UTC(2026, 0, 10); const handle = await openPostgres({ pool: appPool }), e = await createEngine({ handle, clock: () => t++ });
-    await pay(e, 'role-1', 'ra'); await pay(e, 'role-2', 'rb'); await e.adminGrant({ member: 'shopper', points: 20, reason: 'role test funding', key: 'role-grant-1' }, SUPER);
-    await e.upsertProduct({ id: 'cup', name: 'Cup', pricePoints: 10, stock: 2 }, ADMIN); assert.equal((await e.redeem({ member: 'shopper', productId: 'cup', idemKey: 'role-key-1' })).status, 'CONFIRMED');
+    await pay(e, 'role-1', 'ra', 100000); await pay(e, 'role-2', 'rb', 100000);
     t = Date.UTC(2026, 1, 1); assert.deepEqual((await e.autoReveal()).revealed, ['2026-01']); assert.equal((await e.reconcile(ADMIN)).ok, true);
+    await e.upsertProduct({ id: 'cup', name: 'Cup', pricePoints: 10, stock: 2 }, ADMIN); assert.equal((await e.redeem({ member: 'ra', productId: 'cup', idemKey: 'role-key-1' })).status, 'CONFIRMED');   // Level Reward points come from the real monthly reveal, as the application role
     // 3. everything an attacker with the application's credentials might try
     const denied = async (sql, code = '42501') => { await assert.rejects(appPool.query(sql), err => { assert.equal(err.code, code, sql + ' -> ' + err.code + ' ' + err.message); return true; }); };
     await denied('CREATE TABLE sneaky (a int)'); await denied(`CREATE TABLE ${schema}.sneaky (a int)`); await denied('ALTER TABLE ledger ADD COLUMN z int'); await denied('DROP TABLE ledger'); await denied('DROP TABLE payments');
