@@ -18,7 +18,7 @@ function migPool({ existingTables = 0, recorded = {} } = {}) {
 }
 test('PM1. migrations apply once inside ONE transaction with the lock, are recorded with their checksum, and the file\'s own BEGIN/COMMIT are not sent', async () => {
   const { pool, rec } = migPool(); const r = await applyMigrations({ pool, schema: 'givana_x' });
-  assert.deepEqual(r.applied, files().map(f => f.version)); assert.equal(files().length, 3); for (const f of files()) assert.equal(rec[f.version], f.checksum);
+  assert.deepEqual(r.applied, files().map(f => f.version)); assert.equal(files().length, 4); for (const f of files()) assert.equal(rec[f.version], f.checksum);
   const texts = pool.log.filter(l => l.text).map(l => l.text);
   assert.equal(texts[0], 'BEGIN'); assert.match(texts[1], /pg_advisory_xact_lock/); assert.ok(texts.includes('CREATE SCHEMA IF NOT EXISTS givana_x')); assert.equal(texts[texts.length - 1], 'COMMIT');
   assert.equal(texts.filter(t => t === 'BEGIN').length, 1); assert.equal(texts.filter(t => t === 'COMMIT').length, 1);   // still ONE transaction for both files
@@ -26,10 +26,10 @@ test('PM1. migrations apply once inside ONE transaction with the lock, are recor
 });
 test('PM2. a second run changes nothing (repeat safety)', async () => {
   const { pool, rec } = migPool({ recorded: Object.fromEntries(files().map(f => [f.version, f.checksum])) }); const r = await applyMigrations({ pool });
-  assert.deepEqual(r, { applied: [], skipped: files().map(f => f.version) }); assert.ok(!pool.log.some(l => /CREATE TABLE config|CREATE TABLE user_mfa/.test(l.text || ''))); assert.equal(Object.keys(rec).length, 3);
+  assert.deepEqual(r, { applied: [], skipped: files().map(f => f.version) }); assert.ok(!pool.log.some(l => /CREATE TABLE config|CREATE TABLE user_mfa/.test(l.text || ''))); assert.equal(Object.keys(rec).length, 4);
   // a database that was set up before two-step sign-in existed gets ONLY the new file, and 001 is not touched
   const old = migPool({ recorded: { '001_schema.sql': files()[0].checksum } }); const r2 = await applyMigrations({ pool: old.pool });
-  assert.deepEqual(r2, { applied: ['002_mfa.sql', '003_purchase_split_90_10.sql'], skipped: ['001_schema.sql'] }); assert.ok(!old.pool.log.some(l => /CREATE TABLE config/.test(l.text || ''))); assert.ok(old.pool.log.some(l => /CREATE TABLE user_mfa/.test(l.text || '')));
+  assert.deepEqual(r2, { applied: ['002_mfa.sql', '003_purchase_split_90_10.sql', '004_manual_payments.sql'], skipped: ['001_schema.sql'] }); assert.ok(!old.pool.log.some(l => /CREATE TABLE config/.test(l.text || ''))); assert.ok(old.pool.log.some(l => /CREATE TABLE user_mfa/.test(l.text || '')));
 });
 test('PM3. an already-applied migration whose file changed is refused, and the transaction is rolled back', async () => {
   const { pool } = migPool({ recorded: { '001_schema.sql': 'f'.repeat(64) } });

@@ -34,18 +34,18 @@ test('F1. the member screens work end to end against the real server: Member ID,
     Object.assign(A.PT, d); let html = A.s17MemberHtml(); assert.ok(html.includes(d.no) && html.includes('Purchased points') && html.includes('Total: <b id="ptstotal">90 points</b>') && html.includes('Task points') && html.includes('waiting for approval') && html.includes('90 points') && html.includes('Start purchase') && html.includes('90 points') && html.includes('10.00 ETB'));
     await A.s17Buy(); assert.match(A.PT.intent.ref, /^PP-/); assert.equal(A.PT.key, null);
     const bd = await B.s17Load(); await tr.configure({ enabled: true }, SUP);
-    A.PT.to = bd.no; A.PT.pts = '50'; await A.s17Fee(); assert.deepEqual([A.PT.tq.feePoints, A.PT.tq.receivedPoints], [3, 47]); assert.equal(A.PT.look.memberNo, bd.no); assert.ok(A.s17MemberHtml().includes('Recipient: <b>') && A.s17MemberHtml().includes('Make sure this is the person you mean')); assert.equal(A.PT.look.identity.includes('lvl1@example.com'), false);
+    A.PT.to = bd.no; A.PT.pts = '50'; await A.s17Fee(); assert.deepEqual([A.PT.tq.feePoints, A.PT.tq.receivedPoints], [5, 45]); assert.equal(A.PT.look.memberNo, bd.no); assert.ok(A.s17MemberHtml().includes('Recipient: <b>') && A.s17MemberHtml().includes('Make sure this is the person you mean')); assert.equal(A.PT.look.identity.includes('lvl1@example.com'), false);
     await A.s17Send('wrong password 1'); assert.equal(A.PT.ok, false); assert.equal(A.PT.msg, 'Your password was not accepted.'); assert.ok(A.PT.key, 'the same attempt key is kept for a retry');
-    const key = A.PT.key; await A.s17Send(PW); assert.equal(A.PT.ok, true); assert.match(A.PT.msg, /Sent 50 points to Member ID \d{8}\. They received 47; the fee was 3\./); assert.notEqual(A.PT.key, key);
+    const key = A.PT.key; await A.s17Send(PW); assert.equal(A.PT.ok, true); assert.match(A.PT.msg, /Sent 50 points to Member ID \d{8}\. They received 45; the fee \(5\) went to the Edir & Badge Account\./); assert.notEqual(A.PT.key, key);
     Object.assign(A.PT, await A.s17Load()); html = A.s17MemberHtml(); assert.ok(html.includes('40 points') && html.includes('Sent 50 points to Member ID ' + bd.no));
-    Object.assign(B.PT, await B.s17Load()); html = B.s17MemberHtml(); assert.ok(html.includes('47 points') && html.includes('Received 47 points from Member ID ' + d.no) && !html.includes('fee'.concat(' 3')));
+    Object.assign(B.PT, await B.s17Load()); html = B.s17MemberHtml(); assert.ok(html.includes('45 points') && html.includes('Received 45 points from Member ID ' + d.no) && !html.includes('fee'.concat(' 5')));
     await A.s17Send(PW); assert.equal(A.PT.ok, false);   // a new request with 0 points left in the field: refused, nothing moves
     // gift: chosen in the panel, no fee, shown as a gift on both sides; the point type selector lists only types that can be sent
-    html = A.s17MemberHtml(); assert.ok(html.includes('id="ptskind"') && html.includes('Gift (no fee)') && html.includes('id="ptscat"') && html.includes('Purchased points (40)'));
-    A.PT.kind = 'GIFT'; A.PT.cat = 'PURCHASED'; A.PT.pts = '25'; await A.s17Fee(); assert.deepEqual([A.PT.tq.kind, A.PT.tq.feePoints, A.PT.tq.receivedPoints], ['GIFT', 0, 25]);
-    await A.s17Send(PW); assert.equal(A.PT.ok, true); assert.match(A.PT.msg, /Gift sent: 25 points to Member ID \d{8}\. They received all 25; there was no fee\./);
+    html = A.s17MemberHtml(); assert.ok(html.includes('id="ptskind"') && html.includes('Gift (5% to Edir &amp; Badge)') || html.includes('Gift (5% to Edir & Badge)') && html.includes('id="ptscat"') && html.includes('Purchased points (40)'));
+    A.PT.kind = 'GIFT'; A.PT.cat = 'PURCHASED'; A.PT.pts = '25'; await A.s17Fee(); assert.deepEqual([A.PT.tq.kind, A.PT.tq.feePoints, A.PT.tq.receivedPoints], ['GIFT', 2, 23]);
+    await A.s17Send(PW); assert.equal(A.PT.ok, true); assert.match(A.PT.msg, /Gift sent: 25 points to Member ID \d{8}\. They received 23; the 5% gift fee \(2\) went to the Edir & Badge Account\./);
     Object.assign(A.PT, await A.s17Load()); html = A.s17MemberHtml(); assert.ok(html.includes('Gift of 25 points to Member ID ' + bd.no));
-    Object.assign(B.PT, await B.s17Load()); html = B.s17MemberHtml(); assert.ok(html.includes('Gift received: 25 points from Member ID ' + d.no));
+    Object.assign(B.PT, await B.s17Load()); html = B.s17MemberHtml(); assert.ok(html.includes('Gift received: 23 points from Member ID ' + d.no));
   } finally { srv.close(); }
 });
 test('F2. friendly messages when a feature is off or input is wrong; nothing is sent twice while a request is running', async () => {
@@ -279,4 +279,21 @@ test('F-backup. the backup card appears only for a signed-in Super Admin, never 
   const P = screen('', {}); P.AC.session = { role: 'SUPER_ADMIN', needsSetup: true }; assert.ok(!P.s19Html().includes('acbackup'), 'setup first');
   assert.ok(HTML.includes('"/admin/backup"') && HTML.includes('SHA-256') && HTML.includes('two different safe places outside AletCloud'));
   } finally { srv.close(); }
+});
+
+test('F20. the manual payment screens: closed state, instructions, receipt upload, statuses, staff queue, only a Super Admin sees Approve and the settings; everything is escaped', () => {
+  const src = between('/* ===== Manual payments', "{const _a3=admin;admin=function(){_a3();mpayAdminPanel()}}\n").replace(/\{const _w3=wallet;[^\n]*\n/, '');
+  const run = (expr, session, setup = '') => vm.runInNewContext(src + setup + expr, { esc, AC: { session }, $: () => null, FIN: {}, tab: 'admin' });
+  assert.ok(run('mpayHtml()', { role: 'MEMBER' }, 'MPY.info={enabled:false};').includes('not open yet'));
+  const open = "MPY.info={enabled:true,instructions:'CBE <b>1000</b>',kinds:['REGISTRATION','MONTHLY','HELP_DONATION','POINT_PURCHASE'],fixedAmounts:{REGISTRATION:'100.00',MONTHLY:'100.00'}};MPY.list=[{id:3,ref:'MP-1',kind:'MONTHLY',amount:'100.00',bankReference:'FT1<x>',status:'SUBMITTED'},{id:4,ref:'MP-2',kind:'MONTHLY',amount:'100.00',bankReference:'FT2',status:'REJECTED',rejectReason:'bank shows 60'}];";
+  const h = run('mpayHtml()', { role: 'MEMBER' }, open);
+  assert.ok(h.includes('id="mpfile"') && h.includes('id="mpref"') && h.includes('Monthly Givana Membership Contribution') && h.includes('value="100.00" readonly'));   // the approved fixed amount cannot be edited
+  assert.ok(h.includes('CBE &lt;b&gt;1000&lt;/b&gt;') && h.includes('FT1&lt;x&gt;') && !h.includes('<b>1000</b>'));                                              // escaped
+  assert.ok(h.includes('data-mpcancel="3"') && !h.includes('data-mpcancel="4"') && h.includes('Rejected: bank shows 60'));
+  assert.ok(run('mpayHtml()', { role: 'MEMBER' }, open + "MPY.kind='HELP_DONATION';").includes('id="mpcase"'));
+  const staff = "MPA.cfg={enabled:true,instructions:'CBE'};MPA.list=[{id:5,ref:'MP-5',member:'m1',kind:'MONTHLY',amount:'100.00',paidOn:'2026-01-09',bankReference:'FT5',status:'SUBMITTED',receiptSeenBefore:true},{id:6,ref:'MP-6',member:'m2',kind:'REGISTRATION',amount:'100.00',paidOn:'2026-01-09',bankReference:'FT6',status:'VERIFIED',verifiedBy:'adm1',verifiedAmount:'100.00'}];";
+  const adm = run('mpayAdminHtml()', { role: 'ADMIN' }, staff), sup = run('mpayAdminHtml()', { role: 'SUPER_ADMIN' }, staff);
+  assert.ok(adm.includes('data-mpact="verify:5"') && adm.includes('This receipt photo was used before') && adm.includes('A Super Admin approves next.'));
+  assert.ok(!adm.includes('data-mpact="approve:6"') && !adm.includes('mpcfgsave'));                           // an Admin can check but not approve or change the instructions
+  assert.ok(sup.includes('data-mpact="approve:6"') && sup.includes('mpcfgsave') && sup.includes('data-mpact="reject:6"'));
 });

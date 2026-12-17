@@ -66,8 +66,8 @@ test('U3. real flows show up with the right source: a purchase, a transfer sent 
     const i = await t.purchases.createIntent({ member: A.id, amount: '100', idemKey: 'fund-0000001' }); await t.purchases.ingest({ provider: 'SANDBOX', providerRef: 'p1', status: 'SUCCEEDED', currency: 'ETB', amountMinor: i.grossMinor, intentRef: i.ref, sandbox: true });
     t.adv(1000); await t.transfers.transfer({ actor: { role: 'MEMBER', id: A.id }, toMemberNo: await t.accounts.memberNoOf(B.id), points: 50, password: PW, idemKey: 'xfer-0000002' });
     const wa = (await t.get('/me/wallet', A.token)).j, wb = (await t.get('/me/wallet', B.token)).j;
-    assert.equal(wa.total, 40); assert.equal(wb.total, 47); assert.deepEqual(wa.recent.map(x => [x.source, x.type, x.points]).slice(0, 2), [['PURCHASED', 'TRANSFER_OUT', -50], ['PURCHASED', wa.recent[1].type, 90]]);
-    assert.deepEqual(wb.recent.map(x => [x.source, x.type, x.typeLabel, x.points]), [['PURCHASED', 'TRANSFER_IN', 'Received from another member', 47]]); assert.equal(wa.recent[0].typeLabel, 'Sent to another member');
+    assert.equal(wa.total, 40); assert.equal(wb.total, 45); assert.deepEqual(wa.recent.map(x => [x.source, x.type, x.points]).slice(0, 2), [['PURCHASED', 'TRANSFER_OUT', -50], ['PURCHASED', wa.recent[1].type, 90]]);
+    assert.deepEqual(wb.recent.map(x => [x.source, x.type, x.typeLabel, x.points]), [['PURCHASED', 'TRANSFER_IN', 'Received from another member', 45]]); assert.equal(wa.recent[0].typeLabel, 'Sent to another member');
     assert.equal((await t.engine.reconcile(ADM)).ok, true);
   } finally { t.server.close(); }
 });

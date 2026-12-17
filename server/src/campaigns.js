@@ -61,7 +61,7 @@ const MODES = ['WALLET', 'DIRECT_ONLY', 'CHOICE'];
 async function attachCampaigns(engine, wallet) {
   const { get, all, run, tx, err, clock, audit, actorId } = engine, F = engine.foundation;
   engine.db.exec(SCHEMA);
-  await wallet.registerCategory({ code: 'CAMPAIGN_BONUS', label: 'Campaign bonus points', transferable: 1, spendable: 0 });
+  await wallet.registerCategory({ code: 'CAMPAIGN_BONUS', label: 'Campaign bonus points', transferable: 0, spendable: 0 })   // sponsor-funded money: it cannot be sent, gifted or charged a fee to Edir until the owner decides;
   const SPB = id => 'SPB:' + id, CMP = id => 'CMP:' + id, BEN = id => 'BEN:' + id, PV = async () => await F.pointValueMinor(clock());
   const need = (c, code, msg) => { if (!c) throw err(code, msg); };
   const role = (a, ...r) => need(a && r.includes(a.role), 'FORBIDDEN', 'your role cannot do this');

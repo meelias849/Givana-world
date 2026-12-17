@@ -1836,7 +1836,7 @@ function s17MemberHtml(){
  const W=PT.w,act=s=>[s.spendable?"can be spent":"cannot be spent yet",s.transferable?"can be sent to another member":"cannot be sent to another member"].join(" \u2022 ");
  const wal=W?`<p>Total: <b id="ptstotal">${esc(W.total)} points</b></p><p class="mu">${esc(W.note)}</p>`+W.sources.map(s=>`<div class="row"><div><b>${esc(s.label)}</b><div class="mu">${esc(s.earnedFrom)}</div><div class="mu">${esc(act(s))}${s.pendingApproval&&s.pendingApproval.length?" \u2022 waiting for approval: "+esc(s.pendingApproval.join(", ")):""}</div></div><b>${esc(s.points)} points</b></div>`).join("")+`<h3 style="margin-top:14px">Recent activity</h3>`+(W.recent.length?W.recent.slice(0,15).map(r=>`<div class="row"><div>${esc(s17Utc(r.ts))} \u2022 ${esc(r.sourceLabel)} \u2022 ${esc(r.typeLabel)}</div><b>${r.points>0?"+":""}${esc(r.points)}</b></div>`).join(""):'<p class="mu">No activity yet.</p>'):'<p class="mu">Your points are not loaded.</p>';
  const q=PT.quote,tq=PT.tq,sendable=W?W.sources.filter(x=>x.transferable&&x.source).map(x=>({code:x.source,label:x.label,points:x.points})):[];if(sendable.length&&!sendable.some(x=>x.code===PT.cat))PT.cat=sendable[0].code;
- const hist=PT.hist.length?PT.hist.slice(0,10).map(h=>h.direction==="SENT"?`<div class="row"><div>${esc(s17Utc(h.createdMs))} \u2022 ${h.kind==="GIFT"?"Gift of ":"Sent "}${esc(h.points)} points to Member ID ${esc(h.recipientMemberNo)} (${h.kind==="GIFT"?"no fee":"fee "+esc(h.feePoints)+", they received "+esc(h.receivedPoints)})</div></div>`:`<div class="row"><div>${esc(s17Utc(h.createdMs))} \u2022 ${h.kind==="GIFT"?"Gift received: ":"Received "}${esc(h.points)} points from Member ID ${esc(h.senderMemberNo)}</div></div>`).join(""):'<p class="mu">No transfers yet.</p>';
+ const hist=PT.hist.length?PT.hist.slice(0,10).map(h=>h.direction==="SENT"?`<div class="row"><div>${esc(s17Utc(h.createdMs))} \u2022 ${h.kind==="GIFT"?"Gift of ":"Sent "}${esc(h.points)} points to Member ID ${esc(h.recipientMemberNo)} (fee ${esc(h.feePoints)}, they received ${esc(h.receivedPoints)})</div></div>`:`<div class="row"><div>${esc(s17Utc(h.createdMs))} \u2022 ${h.kind==="GIFT"?"Gift received: ":"Received "}${esc(h.points)} points from Member ID ${esc(h.senderMemberNo)}</div></div>`).join(""):'<p class="mu">No transfers yet.</p>';
  return `<div class="card"><h2>Your points wallet</h2>
  <p class="mu">Your Member ID: <b id="ptsno" style="letter-spacing:.08em">${esc(PT.no)}</b>. Share it so another member can send you points. Never share your password.</p>
  ${wal}
@@ -1845,8 +1845,8 @@ function s17MemberHtml(){
  <p><button class="btn" id="ptsquote">Show quote</button></p>
  ${q?`<p role="status">You pay <b>${esc(s17Etb(q.grossMinor))} ETB</b> \u2022 you receive <b>${esc(q.points)} points</b> \u2022 Edir &amp; Badge Account ${esc(s17Etb(q.edirCommissionMinor))} ETB.${q.enabled?"":" Point purchases are not available yet."}</p>${q.enabled?'<p><button class="btn pri" id="ptsbuy">Start purchase</button></p>':""}`:""}
  ${PT.intent?`<p role="status">Purchase <b>${esc(PT.intent.ref)}</b> is waiting for payment. Points are added only after the payment provider confirms your payment.</p>`:""}
- <h3 style="margin-top:14px">Send points</h3><p class="mu">Send points to another member as a transfer or as a gift. A transfer has a fee, rounded up to a whole point and taken from what the other member receives. A gift has no fee. Minimum 20 points. Only the point types marked "can be sent" above can be used.</p>
- <div class="grid"><div><label for="ptskind">Send as</label><select id="ptskind"><option value="TRANSFER"${PT.kind==="TRANSFER"?" selected":""}>Transfer (with fee)</option><option value="GIFT"${PT.kind==="GIFT"?" selected":""}>Gift (no fee)</option></select></div>
+ <h3 style="margin-top:14px">Send points</h3><p class="mu">Send points to another member as a transfer or as a gift. A transfer has a fee, rounded up to a whole point and taken from what the other member receives; the fee is shown before you confirm. A gift has a 5% fee, also rounded up. Both fees go to the Edir & Badge Account. Minimum 20 points. Only the point types marked "can be sent" above can be used; campaign bonus points cannot be sent or gifted yet.</p>
+ <div class="grid"><div><label for="ptskind">Send as</label><select id="ptskind"><option value="TRANSFER"${PT.kind==="TRANSFER"?" selected":""}>Transfer (with fee)</option><option value="GIFT"${PT.kind==="GIFT"?" selected":""}>Gift (5% to Edir &amp; Badge)</option></select></div>
  <div><label for="ptscat">Point type</label><select id="ptscat">${sendable.map(x=>`<option value="${esc(x.code)}"${PT.cat===x.code?" selected":""}>${esc(x.label)} (${esc(x.points)})</option>`).join("")}</select></div></div>
  <div class="grid"><div><label for="ptsto">Recipient Member ID (8 digits)</label><input id="ptsto" inputmode="numeric" maxlength="8" autocomplete="off" value="${esc(PT.to)}"></div>
  <div><label for="ptspts">Points to send</label><input id="ptspts" inputmode="numeric" value="${esc(PT.pts)}"></div>
@@ -1867,7 +1867,7 @@ async function s17Send(password){
  PT.sending=true;
  try{if(!PT.key)PT.key=s17Key();
   const r=await bnApi("/me/points/transfers",{method:"POST",body:{toMemberNo:PT.to,points:Number(PT.pts),password,idemKey:PT.key,category:PT.cat,kind:PT.kind}});
-  PT.msg=r.kind==="GIFT"?`Gift sent: ${r.points} points to Member ID ${r.recipientMemberNo}. They received all ${r.receivedPoints}; there was no fee.${r.duplicate?" (This request had already been processed.)":""}`:`Sent ${r.points} points to Member ID ${r.recipientMemberNo}. They received ${r.receivedPoints}; the fee was ${r.feePoints}.${r.duplicate?" (This request had already been processed.)":""}`;PT.ok=true;PT.key=null;PT.pts="";PT.tq=null;PT.look=null;
+  PT.msg=r.kind==="GIFT"?`Gift sent: ${r.points} points to Member ID ${r.recipientMemberNo}. They received ${r.receivedPoints}; the 5% gift fee (${r.feePoints}) went to the Edir & Badge Account.${r.duplicate?" (This request had already been processed.)":""}`:`Sent ${r.points} points to Member ID ${r.recipientMemberNo}. They received ${r.receivedPoints}; the fee (${r.feePoints}) went to the Edir & Badge Account.${r.duplicate?" (This request had already been processed.)":""}`;PT.ok=true;PT.key=null;PT.pts="";PT.tq=null;PT.look=null;
  }catch(e){PT.msg=s17Err(e);PT.ok=false}finally{PT.sending=false}}
 async function ptsPanel(){
  if(!FIN.url||!FIN.token||!$("app")||(tab!=="wallet"&&!(typeof pubHome==="function"&&pubHome())))return;
@@ -1924,6 +1924,68 @@ async function bankPanel(){
 }
 {const _a2=admin;admin=function(){_a2();bankPanel()}}
 /* ===== end S17 ===== */
+
+/* ===== Manual payments (bank transfer / mobile money) until a digital payment provider exists. This page only reports and displays: the server books the money, and only after an Admin has checked the bank statement and a DIFFERENT Super Admin has approved. ===== */
+const MPY={info:null,list:[],msg:"",ok:true,key:null,kind:"MONTHLY"};
+const MPY_KINDS={REGISTRATION:"Registration fee",MONTHLY:"Monthly Givana Membership Contribution",HELP_DONATION:"Donation to a help request",POINT_PURCHASE:"Buy points"};
+const MPY_STATUS={SUBMITTED:"Waiting to be checked",VERIFIED:"Checked, waiting for approval",APPROVED:"Paid and recorded",REJECTED:"Rejected",CANCELLED:"Cancelled"};
+function mpayHtml(){const i=MPY.info||{},msg=MPY.msg?`<p class="${MPY.ok?"ok":"err"}" role="status">${esc(MPY.msg)}</p>`:"";
+ if(!i.enabled)return `<div class="card"><h3>Pay by bank transfer or mobile money</h3><p class="mu">This option is not open yet. When it opens, the account details will appear here.</p></div>`;
+ const fixed=i.fixedAmounts||{},fx=MPY.kind==="REGISTRATION"?fixed.REGISTRATION:MPY.kind==="MONTHLY"?fixed.MONTHLY:"";
+ const rows=(MPY.list||[]).map(p=>`<tr><td>${esc(p.ref)}</td><td>${esc(MPY_KINDS[p.kind]||p.kind)}</td><td>${esc(p.amount)} ETB</td><td>${esc(p.bankReference)}</td><td>${esc(MPY_STATUS[p.status]||p.status)}${p.status==="REJECTED"&&p.rejectReason?": "+esc(p.rejectReason):""}</td><td>${p.status==="SUBMITTED"?`<button class="btn" data-mpcancel="${esc(p.id)}">Cancel</button>`:""}</td></tr>`).join("");
+ return `<div class="card"><h3>Pay by bank transfer or mobile money</h3><p class="mu">1. Pay to the account below. 2. Report the payment here with the bank reference and a photo of the receipt. 3. Givana staff check it against the bank statement; it counts only after two different staff members confirm it.</p>
+ <pre style="white-space:pre-wrap;font:inherit;background:var(--card2,#f4f4f4);padding:10px;border-radius:8px">${esc(i.instructions||"")}</pre>${msg}
+ <div class="grid"><div><label for="mpkind">What are you paying for?</label><select id="mpkind">${(i.kinds||[]).map(k=>`<option value="${esc(k)}"${MPY.kind===k?" selected":""}>${esc(MPY_KINDS[k]||k)}</option>`).join("")}</select></div>
+ <div><label for="mpamt">Amount paid (ETB)</label><input id="mpamt" inputmode="decimal" value="${esc(fx)}"${fx?" readonly":""} placeholder="${fx?"":"for example 250"}"></div></div>
+ <div class="grid"><div><label for="mpref">Bank or mobile-money reference</label><input id="mpref" autocomplete="off" placeholder="the number on your receipt"></div><div><label for="mpdate">Date you paid</label><input id="mpdate" type="date"></div></div>
+ ${MPY.kind==="HELP_DONATION"?`<div><label for="mpcase">Help request ID</label><input id="mpcase" autocomplete="off"></div>`:""}
+ <div><label for="mpfile">Photo of the receipt (JPEG, PNG or WebP, up to 1.5 MB)</label><input id="mpfile" type="file" accept="image/jpeg,image/png,image/webp"></div>
+ <p><button class="btn pri" id="mpgo">Report this payment</button></p>
+ ${rows?`<h4>Your reported payments</h4><div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Ref</th><th>For</th><th>Amount</th><th>Bank ref</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:""}</div>`}
+async function mpayPanel(){
+ if(!FIN.url||!FIN.token||!$("app")||!AC.session||AC.session.role!=="MEMBER"||(tab!=="wallet"&&!(typeof pubHome==="function"&&pubHome())))return;
+ let info,list;try{info=await bnApi("/manual-payments/info");list=await bnApi("/me/manual-payments")}catch(e){return}
+ if(tab!=="wallet"&&!(typeof pubHome==="function"&&pubHome()))return;MPY.info=info;MPY.list=list;
+ let box=$("mpaybox");if(!box){box=document.createElement("div");box.id="mpaybox";$("app").appendChild(box)}
+ box.innerHTML=mpayHtml();
+ const keep=()=>{["mpamt","mpref","mpdate","mpcase"].forEach(k=>{if($(k))MPY["v_"+k]=$(k).value})};
+ if($("mpkind"))$("mpkind").onchange=()=>{MPY.kind=$("mpkind").value;mpayPanel()};
+ if($("mpgo"))$("mpgo").onclick=async()=>{try{const f=($("mpfile")||{}).files&&$("mpfile").files[0];if(!f)throw new Error("Choose a photo of the receipt.");if(f.size>1500000)throw new Error("The photo is larger than 1.5 MB. Choose a smaller one.");
+   if(!MPY.key)MPY.key=s17Key();
+   const r=await bnApi("/me/manual-payments",{method:"POST",body:{kind:MPY.kind,amount:$("mpamt").value.trim(),bankReference:$("mpref").value.trim(),paidOn:$("mpdate").value,caseId:($("mpcase")||{}).value||undefined,receipt:{mime:f.type,dataBase64:await bnFile(f)},idemKey:MPY.key}});
+   MPY.key=null;MPY.msg="Reported. Reference "+r.ref+". Staff will check it against the bank statement.";MPY.ok=true}catch(e){MPY.msg=s17Err(e);MPY.ok=false}mpayPanel()};
+ box.querySelectorAll("[data-mpcancel]").forEach(b=>b.onclick=async()=>{try{await bnApi(`/me/manual-payments/${b.dataset.mpcancel}/cancel`,{method:"POST",body:{}});MPY.msg="Cancelled.";MPY.ok=true}catch(e){MPY.msg=s17Err(e);MPY.ok=false}mpayPanel()});
+}
+{const _w3=wallet;wallet=function(){_w3();mpayPanel()}}
+/* staff side */
+const MPA={list:[],cfg:null,open:null,img:null,msg:"",ok:true};
+function mpayAdminHtml(){const role=(AC.session||{}).role,sup=role==="SUPER_ADMIN",c=MPA.cfg||{},msg=MPA.msg?`<p class="${MPA.ok?"ok":"err"}" role="status">${esc(MPA.msg)}</p>`:"";
+ const rows=(MPA.list||[]).map(p=>{const waiting=p.status==="SUBMITTED",checked=p.status==="VERIFIED";
+  return `<tr><td>${esc(p.ref)}<br><span class="mu">${esc(p.member)}</span></td><td>${esc(MPY_KINDS[p.kind]||p.kind)}${p.caseId?"<br>case "+esc(p.caseId):""}</td><td>${esc(p.amount)} ETB<br><span class="mu">paid ${esc(p.paidOn)}</span></td><td>${esc(p.bankReference)}${p.receiptSeenBefore?'<br><b class="err">This receipt photo was used before</b>':""}</td><td>${esc(MPY_STATUS[p.status]||p.status)}${p.verifiedBy?`<br><span class="mu">checked by ${esc(p.verifiedBy)}: ${esc(p.verifiedAmount)} ETB</span>`:""}</td>
+  <td><button class="btn" data-mprec="${esc(p.id)}">View receipt</button>
+  ${waiting?`<div><input id="mpv-${esc(p.id)}" placeholder="amount on bank statement" inputmode="decimal" aria-label="Amount on the bank statement"><input id="mpn-${esc(p.id)}" placeholder="note (optional)" aria-label="Note"><button class="btn pri" data-mpact="verify:${esc(p.id)}">Mark as checked</button></div>`:""}
+  ${checked&&sup?`<button class="btn pri" data-mpact="approve:${esc(p.id)}">Approve and record</button>`:checked?'<div class="mu">A Super Admin approves next.</div>':""}
+  ${waiting||checked?`<div><input id="mpr-${esc(p.id)}" placeholder="reason to reject" aria-label="Reason"><button class="btn" data-mpact="reject:${esc(p.id)}">Reject</button></div>`:""}</td></tr>`}).join("");
+ const cfg=sup?`<h4>Payment instructions shown to members</h4><textarea id="mpcfgtxt" rows="4" maxlength="2000" placeholder="Bank name, account number, account holder, mobile-money number">${esc(c.instructions||"")}</textarea><p><label><input type="checkbox" id="mpcfgon"${c.enabled?" checked":""}> Members can report manual payments</label> <button class="btn" id="mpcfgsave">Save</button></p>`:"";
+ const img=MPA.img?`<div class="card"><b>Receipt</b> <button class="btn" id="mpimgx">Close</button><br><img alt="Receipt photo" style="max-width:100%;max-height:70vh" src="data:${esc(MPA.img.mime)};base64,${esc(MPA.img.dataBase64)}"></div>`:"";
+ return `<div class="card"><h3>Manual payments (bank transfer / mobile money)</h3><p class="mu">Step 1: an Admin compares the report and photo with the real bank statement and types the amount that arrived. Step 2: a different Super Admin approves. Only then is the money recorded.</p>${msg}${cfg}${img}
+ ${rows?`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Payment</th><th>For</th><th>Reported</th><th>Bank ref</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="mu">Nothing is waiting.</p>'}</div>`}
+async function mpayAdminPanel(){
+ if(!FIN.url||!FIN.token||!$("app")||tab!=="admin"||!AC.session||!["ADMIN","SUPER_ADMIN"].includes(AC.session.role))return;
+ try{const a=await bnApi("/admin/manual-payments?status=SUBMITTED"),b=await bnApi("/admin/manual-payments?status=VERIFIED");MPA.list=[...a,...b].sort((x,y)=>x.id-y.id);MPA.cfg=await bnApi("/manual-payments/info")}catch(e){return}
+ if(tab!=="admin")return;
+ let box=$("mpayadminbox");if(!box){box=document.createElement("div");box.id="mpayadminbox";$("app").appendChild(box)}
+ box.innerHTML=mpayAdminHtml();
+ const go=async(f,ok)=>{try{await f();MPA.msg=ok;MPA.ok=true}catch(e){MPA.msg=s17Err(e);MPA.ok=false}mpayAdminPanel()};
+ box.querySelectorAll("[data-mprec]").forEach(b=>b.onclick=async()=>{try{const r=await bnApi(`/admin/manual-payments/${b.dataset.mprec}/receipt`);MPA.img=/^image\/(jpeg|png|webp)$/.test(r.mime)?r:null}catch(e){MPA.msg=s17Err(e);MPA.ok=false}mpayAdminPanel()});
+ if($("mpimgx"))$("mpimgx").onclick=()=>{MPA.img=null;mpayAdminPanel()};
+ box.querySelectorAll("[data-mpact]").forEach(b=>b.onclick=()=>{const[a,id]=b.dataset.mpact.split(":");
+  if(a==="verify")go(()=>bnApi(`/admin/manual-payments/${id}/verify`,{method:"POST",body:{verifiedAmount:($("mpv-"+id)||{}).value||"",note:($("mpn-"+id)||{}).value||""}}),"Marked as checked. A different Super Admin must approve it.");
+  else if(a==="approve")go(()=>bnApi(`/admin/manual-payments/${id}/approve`,{method:"POST",body:{}}),"Approved and recorded in the books.");
+  else go(()=>bnApi(`/admin/manual-payments/${id}/reject`,{method:"POST",body:{reason:($("mpr-"+id)||{}).value||""}}),"Rejected.")});
+ if($("mpcfgsave"))$("mpcfgsave").onclick=()=>go(()=>bnApi("/admin/manual-payments/config",{method:"POST",body:{instructions:$("mpcfgtxt").value,enabled:$("mpcfgon").checked}}),"Saved.");
+}
+{const _a3=admin;admin=function(){_a3();mpayAdminPanel()}}
 
 /* ===== S18: Network Points (member). Shows what the server created from Givana's commission; this page never calculates them. ===== */
 async function netPanel(){

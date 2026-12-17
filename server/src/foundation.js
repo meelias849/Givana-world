@@ -77,6 +77,8 @@ const SEED_ACCOUNTS = [
   ['OBLIG_PURCHASED', 'Purchased-points liability (never income)', 'REWARD_ACCOUNT', 'LIABILITY', 0],
   ['OBLIG_NETWORK', 'Network Points liability: cash set aside from the commission for points held by members (never income)', 'REWARD_ACCOUNT', 'LIABILITY', 0],
   ['PURCHASE_COMMISSION_REWARD', 'Point-purchase commission, Reward Account share: LEGACY, only for rows written under the cancelled 50/50 split; nothing new is posted here (90/10 decision, December 2026)', 'REWARD_ACCOUNT', 'INCOME', 0],
+  ['TRANSFER_FEE_EDIR', 'Transfer fee: 10% of every point transfer, 100% to the Edir & Badge Account (owner decision, December 2026)', 'EDIR_BADGE', 'INCOME', 0],
+  ['GIFT_FEE_EDIR', 'Gift fee: 5% of every point gift, 100% to the Edir & Badge Account (owner decision, December 2026)', 'EDIR_BADGE', 'INCOME', 0],
   ['PURCHASE_COMMISSION_EDIR', 'Point-purchase commission: 100% to the Edir & Badge Account (90/10 decision, December 2026; rows before it were 50%)', 'EDIR_BADGE', 'INCOME', 0]
 ];
 // Owner-approved business invariants that a rule version may not violate.
@@ -129,7 +131,7 @@ const SEED_RULES = [
   ['WITHDRAWAL_FEE', { fee_bps: 500, basis: 'DEDUCTED_FROM_REQUEST' }, 'initial 5% withdrawal service fee (owner); the calculation basis is configurable and DEDUCTED_FROM_REQUEST is the development default pending owner confirmation', 0],
   ['MARKETPLACE_COMMISSION', { commission_bps: 1000 }, 'owner confirmed 20 Nov: Givana earns 10% commission on products sold through the Sponsor Marketplace, only when the product is sold', 0],
   ['NETWORK_REWARD', { level1_bps: 500, level2_bps: 300, level3_bps: 100, monthly_cap_points: 5000 }, 'owner confirmed 20 Nov: 5% / 3% / 1% of Givana\'s eligible commission (9% in total), previously approved monthly cap of 5,000 points', 0],
-  ['TRANSFER_FEE', { fee_bps: 500, min_points: 20 }, 'owner approved: 5% transfer fee rounded up, minimum 20 points; the fee is deducted from the recipient (master spec 13 Nov)', 0]
+  ['TRANSFER_FEE', { fee_bps: 1000, min_points: 20 }, 'owner approved: 10% transfer fee rounded up, minimum 20 points; deducted from the recipient and paid 100% to the Edir & Badge Account (owner decision 16 Dec 2026; 5% to NPMI before)', 0]
 ];
 
 async function makeFoundation({ get, all, run, tx, err, clock, audit, authorize, actorId, cfg, db }) {

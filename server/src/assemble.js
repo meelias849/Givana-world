@@ -8,6 +8,7 @@ const { attachWallet } = require('./wallet');
 const { attachReferrals } = require('./referrals');
 const { attachPurchases } = require('./purchases');
 const { attachTransfers } = require('./transfers');
+const { attachManualPayments } = require('./manualpay');
 const { attachBankRecon } = require('./bankrecon');
 const { attachMarketplace } = require('./marketplace');
 const { attachUnifiedWallet } = require('./unified');
@@ -73,6 +74,10 @@ async function assemble(o) {
 
     const purchases = await attachPurchases(engine, wallet);
     const marketplace = await attachMarketplace(engine, wallet);
+    const manualPay = await attachManualPayments(engine, {
+        purchases,
+        pay: ev => (ev.kind === 'POINT_PURCHASE' ? purchases.ingest(ev) : engine.ingestPaymentEvent(ev))
+    });
     const unified = await attachUnifiedWallet(engine, wallet);
     const shop = await attachShop(engine);
     const bankRecon = await attachBankRecon(engine);
@@ -140,6 +145,7 @@ async function assemble(o) {
         beneficiaries,
         withdrawals,
         campaigns,
+        manualPay,
         wallet,
         backup,
         secret: o.secret,
@@ -164,6 +170,7 @@ async function assemble(o) {
         beneficiaries,
         withdrawals,
         campaigns,
+        manualPay,
         wallet,
         backup
     };

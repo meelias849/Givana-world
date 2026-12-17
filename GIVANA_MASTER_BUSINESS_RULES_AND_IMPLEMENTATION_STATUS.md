@@ -93,8 +93,8 @@ This is the single authoritative record of what the owner has decided, what has 
 |---|---|---|---|
 | B-60 | Transfers go **by 8-digit Member ID** and need **password re-confirmation**. | Owner | CONFIRMED · IMPLEMENTED (web asks for the password, checks the recipient first) |
 | B-61 | **Minimum 20 points.** | Owner | CONFIRMED · IMPLEMENTED (rule `TRANSFER_FEE`) |
-| B-62 | **Fee 5%, rounded up**, **deducted from the recipient** (internal transfer fee), so sending 50 delivers 47 and 3 is the fee. | Owner approved list and spec 13 Nov | CONFIRMED · IMPLEMENTED |
-| B-63 | **Transfer fees go to the Network Point Monthly Income account** (held by the platform as points; **no payouts**). | Owner 23 Nov | CONFIRMED · IMPLEMENTED |
+| B-62 | **Fee 10%, rounded up** (owner decision 16 Dec 2026; was 5%), **deducted from the recipient**, so sending 50 delivers 45 and 5 is the fee. | Owner approved list and spec 13 Nov | CONFIRMED · IMPLEMENTED |
+| B-63 | **Transfer fees go 100% to the Edir & Badge Account** (owner decision 16 Dec 2026; before that they were held as points in Network Point Monthly Income, which stays for legacy rows, **no payouts**). | Owner 23 Nov | CONFIRMED · IMPLEMENTED |
 | B-64 | **Only Purchased Points are transferable at first.** | Owner | CONFIRMED · IMPLEMENTED |
 | B-65 | Transfers stay disabled until a Super Admin enables them. | Owner | CONFIRMED · IMPLEMENTED |
 
@@ -211,7 +211,7 @@ Points held by the platform itself (the Network Point Monthly Income account, `p
 | Help donation (verified) | To the beneficiary's restricted ledger (or the unassigned pool); donor reward 1 point per 100 ETB from the Reserve. |
 | Giving allocation | `OBLIG_AF → GIVING_PAYABLE`; on Finance's verified payment `GIVING_PAYABLE → GIVING_PAID`. |
 | Point purchase (verified) | Payment lands in the Collection bank. Ledger: `EXTERNAL → OBLIG_PURCHASED` (points × 100) and the commission (see U1). |
-| Point transfer | No money ledger entry; wallet points move; fee points go to Network Point Monthly Income holdings. |
+| Point transfer | Wallet points move; the fee points leave the wallets and the backing liability is released into the Edir & Badge account (TRANSFER_FEE_EDIR); older transfers keep their fee in Network Point Monthly Income holdings. |
 | Marketplace sale (verified) | Only Givana's commission enters: `EXTERNAL →` `OBLIG_NETWORK` for credited Network Points and `STANDARD` for the rest. |
 | Campaign budget | `EXTERNAL →` the sponsor's budget ledger as a liability. |
 | Withdrawal | Approval reserves; PAID books the net payout and the fee (Standard revenue). |
@@ -225,7 +225,7 @@ Points held by the platform itself (the Network Point Monthly Income account, `p
 | Registration | 100% Standard | Owner |
 | Monthly split | 70 / 25 / 5; Standard takes the odd-cent remainder, pool and reserve round down | Owner split; remainder DEV-DEFAULT (Q24) |
 | Purchased-points commission | Super Admin rate, default 10%; split see U1; odd cent to Reward Account | Owner |
-| Transfer fee | 5%, rounded up, from the recipient | Owner |
+| Transfer fee | 10%, rounded up, from the recipient, 100% to Edir & Badge | Owner |
 | Withdrawal fee | 5% initial, rounded down to the cent, basis configurable (default deducted) | Owner rate; DEV-DEFAULT rounding and basis |
 | Marketplace commission | 10% (versioned), rounded down | Owner rate; DEV-DEFAULT rounding |
 | Network share | 5% / 3% / 1% of commission, whole points rounded down; remainder to Standard | Owner rates; DEV-DEFAULT remainder |
@@ -667,3 +667,11 @@ Method: every route was called on a throwaway in-memory instance with an empty r
 | `phaseQ-s21-v1` | 2026-11-23 | S21 points shop screens |
 
 This document is added after `phaseQ-s21-v1` and changes no code.
+
+
+## Decisions of 15 December 2026
+- All eligible point types may be transferred or gifted (Purchased, Referral bonus, Campaign bonus, Network now; Level reward and legacy balances pending).
+- Gift fee: 5% of each gift, rounded up, to the Edir & Badge Account (ledger account GIFT_FEE_EDIR). Campaign bonus points cannot be gifted until the owner decides (sponsor-funded).
+- Paying the monthly Givana membership contribution with points is cancelled and removed from the approved usage methods; four methods remain.
+- Transfer fee is 10% (rounded up, from the recipient, minimum 20 points) and goes 100% to the Edir & Badge Account. Campaign bonus points can neither be transferred nor gifted until the owner decides.
+- Manual payments (bank transfer / mobile money) are accepted for registration, monthly contribution, point purchase and help donation: the member reports with a bank reference and a receipt photo, an Admin checks against the bank statement, a different Super Admin approves; time of approval sets queue order and billing month.
