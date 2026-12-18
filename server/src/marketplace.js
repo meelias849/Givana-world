@@ -132,7 +132,7 @@ async function attachMarketplace(engine, wallet) {
   engine.sinks.extraChecks = async chk => {
     if (prev) await prev(chk);
     const out = await wallet.categoryTotal(CATEGORY), liab = await engine.balance(ACCOUNT);
-    chk('Network Points x 100 equal the OBLIG_NETWORK liability (no unfunded points)', out * 100 === liab, { points: out, liabilityMinor: liab });
+    chk('Network Points x 100 equal the OBLIG_NETWORK liability (no unfunded points)', out * 100 === liab + (engine.backedPoints ? await engine.backedPoints('NETWORK') : 0) * 100, { points: out, liabilityMinor: liab });
     chk('Every marketplace sale adds up (commission = network liability + Standard; rewards equal the sale)', (await get('SELECT COUNT(*) c FROM marketplace_sales s WHERE s.network_liability_minor <> COALESCE((SELECT SUM(liability_minor) FROM network_rewards WHERE sale_id=s.id),0) OR (SELECT COUNT(*) FROM network_rewards WHERE sale_id=s.id) <> 3')).c === 0);
     chk('Network rewards never exceed the monthly cap stored with them', await (async () => { const tot = new Map(); for (const r of await all('SELECT recipient, created_ms, points, cap_points FROM network_rewards WHERE points>0')) { const k = r.recipient + '|' + new Date(r.created_ms).toISOString().slice(0, 7), c = tot.get(k) || { p: 0, cap: 0 }; c.p += r.points; c.cap = Math.max(c.cap, r.cap_points); tot.set(k, c); } return [...tot.values()].filter(c => c.p > c.cap).length === 0; })());
     chk('Network Points are never spendable (rule PENDING_APPROVAL); transfer and gift follow the shared transfer rules', (await get("SELECT COUNT(*) c FROM point_categories WHERE code=? AND spendable<>0", CATEGORY)).c === 0);

@@ -4,7 +4,7 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', ...(env === 'production' ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' } : {}), 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   // Behind a load balancer every request arrives from the proxy's address, so the per-IP limits would hit everyone at once. With GIVANA_TRUST_PROXY=1 the
@@ -253,8 +253,19 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         if ((m = /^\/admin\/bank-movements\/(\d+)\/(confirm|reject)$/.exec(p)) && req.method === 'POST') return send(res, 200, m[2] === 'confirm' ? await BR.confirmMovement(m[1], body.note, actor) : await BR.rejectMovement(m[1], body.note, actor));
         if (p === '/admin/settlement/position' && req.method === 'GET') return send(res, 200, await BR.position(actor));
       }
+      if (PF) {   // unified wallet: ONE total; send, gift, donate and shop all take from it (OFF until a Super Admin enables it)
+        if (p === '/me/wallet/summary' && req.method === 'GET') return send(res, 200, await PF.summary(actor));
+        if (p === '/me/wallet/plan' && req.method === 'GET') return send(res, 200, await PF.plan({ actor, kind: q.get('kind'), points: q.get('points'), productId: q.get('productId') }));
+        if (p === '/me/wallet/send' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('wsend:' + actor.id, 10, 3600e3); return send(res, 200, await PF.send({ actor, toMemberNo: body.toMemberNo, points: body.points, password: body.password, idemKey: body.idemKey, kind: body.kind })); }
+        if (p === '/me/wallet/donate' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('wdon:' + actor.id, 20, 3600e3); return send(res, 200, await PF.donate({ actor, recipientId: body.recipientId, points: body.points, idemKey: body.idemKey })); }
+        if (p === '/me/wallet/redeem' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('wshop:' + actor.id, 20, 3600e3); return send(res, 200, await PF.redeem({ actor, productId: body.productId, idemKey: body.idemKey })); }
+        if (p === '/admin/wallet-flow/report' && req.method === 'GET') return send(res, 200, await PF.report(actor));
+        if (p === '/admin/wallet-flow/settings' && req.method === 'GET') return send(res, 200, await PF.settings(actor));
+        if (p === '/admin/wallet-flow/settings' && req.method === 'POST') return send(res, 200, await PF.configure(body, actor));
+      }
       if (TR) {
         if (p === '/points/transfer-quote' && req.method === 'GET') return send(res, 200, await TR.quote(q.get('points'), q.get('kind')));
+        if (p === '/me/points/send-plan' && req.method === 'GET') return send(res, 200, await TR.plan({ actor, points: q.get('points'), kind: q.get('kind'), category: q.get('category') }));
         if (p === '/me/points/transfers' && req.method === 'GET') return send(res, 200, await TR.myTransfers(actor));
         if (p === '/me/points/transfers' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('xfer:' + actor.id, 10, 3600e3); return send(res, 200, await TR.transfer({ actor, toMemberNo: body.toMemberNo, points: body.points, password: body.password, idemKey: body.idemKey, category: body.category, kind: body.kind })); }
         if (p === '/admin/transfers/report' && req.method === 'GET') return send(res, 200, await TR.adminReport(actor));

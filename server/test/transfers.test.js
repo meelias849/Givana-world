@@ -126,3 +126,53 @@ test('T11. a database that still has the old 5% rule is brought to 10% once, by 
   assert.ok((await e.all("SELECT actor, action FROM audit WHERE action LIKE 'RULE_%' ORDER BY id DESC LIMIT 2")).every(a => /owner-decision-2026-12-16/.test(a.actor)));   // the change is attributed to the owner decision
   await attachTransfers(e, w, null); assert.equal((await e.get("SELECT COUNT(*) c FROM allocation_rules WHERE rule_type='TRANSFER_FEE'")).c, n);   // a restart adds nothing
 });
+
+// ---- Slice 4a: sending and gifting from the TOTAL of a member's sendable points (category ALL) ----
+// Referral points are given real backing here the way the referral code does it: Reward Reserve -> Referral obligation, 1 point = 100 minor.
+async function backedReferral(e, w, m, points, key) {
+  await w.registerCategory({ code: 'REFERRAL_BONUS', label: 'Referral bonus points', transferable: 1 });
+  await e.ingestPaymentEvent({ provider: 'SANDBOX', providerRef: 'rsv-' + key, status: 'SUCCEEDED', kind: 'MONTHLY', member: m.id, amountMinor: points * 2000, currency: 'ETB', sandbox: true });   // a real verified monthly payment: its 5% fills the Referral Reserve (1 point = 100 minor)
+  await e.post('seed-' + key, 'REFERRAL_BONUS', [{ account: 'REWARD_RESERVE', amount: -points * 100 }, { account: 'OBLIG_REFERRAL', amount: points * 100 }], { member: m.id, txnType: 'REFERRAL_BONUS', meta: { test: key } });
+  await w.credit({ member: m.id, category: 'REFERRAL_BONUS', amount: points, type: 'REFERRAL_BONUS', ref: key, idemKey: 'rb-' + key });
+}
+test('T12. ALL splits one transfer over the sendable types in a fixed order; the fee is taken once on the total; each part keeps its own type and backing; books balance', async () => {
+  const { e, w, tr, signup, buy, send } = await make(); const a = await signup('s1@x.com'), b = await signup('s2@x.com');
+  await buy(a, '100'); await backedReferral(e, w, a, 60, 'sp1');                                   // 90 purchased + 60 referral = 150 sendable
+  await w.registerCategory({ code: 'TASK', label: 'Task points', transferable: 0 }); await w.credit({ member: a.id, category: 'TASK', amount: 500, type: 'T', idemKey: 'task-s1' });   // never drawn on
+  const pl = await tr.plan({ actor: a.actor, points: 100, kind: 'TRANSFER', category: 'ALL' });
+  assert.equal(pl.sendableTotal, 150); assert.deepEqual([pl.feePoints, pl.receivedPoints], [10, 90]); assert.deepEqual(pl.parts.map(x => [x.category, x.points]), [['PURCHASED', 90], ['REFERRAL_BONUS', 10]]);
+  assert.equal(await w.balance(a.id, 'PURCHASED'), 90);                                             // a plan moves nothing
+  const x = await send(a, b, 100, { category: 'ALL' });
+  assert.deepEqual([x.points, x.feePoints, x.receivedPoints, x.category], [100, 10, 90, 'ALL']); assert.match(x.ref, /^PT-[0-9A-F]{12}$/); assert.deepEqual(x.parts, [{ category: 'PURCHASED', points: 90 }, { category: 'REFERRAL_BONUS', points: 10 }]);
+  assert.equal(await w.balance(a.id, 'PURCHASED'), 0); assert.equal(await w.balance(a.id, 'REFERRAL_BONUS'), 50); assert.equal(await w.balance(a.id, 'TASK'), 500);
+  assert.equal(await w.balance(b.id, 'PURCHASED'), 80); assert.equal(await w.balance(b.id, 'REFERRAL_BONUS'), 10);   // the 10-point fee came out of the largest part (purchased): 90 - 10 = 80
+  assert.equal(await e.balance('TRANSFER_FEE_EDIR'), 1000); assert.equal(await e.balance('OBLIG_PURCHASED'), 8000); assert.equal(await e.balance('OBLIG_REFERRAL'), 6000);   // the 10-point fee (1000 minor) left the purchased liability only; 80 + 10 points still back the recipient
+  assert.equal((await e.get('SELECT COUNT(*) c FROM member_point_transfers')).c, 2);               // two records, one transfer
+  const mine = await tr.myTransfers(a.actor), got = await tr.myTransfers(b.actor);
+  assert.equal(mine.length, 1); assert.deepEqual([mine[0].direction, mine[0].points, mine[0].feePoints, mine[0].receivedPoints], ['SENT', 100, 10, 90]); assert.deepEqual([got.length, got[0].points, got[0].category], [1, 90, 'ALL']);
+  const rep = await tr.adminReport(ADM); assert.equal(rep.transfers, 1); assert.equal(rep.pointsMoved, 100);
+  await books(e);
+});
+test('T13. a split gift charges one 5% fee rounded up on the whole gift, never per part; replaying the key returns the same single transfer and charges nothing twice', async () => {
+  const { e, w, tr, signup, buy, send } = await make(); const a = await signup('g1@x.com'), b = await signup('g2@x.com'); await buy(a, '100'); await backedReferral(e, w, a, 60, 'sp2');
+  const g = await send(a, b, 130, { category: 'ALL', kind: 'GIFT', idemKey: 'split-gift-0001' });   // 90 purchased + 40 referral; 5% of 130 = 6.5 -> 7
+  assert.deepEqual([g.kind, g.points, g.feePoints, g.receivedPoints], ['GIFT', 130, 7, 123]); assert.match(g.ref, /^GF-/); assert.equal(g.parts.length, 2);
+  assert.equal(await e.balance('GIFT_FEE_EDIR'), 700); assert.equal((await e.get("SELECT COUNT(*) c FROM ledger WHERE type='GIFT_FEE'")).c, 1 * 2);   // one fee entry (two ledger lines)
+  const again = await tr.transfer({ actor: a.actor, toMemberNo: b.no, points: 130, password: PW, idemKey: 'split-gift-0001', category: 'ALL', kind: 'GIFT' });
+  assert.equal(again.duplicate, true); assert.equal(again.ref, g.ref); assert.deepEqual([again.points, again.feePoints, again.parts.length], [130, 7, 2]);
+  assert.equal(await e.balance('GIFT_FEE_EDIR'), 700); assert.equal(await w.balance(a.id, 'PURCHASED') + await w.balance(a.id, 'REFERRAL_BONUS'), 20);
+  for (const bad of [{ points: 131 }, { kind: 'TRANSFER' }, { category: 'PURCHASED' }]) await assert.rejects(tr.transfer({ actor: a.actor, toMemberNo: b.no, points: 130, password: PW, idemKey: 'split-gift-0001', category: 'ALL', kind: 'GIFT', ...bad }), code('IDEM_CONFLICT'));
+  await assert.rejects(send(a, b, 30, { idemKey: 'has#hash-0001' }), code('BAD_REQUEST'));
+  await books(e);
+});
+test('T14. ALL refuses more than the sendable total and never touches types that cannot be sent; one type alone behaves exactly as before; two quick requests cannot overspend', async () => {
+  const { e, w, tr, signup, buy, send } = await make(); const a = await signup('o1@x.com'), b = await signup('o2@x.com'); await buy(a, '100');   // 90 purchased only
+  await w.registerCategory({ code: 'CAMPAIGN_BONUS', label: 'Campaign bonus points', transferable: 0 }); await w.credit({ member: a.id, category: 'CAMPAIGN_BONUS', amount: 400, type: 'B', idemKey: 'cb-s' });
+  await assert.rejects(send(a, b, 91, { category: 'ALL' }), code('INSUFFICIENT_POINTS')); assert.deepEqual(await tr.plan({ actor: a.actor, points: 91, kind: 'GIFT', category: 'ALL' }).then(q => [q.enough, q.parts.length]), [false, 0]);
+  await assert.rejects(tr.plan({ actor: a.actor, points: 30, kind: 'GIFT', category: 'CAMPAIGN_BONUS' }), code('NOT_TRANSFERABLE')); assert.equal((await tr.plan({ actor: b.actor, points: 30, kind: 'GIFT', category: 'ALL' })).enough, false); assert.equal((await tr.plan({ actor: a.actor, points: 30, kind: 'GIFT', category: 'PURCHASED' })).enough, true);
+  await assert.rejects(tr.plan({ actor: { role: 'ADMIN', id: 'adm1' }, points: 30 }), code('FORBIDDEN'));
+  const one = await send(a, b, 20, { category: 'ALL' }); assert.deepEqual([one.category, one.parts.length, one.feePoints], ['PURCHASED', 1, 2]);   // a single type used: an ordinary one-record transfer
+  assert.equal(await w.balance(a.id, 'CAMPAIGN_BONUS'), 400); assert.equal(await w.balance(b.id, 'CAMPAIGN_BONUS'), 0);
+  const rs = await Promise.allSettled([send(a, b, 50, { category: 'ALL' }), send(a, b, 50, { category: 'ALL' })]);
+  assert.equal(rs.filter(r => r.status === 'fulfilled').length, 1); assert.ok(await w.balance(a.id, 'PURCHASED') >= 0); await books(e);
+});

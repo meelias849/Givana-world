@@ -209,7 +209,7 @@ async function attachReferrals(engine, wallet, opts = {}) {
   engine.sinks.extraChecks = async chk => {
     if (prevChecks) await prevChecks(chk);
     const pv = await F.pointValueMinor(clock()), points = (await get("SELECT COALESCE(SUM(amount),0) s FROM wallet_ledger WHERE category='REFERRAL_BONUS'")).s;
-    chk('Referral obligation equals referral bonus points outstanding', (await engine.balance('OBLIG_REFERRAL')) === points * pv, { points });
+    chk('Referral obligation equals referral bonus points outstanding', (await engine.balance('OBLIG_REFERRAL')) + (engine.backedPoints ? await engine.backedPoints('REFERRAL_BONUS') : 0) * pv === points * pv, { points });
     chk('Referral bonuses are funded only from the Referral Reserve (never the A-F pool)', (await get("SELECT COUNT(*) c FROM ledger WHERE type='REFERRAL_BONUS' AND account NOT IN ('REWARD_RESERVE','OBLIG_REFERRAL')")).c === 0);
     chk('Every referral bonus has a ledger entry', (await get("SELECT COUNT(*) c FROM referral_bonuses b WHERE NOT EXISTS (SELECT 1 FROM finance_transactions t WHERE t.event='refbonus:' || b.referral_id AND t.type='REFERRAL_BONUS')")).c === 0);
   };

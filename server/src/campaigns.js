@@ -277,7 +277,7 @@ async function attachCampaigns(engine, wallet) {
   engine.sinks.extraChecks = async chk => {
     if (prev) await prev(chk); const pv = await PV();
     chk('Earned, undirected campaign bonuses equal the bonus obligation', (await engine.balance('OBLIG_CAMPAIGN_BONUS')) === (await get("SELECT COALESCE(SUM(points),0) s FROM bonus_entitlements WHERE status='EARNED'")).s * pv);
-    chk('Campaign wallet points equal the campaign wallet obligation', (await engine.balance('OBLIG_CAMPAIGN_WALLET')) === (await get("SELECT COALESCE(SUM(amount),0) s FROM wallet_ledger WHERE category='CAMPAIGN_BONUS'")).s * pv);
+    chk('Campaign wallet points equal the campaign wallet obligation', (await engine.balance('OBLIG_CAMPAIGN_WALLET')) + (engine.backedPoints ? await engine.backedPoints('CAMPAIGN_BONUS') : 0) * pv === (await get("SELECT COALESCE(SUM(amount),0) s FROM wallet_ledger WHERE category='CAMPAIGN_BONUS'")).s * pv);
     const bad = [];
     for (const c of await all("SELECT id, allocated_minor, returned_minor FROM campaigns WHERE status IN ('ACTIVE','PAUSED','CLOSED')")) {
       const used = (await get('SELECT COALESCE(SUM(points),0) s FROM bonus_entitlements WHERE campaign_id=?', c.id)).s * pv, bal = (await get('SELECT balance_minor b FROM ledger_balances WHERE account=?', CMP(c.id))) || { b: 0 };

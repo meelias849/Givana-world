@@ -13,6 +13,7 @@ const { attachBankRecon } = require('./bankrecon');
 const { attachMarketplace } = require('./marketplace');
 const { attachUnifiedWallet } = require('./unified');
 const { attachShop } = require('./shop');
+const { attachPointsFlow } = require('./pointsflow');
 const { attachBeneficiaries } = require('./beneficiaries');
 const { attachWithdrawals } = require('./withdrawals');
 const { attachCampaigns } = require('./campaigns');
@@ -83,6 +84,7 @@ async function assemble(o) {
     const bankRecon = await attachBankRecon(engine);
 
     const transfers = await attachTransfers(engine, wallet, accounts);
+    const pointsFlow = await attachPointsFlow(engine, wallet, accounts, transfers);   // unified wallet: one total, OFF until a Super Admin turns it on
 
     const adapters = {};
 
@@ -138,6 +140,7 @@ async function assemble(o) {
         referrals,
         purchases,
         transfers,
+        pointsFlow,
         marketplace,
         unified,
         shop,
@@ -163,6 +166,7 @@ async function assemble(o) {
         referrals,
         purchases,
         transfers,
+        pointsFlow,
         marketplace,
         unified,
         shop,
