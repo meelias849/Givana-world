@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS edir_disbursements (
   payee TEXT, evidence_id TEXT, confirmed_by TEXT NOT NULL, confirmed_ms INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS evidence (
-  id TEXT PRIMARY KEY, owner_member TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('FAMILY','DEATH','BADGE','PAYMENT')), mime TEXT NOT NULL,
+  id TEXT PRIMARY KEY, owner_member TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('FAMILY','DEATH','BADGE','PAYMENT','TASK')), mime TEXT NOT NULL,
   size INTEGER NOT NULL, sha256 TEXT NOT NULL, uploaded_by TEXT NOT NULL, ts_ms INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS achievements (
@@ -286,7 +286,7 @@ async function attachBenefits(engine, opts = {}) {
   }
 
   // ---------- evidence (private, encrypted, access-controlled) ----------
-  const EVIDENCE_READERS = { FAMILY: ['EDIR_OFFICER', 'ADMIN', 'SUPER_ADMIN'], DEATH: ['EDIR_OFFICER', 'ADMIN', 'SUPER_ADMIN'], BADGE: ['HONOR_REVIEWER', 'ADMIN', 'SUPER_ADMIN'], PAYMENT: ['FINANCE', 'ADMIN', 'SUPER_ADMIN'] };
+  const EVIDENCE_READERS = { FAMILY: ['EDIR_OFFICER', 'ADMIN', 'SUPER_ADMIN'], DEATH: ['EDIR_OFFICER', 'ADMIN', 'SUPER_ADMIN'], BADGE: ['HONOR_REVIEWER', 'ADMIN', 'SUPER_ADMIN'], PAYMENT: ['FINANCE', 'ADMIN', 'SUPER_ADMIN'], TASK: ['ADMIN', 'SUPER_ADMIN'] };
   async function uploadEvidence({ ownerMember, kind, bytes }, actor) {
     need(actor, 'evidence.upload'); if (!EVIDENCE_READERS[kind]) throw err('BAD_KIND');
     if (actor.role === 'MEMBER' && actor.id !== ownerMember && !(kind === 'DEATH' && (await isHeir(actor.id, ownerMember)))) throw err('FORBIDDEN');

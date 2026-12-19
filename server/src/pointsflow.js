@@ -29,9 +29,9 @@ CREATE TRIGGER IF NOT EXISTS wallet_actions_no_update BEFORE UPDATE ON wallet_ac
 CREATE TRIGGER IF NOT EXISTS wallet_actions_no_delete BEFORE DELETE ON wallet_actions BEGIN SELECT RAISE(ABORT,'wallet actions are append-only'); END;
 `;
 // The liability that stands behind each source before its points are swept into OBLIG_UNIFIED. RECEIVED points are always already in OBLIG_UNIFIED.
-const LIAB = { PURCHASED: 'OBLIG_PURCHASED', REFERRAL_BONUS: 'OBLIG_REFERRAL', NETWORK: 'OBLIG_NETWORK', CAMPAIGN_BONUS: 'OBLIG_CAMPAIGN_WALLET', LEVEL_REWARD: 'OBLIG_AF', LEGACY_RESERVE: 'OBLIG_RESERVE' };
+const LIAB = { PURCHASED: 'OBLIG_PURCHASED', REFERRAL_BONUS: 'OBLIG_REFERRAL', NETWORK: 'OBLIG_NETWORK', CAMPAIGN_BONUS: 'OBLIG_CAMPAIGN_WALLET', LEVEL_REWARD: 'OBLIG_AF', LEGACY_RESERVE: 'OBLIG_RESERVE', TASK: 'OBLIG_TASK' };
 const ENGINE_SRC = { LEVEL_REWARD: 'AF', LEGACY_RESERVE: 'RESERVE' };
-const ORDER = ['RECEIVED', 'LEGACY_RESERVE', 'PURCHASED', 'REFERRAL_BONUS', 'NETWORK', 'CAMPAIGN_BONUS', 'LEVEL_REWARD'];   // internal only; every point is worth the same
+const ORDER = ['RECEIVED', 'LEGACY_RESERVE', 'PURCHASED', 'REFERRAL_BONUS', 'NETWORK', 'CAMPAIGN_BONUS', 'TASK', 'LEVEL_REWARD'];   // internal only; every point is worth the same
 const LABELS = { RECEIVED: 'Points received from members', LEVEL_REWARD: 'Level reward points', LEGACY_RESERVE: 'Earlier reward points (legacy)' };
 const KINDS = { SEND: 'TRANSFER', GIFT: 'GIFT' };
 

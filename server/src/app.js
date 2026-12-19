@@ -4,7 +4,7 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, tasks: TK, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', ...(env === 'production' ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' } : {}), 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   // Behind a load balancer every request arrives from the proxy's address, so the per-IP limits would hit everyone at once. With GIVANA_TRUST_PROXY=1 the
@@ -252,6 +252,28 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         if (p === '/admin/bank-movements' && req.method === 'POST') return send(res, 200, await BR.recordMovement(body, actor));
         if ((m = /^\/admin\/bank-movements\/(\d+)\/(confirm|reject)$/.exec(p)) && req.method === 'POST') return send(res, 200, m[2] === 'confirm' ? await BR.confirmMovement(m[1], body.note, actor) : await BR.rejectMovement(m[1], body.note, actor));
         if (p === '/admin/settlement/position' && req.method === 'GET') return send(res, 200, await BR.position(actor));
+      }
+      if (TK) {   // Task Center (step T1): OFF until a Super Admin enables it; every amount and status below is decided by the server
+        if (p === '/me/tasks/activities' && req.method === 'GET') return send(res, 200, await TK.listActivities(actor, { category: q.get('category') || undefined, lang: q.get('lang') || undefined }));
+        if (p === '/me/tasks/submissions' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('tsub:' + actor.id, 20, 3600e3); return send(res, 200, await TK.submit({ activityId: body.activityId, evidenceIds: body.evidenceIds, note: body.note, idemKey: body.idemKey }, actor)); }
+        if (p === '/me/tasks/submissions' && req.method === 'GET') return send(res, 200, await TK.mySubmissions(actor));
+        if (p === '/me/tasks/history' && req.method === 'GET') return send(res, 200, await TK.history(actor));
+        if (p === '/admin/tasks/activities' && req.method === 'GET') return send(res, 200, await TK.adminActivities(actor));
+        if (p === '/admin/tasks/activities' && req.method === 'POST') return send(res, 200, await TK.createActivity(body, actor));
+        if ((m = /^\/admin\/tasks\/activities\/([\w-]+)\/edit$/.exec(p)) && req.method === 'POST') return send(res, 200, await TK.editActivity(m[1], body, actor));
+        if ((m = /^\/admin\/tasks\/activities\/([\w-]+)\/submit$/.exec(p)) && req.method === 'POST') return send(res, 200, await TK.submitForApproval(m[1], actor));
+        if ((m = /^\/admin\/tasks\/activities\/([\w-]+)\/approve$/.exec(p)) && req.method === 'POST') return send(res, 200, await TK.approveActivity(m[1], actor));
+        if ((m = /^\/admin\/tasks\/activities\/([\w-]+)\/reject$/.exec(p)) && req.method === 'POST') return send(res, 200, await TK.rejectActivity(m[1], body.note, actor));
+        if ((m = /^\/admin\/tasks\/activities\/([\w-]+)\/suspend$/.exec(p)) && req.method === 'POST') return send(res, 200, await TK.suspendActivity(m[1], actor));
+        if ((m = /^\/admin\/tasks\/activities\/([\w-]+)\/resume$/.exec(p)) && req.method === 'POST') return send(res, 200, await TK.resumeActivity(m[1], actor));
+        if ((m = /^\/admin\/tasks\/activities\/([\w-]+)\/end$/.exec(p)) && req.method === 'POST') return send(res, 200, await TK.endActivity(m[1], actor));
+        if (p === '/admin/tasks/submissions' && req.method === 'GET') return send(res, 200, await TK.queue(actor, { status: q.get('status') || undefined }));
+        if ((m = /^\/admin\/tasks\/submissions\/(\d+)\/review$/.exec(p)) && req.method === 'POST') return send(res, 200, await TK.reviewSubmission({ id: Number(m[1]), decision: body.decision, note: body.note }, actor));
+        if (p === '/admin/tasks/report' && req.method === 'GET') return send(res, 200, await TK.report(actor));
+        if (p === '/admin/tasks/settings' && req.method === 'GET') return send(res, 200, await TK.settings(actor));
+        if (p === '/admin/tasks/settings' && req.method === 'POST') return send(res, 200, await TK.configure(body, actor));
+        if (p === '/sponsor/tasks/activities' && req.method === 'GET') return send(res, 200, await TK.sponsorActivities(actor));
+        if ((m = /^\/sponsor\/tasks\/activities\/([\w-]+)\/fund$/.exec(p)) && req.method === 'POST') { limit('tfund:' + actor.id, 20, 3600e3); return send(res, 200, await TK.fundActivity({ activityId: m[1], points: body.points, idemKey: body.idemKey }, actor)); }
       }
       if (PF) {   // unified wallet: ONE total; send, gift, donate and shop all take from it (OFF until a Super Admin enables it)
         if (p === '/me/wallet/summary' && req.method === 'GET') return send(res, 200, await PF.summary(actor));

@@ -18,7 +18,7 @@ function migPool({ existingTables = 0, recorded = {} } = {}) {
 }
 test('PM1. migrations apply once inside ONE transaction with the lock, are recorded with their checksum, and the file\'s own BEGIN/COMMIT are not sent', async () => {
   const { pool, rec } = migPool(); const r = await applyMigrations({ pool, schema: 'givana_x' });
-  assert.deepEqual(r.applied, files().map(f => f.version)); assert.equal(files().length, 5); for (const f of files()) assert.equal(rec[f.version], f.checksum);
+  assert.deepEqual(r.applied, files().map(f => f.version)); assert.equal(files().length, 6); for (const f of files()) assert.equal(rec[f.version], f.checksum);
   const texts = pool.log.filter(l => l.text).map(l => l.text);
   assert.equal(texts[0], 'BEGIN'); assert.match(texts[1], /pg_advisory_xact_lock/); assert.ok(texts.includes('CREATE SCHEMA IF NOT EXISTS givana_x')); assert.equal(texts[texts.length - 1], 'COMMIT');
   assert.equal(texts.filter(t => t === 'BEGIN').length, 1); assert.equal(texts.filter(t => t === 'COMMIT').length, 1);   // still ONE transaction for both files
@@ -26,10 +26,10 @@ test('PM1. migrations apply once inside ONE transaction with the lock, are recor
 });
 test('PM2. a second run changes nothing (repeat safety)', async () => {
   const { pool, rec } = migPool({ recorded: Object.fromEntries(files().map(f => [f.version, f.checksum])) }); const r = await applyMigrations({ pool });
-  assert.deepEqual(r, { applied: [], skipped: files().map(f => f.version) }); assert.ok(!pool.log.some(l => /CREATE TABLE config|CREATE TABLE user_mfa/.test(l.text || ''))); assert.equal(Object.keys(rec).length, 5);
+  assert.deepEqual(r, { applied: [], skipped: files().map(f => f.version) }); assert.ok(!pool.log.some(l => /CREATE TABLE config|CREATE TABLE user_mfa/.test(l.text || ''))); assert.equal(Object.keys(rec).length, 6);
   // a database that was set up before two-step sign-in existed gets ONLY the new file, and 001 is not touched
   const old = migPool({ recorded: { '001_schema.sql': files()[0].checksum } }); const r2 = await applyMigrations({ pool: old.pool });
-  assert.deepEqual(r2, { applied: ['002_mfa.sql', '003_purchase_split_90_10.sql', '004_manual_payments.sql', '005_unified_wallet.sql'], skipped: ['001_schema.sql'] }); assert.ok(!old.pool.log.some(l => /CREATE TABLE config/.test(l.text || ''))); assert.ok(old.pool.log.some(l => /CREATE TABLE user_mfa/.test(l.text || '')));
+  assert.deepEqual(r2, { applied: ['002_mfa.sql', '003_purchase_split_90_10.sql', '004_manual_payments.sql', '005_unified_wallet.sql', '006_task_center.sql'], skipped: ['001_schema.sql'] }); assert.ok(!old.pool.log.some(l => /CREATE TABLE config/.test(l.text || ''))); assert.ok(old.pool.log.some(l => /CREATE TABLE user_mfa/.test(l.text || '')));
 });
 test('PM3. an already-applied migration whose file changed is refused, and the transaction is rolled back', async () => {
   const { pool } = migPool({ recorded: { '001_schema.sql': 'f'.repeat(64) } });
@@ -90,7 +90,8 @@ test('PM11. ORDER BY GUARD: the sort keys that are nullable columns somewhere ar
   const risky = [...used].filter(k => nullable.has(k)).sort();
   // Reviewed 28 Nov: bank_code (bank_recon_lines: always set by bank reconciliation), member (members: primary key), period (periods / giving_allocations: always set), status (referrals: NOT NULL),
   // verified_ms (payments: NOT NULL; the nullable ones are other tables). No sort over real data has NULL keys, so NULL placement cannot change any result.
-  assert.deepEqual(risky, ['bank_code', 'member', 'period', 'status', 'verified_ms']);
+  // Reviewed 19 Dec: evidence_id (task_submission_evidence: part of the primary key, never NULL; the nullable ones are other tables).
+  assert.deepEqual(risky, ['bank_code', 'evidence_id', 'member', 'period', 'status', 'verified_ms']);
 });
 
 test('PM12. later migration files only ADD (CREATE TABLE / INDEX) or make one reviewed constraint swap, never remove or change business data, use no SQLite-only syntax, and keep amounts and times as BIGINT', () => {
@@ -103,6 +104,11 @@ test('PM12. later migration files only ADD (CREATE TABLE / INDEX) or make one re
       sql = sql.replace(swap, '').replace(add, '');
       assert.equal(sql.replace(/\s+/g, ' ').trim(), 'BEGIN; COMMIT;', '003 contains nothing besides the swap');
       continue;
+    }
+    if (f.version === '006_task_center.sql') {   // the SECOND reviewed exception: widen the CHECK of evidence.kind to allow 'TASK'; the rest of the file follows the normal rules below
+      const swap = /DO \$\$[\s\S]*?DROP CONSTRAINT %I[\s\S]*?END \$\$;/, add = /ALTER TABLE evidence ADD CONSTRAINT evidence_kind_check CHECK \(kind IN \('FAMILY','DEATH','BADGE','PAYMENT','TASK'\)\);/;
+      assert.ok(swap.test(sql) && add.test(sql), '006 has exactly the evidence constraint swap'); assert.ok(/conrelid = 'evidence'::regclass/.test(sql), 'the DO block only looks at the evidence table');
+      sql = sql.replace(swap, '').replace(add, '');
     }
     for (const bad of [/\bDROP\b/i, /\bTRUNCATE\b/i, /\bDELETE\s+FROM\b/i, /\bUPDATE\s+\w+\s+SET\b/i, /\bALTER\s+TABLE\b/i, /AUTOINCREMENT|INSERT OR|PRAGMA/i, /\bINTEGER\b/i]) assert.ok(!bad.test(sql), f.version + ' contains ' + bad);
     assert.ok(/CREATE TABLE \w+/.test(sql), f.version);

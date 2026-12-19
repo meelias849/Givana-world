@@ -16,7 +16,7 @@ const CATEGORY_NOTES = {
   REFERRAL_BONUS: { earn: 'Qualified referrals', pending: ['spending', 'withdrawal', 'conversion', 'expiry'] },
   CAMPAIGN_BONUS: { earn: 'Sponsor challenges and campaigns', pending: ['spending', 'withdrawal', 'conversion', 'expiry'] },
   NETWORK: { earn: 'Givana\'s commission on products sold through the Sponsor Marketplace, up to three levels above the buyer', pending: ['transfer', 'spending', 'withdrawal', 'conversion', 'expiry'] },
-  TASK: { earn: 'No earning rule is approved yet', pending: ['earning', 'transfer', 'spending', 'withdrawal', 'conversion', 'expiry'] }
+  TASK: { earn: 'Verified Task Center activities funded by sponsors (1 Task Point = 1 ETB)', pending: ['earning', 'transfer', 'spending', 'withdrawal', 'conversion', 'expiry'] }
 };
 const TYPE_LABELS = { AF_REWARD: 'Monthly Queue reward', AF_REWARD_RETAINED: 'Reward kept after giving', CLAWBACK: 'Reversed', REDEMPTION: 'Spent in the shop', WALLET_USE: 'Used from the wallet (sent, gifted, donated or spent)', WALLET_RECEIVE: 'Received from another member', SHOP_REFUND: 'Shop order cancelled: points returned', REDEMPTION_REFUND: 'Shop purchase refunded',
   TRANSFER_OUT: 'Sent to another member', TRANSFER_IN: 'Received from another member', GIFT_OUT: 'Gift sent', GIFT_IN: 'Gift received', NETWORK_REWARD: 'Network reward', POINT_PURCHASE: 'Points bought', HELP_DONATION_REWARD: 'Help-request donation reward' };
@@ -50,7 +50,7 @@ async function attachUnifiedWallet(engine, wallet) {
     const recent = rows.map(r => ({ ts: r.ts, source: r.src, sourceLabel: labelOf.get(r.src) || r.src, type: r.type, typeLabel: labelOfType(r.type), points: r.amount }));   // no references: they can name other people or sales
     // `balances` keeps the shape older screens read: wallet categories only.
     const flowOn = !!(engine.walletFlow && await engine.walletFlow.enabled());
-    if (flowOn) for (const s of sources) if (s.source !== 'TASK') { s.spendable = true; s.transferable = true; s.pendingApproval = []; }   // one wallet: every point can be used for the permitted uses (send, gift, donate, shop)
+    if (flowOn) for (const s of sources) { s.spendable = true; s.transferable = true; s.pendingApproval = []; }   // one wallet: every point can be used for the permitted uses (send, gift, donate, shop)
     return { total, spendableNow: flowOn ? total : spendable, flow: { enabled: flowOn }, note: flowOn ? 'All your points are in one wallet. The total is what you can use to send, gift, donate or spend in the shop. The sources below only show where your points came from.' : 'The total is for information. Each source follows its own rules and cannot be assumed to be spendable, transferable or withdrawable.', sources, recent, balances: await wallet.balances(actor.id) };
   }
 
