@@ -200,7 +200,17 @@ async function attachCampaigns(engine, wallet) {
       catch (e) { if (e.code === 'INSUFFICIENT_FUNDS') throw err('CAMPAIGN_BUDGET_EXHAUSTED', 'the prepaid budget cannot cover this bonus; no bonus was created'); throw e; }   // Givana never funds a bonus itself
       await run("UPDATE challenge_completions SET status='VERIFIED', decided_by=?, decided_ms=?, decision_note=? WHERE id=? AND status='SUBMITTED'", actorId(actor), now, note || null, id);
       const r = await run("INSERT INTO bonus_entitlements(completion_id,campaign_id,participant,points,status,earned_ms) VALUES (?,?,?,?, 'EARNED', ?)", id, c.id, k.participant, ch.bonus_points, now);
-      await audit(actor, 'BONUS_ENTITLED', c.id, { completion: id, points: ch.bonus_points }); return { completionId: id, status: 'VERIFIED', entitlementId: Number(r.lastInsertRowid), points: ch.bonus_points };
+      await audit(actor, 'BONUS_ENTITLED', c.id, { completion: id, points: ch.bonus_points });
+      // The SPONSOR's choice decides where the bonus goes, with no step for the participant (owner decision, 18 Dec 2026): WALLET = straight into the member's one wallet; DIRECT_ONLY with ONE listed beneficiary =
+      // straight to that support request (same server checks as before: approved, not own, related party, remaining target). If a check fails the bonus stays EARNED and the participant chooses another beneficiary as before.
+      // CHOICE campaigns are unchanged: the participant chooses.
+      const entId = Number(r.lastInsertRowid), me = { role: 'MEMBER', id: k.participant }; let routed = 'EARNED';
+      if (c.bonus_mode === 'WALLET') { await chooseBonus(entId, { choice: 'WALLET' }, me); routed = 'TO_WALLET'; }
+      else if (c.bonus_mode === 'DIRECT_ONLY' && c.beneficiary_scope === 'LIST') {
+        const list = await all('SELECT recipient_id FROM campaign_beneficiaries WHERE campaign_id=?', c.id);
+        if (list.length === 1) { try { await chooseBonus(entId, { choice: 'DIRECT', recipientId: list[0].recipient_id }, me); routed = 'DIRECTED'; } catch (e) { if (!['RECIPIENT_NOT_ELIGIBLE', 'RECIPIENT_NOT_ALLOWED', 'SELF_ALLOCATION', 'BANK_REQUIRED', 'RELATED_PARTY', 'TARGET_REACHED'].includes(e.code)) throw e; } }   // all these checks run before anything is written
+      }
+      return { completionId: id, status: 'VERIFIED', entitlementId: entId, points: ch.bonus_points, routed };
     });
   }
   // The participant's choice. Direct support is checked on the server: approved beneficiary, campaign scope, related-party rules, remaining target.

@@ -70,7 +70,8 @@ test('C5. wallet choice: bonus points go to the separate CAMPAIGN_BONUS category
   await assert.rejects(C.chooseBonus(a.entitlementId, { choice: 'WALLET' }, M('m1')), code('ALREADY_CHOSEN')); assert.equal(await W.balance('m1', 'PURCHASED'), 0); assert.equal(await W.balance('m1', 'REFERRAL_BONUS'), 0);
   const cat = await e.get("SELECT transferable, spendable FROM point_categories WHERE code='CAMPAIGN_BONUS'"); assert.deepEqual([cat.transferable, cat.spendable], [0, 0]);   // transferable since the Dec 2026 decision; not spendable
   const d = await live({ camp: { title: 'Direct only', bonusMode: 'DIRECT_ONLY' }, funded: 50 }), b = await earn(d, 'm2'); await assert.rejects(C.chooseBonus(b.entitlementId, { choice: 'WALLET' }, M('m2')), code('CHOICE_NOT_ALLOWED'));
-  const w = await live({ camp: { title: 'Wallet only', bonusMode: 'WALLET' }, funded: 50 }), c = await earn(w, 'm3'); await assert.rejects(C.chooseBonus(c.entitlementId, { choice: 'DIRECT', recipientId: 'x' }, M('m3')), code('CHOICE_NOT_ALLOWED')); await ok(e);
+  const w = await live({ camp: { title: 'Wallet only', bonusMode: 'WALLET' }, funded: 50 }), c = await earn(w, 'm3'); assert.equal(c.routed, 'TO_WALLET'); assert.equal(await W.balance('m3', 'CAMPAIGN_BONUS'), 5);   // a wallet-only campaign pays straight into the wallet (sponsor's choice, no step for the participant)
+  await assert.rejects(C.chooseBonus(c.entitlementId, { choice: 'DIRECT', recipientId: 'x' }, M('m3')), code('ALREADY_CHOSEN')); await ok(e);
 });
 test('C6. direct support: the bonus becomes ETB held for an approved beneficiary (restricted), with a point transfer record, and never touches the participant wallet', async () => {
   const { e, C, W, rec, live, earn, bank } = await make(); const r = await rec('ben-a'), other = await rec('ben-b'); await bank('m1', 'MEMBER-ACC-1'); await bank('m2', 'MEMBER-ACC-2');
@@ -113,7 +114,7 @@ test('C9. sponsor refunds of available budget: reserved on request, paid only by
 test('C10. the Abebe example end to end: sponsor funds, campaign runs, participant subscribes, bonus goes to Organization X, which can then withdraw it', async () => {
   const { e, G, C, rec, fund, live, earn, bank } = await make(); const { attachWithdrawals } = require('../src/withdrawals'), W2 = await attachWithdrawals(e, {});
   const orgX = await rec('org-x'); await bank('p1', 'PARTICIPANT-ACC'); const camp = await live({ who: SP, funded: 100, budget: 100, camp: { title: 'Follow Abebe on YouTube', bonusMode: 'DIRECT_ONLY', beneficiaryScope: 'LIST', beneficiaryIds: [orgX] }, challenge: { title: 'Subscribe to the channel', bonusPoints: 5 } });
-  const a = await earn(camp, 'p1'); assert.equal((await C.chooseBonus(a.entitlementId, { choice: 'DIRECT', recipientId: orgX }, M('p1'))).etbMinor, ETB(5)); assert.equal(await bal(e, 'BEN:org-x'), ETB(5)); await ok(e);
+  const a = await earn(camp, 'p1'); assert.equal(a.routed, 'DIRECTED'); assert.equal(await bal(e, 'BEN:org-x'), ETB(5)); await ok(e);   // the sponsor named ONE request: the bonus goes straight to it
   const pdf = Buffer.from('%PDF-1.4\n% letter').toString('base64'), png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('zz')]).toString('base64'), FIN2 = { role: 'FINANCE', id: 'fin1' };
   const w = await W2.request({ recipientId: orgX, amountMinor: ETB(5), bankName: 'Commercial Bank', holderName: 'Organization X', accountNumber: '1000555566', idemKey: 'wd-abebe-001' }, NGO); await W2.transition(w.id, 'review', {}, ADM); await W2.addDocument(w.id, { kind: 'SUPPORTING', filename: 'l.pdf', contentBase64: pdf }, NGO);
   await W2.transition(w.id, 'approve', { bankDetailsVerified: true, note: 'bank letter checked' }, FIN2); await W2.transition(w.id, 'process', {}, FIN2); const ev = (await W2.addDocument(w.id, { kind: 'PAYMENT_EVIDENCE', filename: 's.png', contentBase64: png }, FIN2)).documentId;
@@ -134,4 +135,14 @@ test('C11. HTTP: budget funding through the signed webhook route and role checks
     assert.equal((await call('GET', '/campaigns/budget', null, tk('SPONSOR', 'sp1'))).j.budgetAvailableMinor, 5000); assert.equal((await call('GET', '/campaigns/budget', null, tk('SPONSOR', 'sp2'))).j.budgetAvailableMinor, 0);
     assert.equal((await call('POST', '/campaigns/decide', { campaignId: 'CP-X', decision: 'approve', note: 'long enough note' }, tk('SPONSOR', 'sp1'))).status, 403); assert.equal((await call('POST', '/campaigns/refund/decide', { refundId: 'SR-X', decision: 'pay' }, tk('ADMIN', 'adm1'))).status, 403);
   } finally { srv.close(); }
+});
+
+test('C12. the sponsor decides where a bonus goes, with no step for the participant: WALLET -> the member\'s wallet; DIRECT_ONLY with one listed beneficiary -> that request; a failed check leaves it EARNED for the participant to redirect; CHOICE is unchanged', async () => {
+  const { e, C, W, rec, live, earn, bank } = await make(); const r = await rec('ben-auto'); await bank('m1', 'MEMBER-ACC-1');
+  const d = await live({ camp: { title: 'Direct one', bonusMode: 'DIRECT_ONLY', beneficiaryScope: 'LIST', beneficiaryIds: [r] }, funded: 50 }), a = await earn(d, 'm1');
+  assert.equal(a.routed, 'DIRECTED'); assert.equal(await bal(e, 'BEN:ben-auto'), ETB(5)); assert.equal(await W.balance('m1', 'CAMPAIGN_BONUS'), 0); assert.equal(await bal(e, 'OBLIG_CAMPAIGN_BONUS'), 0);
+  const d2 = await live({ camp: { title: 'Direct no bank', bonusMode: 'DIRECT_ONLY', beneficiaryScope: 'LIST', beneficiaryIds: [r] }, funded: 50 }), b = await earn(d2, 'm9');   // m9 has no bank on file: the related-party check cannot run
+  assert.equal(b.routed, 'EARNED'); assert.equal(await bal(e, 'OBLIG_CAMPAIGN_BONUS'), ETB(5)); assert.equal(await W.balance('m9', 'CAMPAIGN_BONUS'), 0); await bank('m9', 'MEMBER-ACC-9');
+  assert.equal((await C.chooseBonus(b.entitlementId, { choice: 'DIRECT', recipientId: r }, M('m9'))).status, 'DIRECTED');   // the participant redirects it as before
+  const c = await live({ camp: { title: 'Choice', bonusMode: 'CHOICE' }, funded: 50 }), x = await earn(c, 'm1'); assert.equal(x.routed, 'EARNED'); assert.equal((await C.chooseBonus(x.entitlementId, { choice: 'WALLET' }, M('m1'))).status, 'TO_WALLET'); await ok(e);
 });
