@@ -51,7 +51,7 @@ async function attachUnifiedWallet(engine, wallet) {
     // `balances` keeps the shape older screens read: wallet categories only.
     const flowOn = !!(engine.walletFlow && await engine.walletFlow.enabled());
     if (flowOn) for (const s of sources) if (s.source !== 'TASK') { s.spendable = true; s.transferable = true; s.pendingApproval = []; }   // one wallet: every point can be used for the permitted uses (send, gift, donate, shop)
-    return { total, spendableNow: flowOn ? total : spendable, flow: { enabled: flowOn }, note: 'The total is for information. Each source follows its own rules and cannot be assumed to be spendable, transferable or withdrawable.', sources, recent, balances: await wallet.balances(actor.id) };
+    return { total, spendableNow: flowOn ? total : spendable, flow: { enabled: flowOn }, note: flowOn ? 'All your points are in one wallet. The total is what you can use to send, gift, donate or spend in the shop. The sources below only show where your points came from.' : 'The total is for information. Each source follows its own rules and cannot be assumed to be spendable, transferable or withdrawable.', sources, recent, balances: await wallet.balances(actor.id) };
   }
 
   const prev = engine.sinks.extraChecks;

@@ -297,3 +297,11 @@ test('F20. the manual payment screens: closed state, instructions, receipt uploa
   assert.ok(!adm.includes('data-mpact="approve:6"') && !adm.includes('mpcfgsave'));                           // an Admin can check but not approve or change the instructions
   assert.ok(sup.includes('data-mpact="approve:6"') && sup.includes('mpcfgsave') && sup.includes('data-mpact="reject:6"'));
 });
+
+test('F-adminnav. a signed-in SERVER Admin or Super Admin gets the Admin tab and console without the page\'s own demo login; members, others and an unfinished two-step setup do not', () => {
+  const src = HTML.slice(HTML.indexOf('const srvStaff='), HTML.indexOf('\n', HTML.indexOf('const tabAllowed=')));
+  const allowed = session => vm.runInNewContext(src + ';tabAllowed("admin")', { AC: { session }, S: { session: null }, TAB_PERM: {}, TAB_ROLE: {}, can: () => false, role: () => 'VISITOR' });
+  assert.equal(allowed({ role: 'SUPER_ADMIN' }), true); assert.equal(allowed({ role: 'ADMIN' }), true);
+  for (const s of [{ role: 'MEMBER' }, { role: 'FINANCE' }, { role: 'SUPER_ADMIN', needsSetup: true }, null]) assert.equal(allowed(s), false, JSON.stringify(s));
+  assert.ok(HTML.includes('Admin console (server)'));
+});

@@ -31,7 +31,7 @@ test('PF1. one total across sources; a send takes from the total with no type ch
   const x = await send(a, b, 100); assert.deepEqual([x.kind, x.points, x.feePoints, x.receivedPoints, x.duplicate], ['SEND', 100, 10, 90, false]); assert.equal(x.parts, undefined);   // the member never sees a split
   assert.equal((await pf.summary(a.actor)).total, 90); assert.equal((await pf.summary(b.actor)).total, 90); assert.equal(await w.balance(b.id, 'RECEIVED'), 90);
   assert.equal(await e.balance('TRANSFER_FEE_EDIR'), 1000); assert.equal(await e.balance('OBLIG_UNIFIED'), 9000);
-  const w2 = await uw.myWallet(b.actor); assert.deepEqual(w2.sources.find(s => s.source === 'RECEIVED').points, 90); assert.equal(w2.flow.enabled, true); assert.equal(w2.spendableNow, 90);
+  const w2 = await uw.myWallet(b.actor); assert.deepEqual(w2.sources.find(s => s.source === 'RECEIVED').points, 90); assert.equal(w2.flow.enabled, true); assert.equal(w2.spendableNow, 90); assert.match(w2.note, /one wallet/); assert.ok(w2.sources.filter(x => x.source !== 'TASK').every(x => x.spendable && x.transferable));   // on: every source can be used, and the note no longer says the total is for information only
   // the rest of a's points include level reward points: they are moved into the wallet when used (nothing deleted)
   await send(a, b, 80);
   assert.equal((await pf.summary(a.actor)).total, 90 - 80); assert.equal(await e.pointsBalance(a.id, 'AF') + await w.balance(a.id, 'LEVEL_REWARD'), (await pf.holdings(a.id)).filter(h => h.category === 'LEVEL_REWARD').reduce((s, h) => s + h.points, 0));

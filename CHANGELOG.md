@@ -70,3 +70,9 @@
 ## 2026-12-18 — Campaign bonuses go where the SPONSOR decided, with no step for the participant
 - When a completion is verified: a WALLET campaign pays the bonus straight into the member's one wallet; a DIRECT_ONLY campaign with exactly ONE listed beneficiary pays it straight to that support request (same checks as before: approved, not your own, bank / related party, remaining target). If a check fails the bonus stays EARNED and the participant redirects it as before. CHOICE campaigns and multi-beneficiary DIRECT_ONLY campaigns are unchanged (the participant chooses). The verification result now says `routed` (TO_WALLET, DIRECTED or EARNED). Tests C5 and C10 updated, C12 added.
 - Verified on real PostgreSQL 16 (not only SQLite): the new unified wallet tests PF1 to PF4, the campaign, transfer and wallet tests (34 of 34) and the 14 live migration/role tests (including migration 005) all pass. The full suite in PostgreSQL mode and the backup/restore drill on the new tables were not run in this session. 346 SQLite tests pass.
+
+## 2026-12-18 — Wallet text and shop screen follow the one wallet when it is on
+- With the unified wallet switched on, the wallet note says all points are in one wallet (no longer "for information only") and the shop screen takes the points from the one wallet (`/me/wallet/redeem`). With it off, everything looks and works as before.
+
+## 2026-12-19 — Admin tab for a signed-in server Admin or Super Admin
+- The Admin tab was shown only to the page's own demo login with an Admin role, so a real server Super Admin could not reach the Admin console and only saw the account and backup cards. Now a signed-in SERVER Admin or Super Admin (two-step setup finished) sees the Admin tab, and the console opens with the server panels (finance, banks, manual payments, unified wallet, account) without the page's own login. Members and unfinished two-step setups still do not. Test F-adminnav added. 347 SQLite tests pass.
