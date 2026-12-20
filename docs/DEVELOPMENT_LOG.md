@@ -189,3 +189,6 @@ Built from the owner's Task Points specification and approval of the T1 plan. Re
 
 ## Task Center T6 (19 Dec 2026)
 Member, admin and sponsor screens in `web/givana.html` (block "Task Center (T6)"), strings in all five languages (`Object.assign(DICT.xx, ...)`). Tested by evaluating the block with stubs (escaping, forms, role-dependent buttons, tab rules, key parity of the five languages). **Not verified in a browser.** **Not done:** draft editing screen, T2 to T5 content types, notifications.
+
+## Task Center T2 to T5 (20 Dec 2026)
+New `src/taskcontent.js` (pure validation, grading, public views), `src/taskplay.js` (attempts, certificates, progress), community distribution in `src/tasks.js`, migration 007, screens and strings in `web/givana.html`. **Assumptions to confirm (DEC-0W9):** community pool shares bypass the member daily limit; at most 3 evidence files, 5 MB each; quiz attempts per day default 3 (games 5, ads 1); certificates are one per member and activity; level = 1 + games passed / 5; achievements are derived, not stored. **Not done:** see the CHANGELOG entry of 20 Dec.

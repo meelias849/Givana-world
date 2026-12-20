@@ -4,7 +4,7 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, tasks: TK, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, tasks: TK, taskPlay: TP, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', ...(env === 'production' ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' } : {}), 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   // Behind a load balancer every request arrives from the proxy's address, so the per-IP limits would hit everyone at once. With GIVANA_TRUST_PROXY=1 the
@@ -256,6 +256,9 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       if (TK) {   // Task Center (step T1): OFF until a Super Admin enables it; every amount and status below is decided by the server
         if (p === '/me/tasks/activities' && req.method === 'GET') return send(res, 200, await TK.listActivities(actor, { category: q.get('category') || undefined, lang: q.get('lang') || undefined }));
         if (p === '/me/tasks/submissions' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('tsub:' + actor.id, 20, 3600e3); return send(res, 200, await TK.submit({ activityId: body.activityId, evidenceIds: body.evidenceIds, note: body.note, idemKey: body.idemKey }, actor)); }
+        if (TP && p === '/me/tasks/attempts' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('tatt:' + actor.id, 40, 3600e3); return send(res, 200, await TP.start({ activityId: body.activityId, idemKey: body.idemKey, lang: body.lang }, actor)); }
+        if (TP && (m = /^\/me\/tasks\/attempts\/([\w-]+)\/finish$/.exec(p)) && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('tfin:' + actor.id, 80, 3600e3); return send(res, 200, await TP.finish({ ref: m[1], answers: body.answers, moves: body.moves }, actor)); }
+        if (TP && p === '/me/tasks/progress' && req.method === 'GET') return send(res, 200, await TP.myProgress(actor));
         if (p === '/me/tasks/submissions' && req.method === 'GET') return send(res, 200, await TK.mySubmissions(actor));
         if (p === '/me/tasks/history' && req.method === 'GET') return send(res, 200, await TK.history(actor));
         if (p === '/admin/tasks/activities' && req.method === 'GET') return send(res, 200, await TK.adminActivities(actor));

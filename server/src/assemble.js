@@ -15,6 +15,7 @@ const { attachUnifiedWallet } = require('./unified');
 const { attachShop } = require('./shop');
 const { attachPointsFlow } = require('./pointsflow');
 const { attachTasks } = require('./tasks');
+const { attachTaskPlay } = require('./taskplay');
 const { attachBeneficiaries } = require('./beneficiaries');
 const { attachWithdrawals } = require('./withdrawals');
 const { attachCampaigns } = require('./campaigns');
@@ -86,6 +87,7 @@ async function assemble(o) {
 
     const transfers = await attachTransfers(engine, wallet, accounts);
     const tasks = await attachTasks(engine, wallet);   // Task Center core: OFF until a Super Admin switches it on
+    const taskPlay = await attachTaskPlay(engine, wallet, tasks);   // quizzes, games and ads: server-graded attempts
     const pointsFlow = await attachPointsFlow(engine, wallet, accounts, transfers);   // unified wallet: one total, OFF until a Super Admin turns it on
 
     const adapters = {};
@@ -144,6 +146,7 @@ async function assemble(o) {
         transfers,
         pointsFlow,
         tasks,
+        taskPlay,
         marketplace,
         unified,
         shop,
@@ -171,6 +174,7 @@ async function assemble(o) {
         transfers,
         pointsFlow,
         tasks,
+        taskPlay,
         marketplace,
         unified,
         shop,
