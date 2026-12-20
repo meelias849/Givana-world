@@ -186,3 +186,6 @@ Built from the owner's approved plan (one total; sources as information; one `OB
 
 ## Task Center T1 (19 Dec 2026)
 Built from the owner's Task Points specification and approval of the T1 plan. Reused the sponsor prepaid budget (campaign funding), the evidence vault and the unified wallet; new module `tasks.js`, migration 006. **Assumptions (DEC-0W8):** two-person approval (creator cannot approve), a daily Task Points limit per member that must be set before anything goes live, unspent activity budget returns to the sponsor's prepaid budget, Admin and Super Admin review evidence, and Task Points have no fee beyond what each action already charges. **Not done:** T2 to T6 (see CHANGELOG), screens, real-time notifications, a sponsor identity verification screen (sponsors are the existing campaign sponsors).
+
+## Task Center T6 (19 Dec 2026)
+Member, admin and sponsor screens in `web/givana.html` (block "Task Center (T6)"), strings in all five languages (`Object.assign(DICT.xx, ...)`). Tested by evaluating the block with stubs (escaping, forms, role-dependent buttons, tab rules, key parity of the five languages). **Not verified in a browser.** **Not done:** draft editing screen, T2 to T5 content types, notifications.

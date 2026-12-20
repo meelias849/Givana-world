@@ -305,3 +305,33 @@ test('F-adminnav. a signed-in SERVER Admin or Super Admin gets the Admin tab and
   for (const s of [{ role: 'MEMBER' }, { role: 'FINANCE' }, { role: 'SUPER_ADMIN', needsSetup: true }, null]) assert.equal(allowed(s), false, JSON.stringify(s));
   assert.ok(HTML.includes('Admin console (server)'));
 });
+
+// ---- Task Center screens (T6) ----
+const tkDict = () => { const out = {}; for (const l of ['am', 'en', 'fr', 'es', 'ar']) { const m = new RegExp('Object\\.assign\\(DICT\\.' + l + ',(\\{.*?\\})\\);\\n').exec(HTML); assert.ok(m, 'task strings for ' + l); out[l] = JSON.parse(m[1]); } return out; };
+test('F-task-i18n. the Task Center strings exist in all five languages with the same keys, really translated, with the right script for Amharic and Arabic', () => {
+  const d = tkDict(), keys = Object.keys(d.en); assert.ok(keys.length > 90); assert.ok(keys.includes('nav.tasks') && keys.includes('tk.a.create'));
+  for (const l of ['am', 'fr', 'es', 'ar']) { assert.deepEqual(Object.keys(d[l]).sort(), [...keys].sort(), l + ' has exactly the same keys'); for (const k of keys) assert.ok(d[l][k] && d[l][k].trim(), l + ' ' + k); }
+  for (const k of keys) { assert.match(d.am[k], /[\u1200-\u137F]/, 'am ' + k); assert.match(d.ar[k], /[\u0600-\u06FF]/, 'ar ' + k); }
+  const same = l => keys.filter(k => d[l][k] === d.en[k]); assert.deepEqual(same('fr'), ['tk.points', 'tk.a.st.ACTIVE', 'tk.a.f.desc']); assert.deepEqual(same('es'), []);       // reviewed: "points", "Active" and "Description" are spelled the same in French
+  assert.match(HTML, /document\.documentElement\.dir=S\.lang==="ar"\?"rtl":"ltr"/);                                                           // Arabic switches the page to right-to-left
+  for (const k of ['tk.e.generic', 'tk.e.closed', 'tk.e.limit', 'tk.e.budget', 'tk.e.evidence', 'tk.e.dup', 'tk.e.big', 'tk.e.type']) assert.ok(d.en[k], k);
+});
+test('F-task-screens. member and admin screens escape everything they show, offer file upload only for the open activity, hide Super Admin actions from an Admin, and tabs follow the server role', () => {
+  const a = HTML.indexOf('/* ===== Task Center (T6)'), b = HTML.indexOf('/* ===== end Task Center ===== */'); assert.ok(a > 0 && b > a);
+  const esc = HTML.match(/const esc=s=>[^\n]*;/)[0], ctxSrc = `${esc}\nlet tab='tasks'; const S={lang:'en'}, LANGS=[['am','AM'],['fr','FR'],['es','ES'],['ar','AR']], t=k=>k, $=()=>null; let role='SUPER_ADMIN'; const srvRole=r=>role===r, srvStaff=()=>role==='ADMIN'||role==='SUPER_ADMIN', FIN={}, AC={};\nfunction admin(){} function sponsors(){} function acctPanel(){} const s17Key=()=>'k', bnApi=async()=>({}), bnFile=async()=>'';\n${HTML.slice(a, b)}\nglobalThis.out={TK,TKA,tkMemberHtml,tkAdminHtml,setRole:r=>{role=r}};`;
+  const ctx = {}; vm.runInNewContext(ctx.src = ctxSrc, ctx); const o = ctx.out, evil = '<img src=x onerror=alert(1)>';
+  const act = { id: 'TA-1', title: evil, description: evil, category: 'KINDNESS', difficulty: 'EASY', rewardPoints: 10, evidenceRequired: true, canSubmit: true }, hist = { earnedPoints: 10, walletBalance: 10, rewards: [{ title: evil, category: 'KINDNESS', createdMs: 0, sponsorId: evil, ref: 'TR-1', points: 10 }] };
+  o.TK.d = { acts: { enabled: false, activities: [] }, subs: [], hist: { earnedPoints: 0, walletBalance: 0, rewards: [] } }; assert.match(o.tkMemberHtml(), /tk\.off/);
+  o.TK.d = { acts: { enabled: true, activities: [act] }, subs: [{ title: evil, category: 'KINDNESS', createdMs: 0, status: 'SUBMITTED', reviewNote: evil }], hist };
+  let h = o.tkMemberHtml(); assert.ok(!h.includes('<img'), 'nothing from the server is inserted as markup'); assert.match(h, /&lt;img/); assert.ok(!h.includes('id="tkfiles"'), 'no upload form until the member opens an activity'); assert.match(h, /data-tkopen="TA-1"/);
+  o.TK.open = 'TA-1'; h = o.tkMemberHtml(); assert.match(h, /id="tkfiles" type="file" accept="image\/jpeg,image\/png,application\/pdf" multiple/); assert.match(h, /id="tksend"/);
+  o.TK.d.acts.activities[0].canSubmit = false; assert.ok(!o.tkMemberHtml().includes('data-tkopen'), 'a member who reached the limit cannot open the form');
+  const q = [{ id: 7, title: evil, category: 'KINDNESS', rewardPoints: 10, member: 'm1', createdMs: 0, note: evil, evidenceIds: ['e1', 'e2'] }], adminAct = (status, ver) => ({ id: 'TA-2', title: 'Plant', category: 'KINDNESS', verification: ver || 'EVIDENCE_REVIEW', status, rewardPoints: 5, sponsorId: 'sp1', fundedPoints: 10, remainingPoints: 10 });
+  o.TKA.d = { settings: { enabled: true, memberDailyPoints: 50 }, report: { categories: [{ activities: 2 }], pendingSubmissions: 1, rewards: 3, pointsDistributed: 30 }, acts: [adminAct('PENDING_APPROVAL'), adminAct('SUSPENDED', 'SERVER_QUIZ')], queue: q };
+  h = o.tkAdminHtml(); assert.ok(!h.includes('<img')); assert.match(h, /data-dec="APPROVE"/); assert.match(h, /data-dec="REJECT"/); assert.match(h, /data-op="approve"/); assert.match(h, /data-op="resume"/); assert.match(h, /data-tka="view" data-id="e2"/); assert.match(h, /id="tkaon"/); assert.match(h, /tk\.a\.later/);
+  o.setRole('ADMIN'); h = o.tkAdminHtml(); assert.ok(!/data-op="approve"/.test(h) && !/data-op="resume"/.test(h) && !h.includes('id="tkaon"') && /tk\.a\.super/.test(h), 'an Admin cannot approve activities or change settings here');
+  // the tab rules: a signed-in SERVER member or sponsor reaches their own screens without the page\'s demo login
+  const rules = HTML.slice(HTML.indexOf('const srvStaff='), HTML.indexOf('\n', HTML.indexOf('const tabAllowed='))), allowed = (k, session) => vm.runInNewContext(rules + `;tabAllowed("${k}")`, { AC: { session }, S: { session: null }, TAB_PERM: {}, TAB_ROLE: {}, can: () => false, role: () => 'VISITOR' });
+  assert.equal(allowed('tasks', { role: 'MEMBER' }), true); assert.equal(allowed('tasks', { role: 'SPONSOR' }), false); assert.equal(allowed('tasks', null), false); assert.equal(allowed('sponsors', { role: 'SPONSOR' }), true); assert.equal(allowed('sponsors', { role: 'MEMBER' }), false); assert.equal(allowed('admin', { role: 'MEMBER' }), false);
+  assert.match(HTML, /\["tasks","✔","nav\.tasks"\]/); assert.match(HTML, /tasks:tasksPage/);
+});
