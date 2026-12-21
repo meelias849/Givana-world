@@ -49,7 +49,7 @@ test('S4. per-IP limits use the real client address only behind a trusted proxy'
     assert.notEqual((await call('POST', '/auth/login', { email: 'd@example.com', password: 'x' }, null, { 'x-forwarded-for': '7.7.7.7' })).status, 404);   // header ignored: still counted as the single local address
   } finally { delete process.env.GIVANA_TRUST_PROXY; srv.close(); }
 });
-test('S5. every module loads together without clashing table, index or trigger names (the real server attaches them all on one database)', async () => {
+test('S5. every module loads together without clashing table, index or trigger names (the real server attaches them all on one database)', { skip: process.env.TEST_DATABASE_URL ? 'reads the SQLite catalogue; on PostgreSQL a name clash would fail the migrations (pg-live L1)' : false }, async () => {
   const { liveSchema } = require('../tools/lib-schema'); const { rows } = await liveSchema(); const seen = new Map();
   for (const r of rows) seen.set(r.name, (seen.get(r.name) || 0) + 1);
   assert.deepEqual([...seen].filter(([, n]) => n > 1), []);

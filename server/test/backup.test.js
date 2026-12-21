@@ -1,6 +1,8 @@
 'use strict';
 // Encrypted backup, verification and restore (SQLite here; the PostgreSQL path uses the same adapter contract but is not run in this suite).
-const test = require('node:test'), assert = require('node:assert/strict');
+const nodeTest = require('node:test'), assert = require('node:assert/strict');
+// These tests drive the SQLite dialect on purpose. In PostgreSQL mode (TEST_DATABASE_URL set) the same behaviour is covered on a real server by pg-live.test.js L15.
+const test = (name, fn) => nodeTest(name, { skip: process.env.TEST_DATABASE_URL ? 'SQLite-dialect test; PostgreSQL backup and restore is test L15 in pg-live.test.js' : false }, fn);
 const crypto = require('node:crypto');
 const { createEngine } = require('../src/engine'), { attachBenefits } = require('../src/benefits'), { attachAccounts } = require('../src/accounts');
 const { attachWallet } = require('../src/wallet'), { attachPurchases } = require('../src/purchases'), { attachGiving } = require('../src/giving');

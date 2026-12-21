@@ -145,3 +145,19 @@ T('L14. DATABASE ERROR MASKING: a real database failure is answered with a bare 
     const bad = await fetch(base + '/admin/orders/cancel', { method: 'POST', headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: JSON.stringify({ orderId: { a: 1 }, reason: 'long enough reason' }) }); const bt = await bad.text(); assert.ok(bad.status >= 400 && bad.status < 500, 'a bad request is the caller\'s error, not a 500: ' + bad.status); assert.ok(!/SELECT|relation|postgres/i.test(bt));
   } finally { console.error = orig; a.server.close(); await p.end(); }
 });
+
+T('L15. backup then restore on real PostgreSQL: every table, the money checks, and a refusal of a non-empty target', async () => {
+  const BK = require('../src/backup'), A = await fresh();
+  await pay(A, 'bk1', 'a', 10000); await pay(A, 'bk2', 'b', 25000);
+  const out = await BK.exportBackup(A._handle, { passphrase: 'a long backup passphrase 2026' }); assert.ok(out.rows > 20);
+  const b = await BK.readBackup(out.file, 'a long backup passphrase 2026'); assert.equal(b.manifest.dialect, 'postgres'); assert.equal(b.manifest.checks.ledgerSumMinor, '0'); assert.equal(b.warnings.length, 0);
+  const schema = `givana_l_${process.pid}_rst`; schemas.push(schema); await applyMigrations({ pool, schema });
+  const p2 = new pg.Pool({ connectionString: URL_, max: 4, types: { getTypeParser: (oid, f) => (oid === 20 || oid === 1700) ? Number : pg.types.getTypeParser(oid, f) } }); p2.on('connect', c => c.query(`SET search_path TO ${schema}`));
+  const target = await openPostgres({ pool: p2 });
+  try {
+    const r = await BK.restoreBackup(target, b); assert.equal(r.ok, true);
+    assert.equal((await target.get('SELECT COALESCE(SUM(amount_minor),0) s FROM ledger')).s, 0);
+    assert.equal((await target.get('SELECT COUNT(*) c FROM ledger')).c, (await A.get('SELECT COUNT(*) c FROM ledger')).c);
+    await assert.rejects(BK.restoreBackup(target, b), e => e.code === 'TARGET_NOT_EMPTY');   // a database that already has data is never overwritten
+  } finally { await target.close(); }
+});

@@ -117,7 +117,7 @@ async function attachMarketplace(engine, wallet) {
   async function myNetwork(actor) {
     if (!actor || actor.role !== 'MEMBER') throw err('FORBIDDEN');
     const net = await rule('NETWORK_REWARD'), period = M.periodOf(clock()), earned = await earnedInMonth(actor.id, period);
-    const recent = await all("SELECT created_ms createdMs, level, points FROM network_rewards WHERE recipient=? AND points>0 ORDER BY id DESC LIMIT 50", actor.id);   // only what the member earned: never who bought what
+    const recent = await all("SELECT created_ms \"createdMs\", level, points FROM network_rewards WHERE recipient=? AND points>0 ORDER BY id DESC LIMIT 50", actor.id);   // only what the member earned: never who bought what
     return { period, monthlyCapPoints: net.params.monthly_cap_points, earnedThisMonth: earned, remainingThisMonth: Math.max(0, net.params.monthly_cap_points - earned), totalPoints: await wallet.balance(actor.id, CATEGORY), recent, transferable: true, withdrawable: false, spendable: false, monthlyIncomeEnabled: false };
   }
   async function adminReport(actor) {

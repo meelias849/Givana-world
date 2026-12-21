@@ -1,7 +1,9 @@
 'use strict';
 // Migration tooling tests. The SQLite round-trip proves the export is complete, correctly escaped and ledger-exact.
 // It does NOT prove anything about PostgreSQL itself: that needs a real PostgreSQL (see docs/POSTGRES_MIGRATION.md).
-const test = require('node:test'), assert = require('node:assert/strict');
+const nodeTest = require('node:test'), assert = require('node:assert/strict');
+// M1 and M2 test the SQLite-to-PostgreSQL generator and exporter, so they read SQLite by design. In PostgreSQL mode the real server is covered by pg-live.test.js (L1 migrations, L15 backup and restore).
+const test = (name, fn) => nodeTest(name, { skip: process.env.TEST_DATABASE_URL ? 'SQLite generator/exporter test; PostgreSQL is covered by pg-live.test.js' : false }, fn);
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { createEngine } = require('../src/engine'), { attachBenefits } = require('../src/benefits'), { attachGiving } = require('../src/giving');
 const { DatabaseSync } = require('node:sqlite');

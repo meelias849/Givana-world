@@ -159,7 +159,7 @@ async function attachTransfers(engine, wallet, accounts) {
   const heldFees = async () => { let n = 0; for (const c of await all('SELECT code FROM point_categories')) n += await wallet.holdingTotal(c.code, HOLDER); return n; };
   async function adminReport(actor) {
     authorize(actor, 'ADMIN'); const t = await get("SELECT COUNT(*) n, COALESCE(SUM(points),0) pts, COALESCE(SUM(fee_points),0) fee FROM member_point_transfers"), tn = (await get("SELECT COUNT(*) n FROM member_point_transfers WHERE ref NOT LIKE '%.%'")).n;   // one transfer can be several records (one per point type used)
-    return { enabled: await enabled(), transfers: tn, pointsMoved: t.pts, feePoints: t.fee, networkPointMonthlyIncome: await heldFees(), gifts: (await get("SELECT COUNT(*) n, COALESCE(SUM(points),0) pts, COALESCE(SUM(fee_points),0) feePoints FROM member_point_transfers WHERE ref LIKE 'GF-%' AND ref NOT LIKE '%.%'")), giftFeesToEdirBadgeMinor: (await get("SELECT COALESCE(SUM(amount_minor),0) s FROM ledger WHERE account=?", GIFT_FEE_ACCOUNT)).s, payoutsEnabled: false };
+    return { enabled: await enabled(), transfers: tn, pointsMoved: t.pts, feePoints: t.fee, networkPointMonthlyIncome: await heldFees(), gifts: (await get("SELECT COUNT(*) n, COALESCE(SUM(points),0) pts, COALESCE(SUM(fee_points),0) \"feePoints\" FROM member_point_transfers WHERE ref LIKE 'GF-%' AND ref NOT LIKE '%.%'")), giftFeesToEdirBadgeMinor: (await get("SELECT COALESCE(SUM(amount_minor),0) s FROM ledger WHERE account=?", GIFT_FEE_ACCOUNT)).s, payoutsEnabled: false };
   }
 
   const prev = engine.sinks.extraChecks;

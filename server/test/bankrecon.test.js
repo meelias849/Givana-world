@@ -73,7 +73,7 @@ test('B7. a bank movement: Finance records, a different Admin confirms or reject
 test('B8. statements, lines and movements cannot be edited or deleted', async () => {
   const { e, br, pay, adv, now } = await make(); await pay(100); adv(1000); const r = await br.recordReconciliation(stm('100', '0', { asOf: now() }), FIN);
   await assert.rejects(e.run('UPDATE bank_reconciliations SET statements_total_minor = 1'), /never edited/); await assert.rejects(e.run('UPDATE bank_reconciliations SET status=?', 'RESOLVED'), /never edited/);   // a MATCHED record cannot be turned into anything else
-  await assert.rejects(e.run('DELETE FROM bank_reconciliations'), /never deleted|FOREIGN KEY/); await assert.rejects(e.run('UPDATE bank_recon_lines SET statement_minor = 1'), /append-only/); await assert.rejects(e.run('DELETE FROM bank_recon_lines'), /append-only/);
+  await assert.rejects(e.run('DELETE FROM bank_reconciliations'), /never deleted|FOREIGN KEY|foreign key/); await assert.rejects(e.run('UPDATE bank_recon_lines SET statement_minor = 1'), /append-only/); await assert.rejects(e.run('DELETE FROM bank_recon_lines'), /append-only/);
   const m = await br.recordMovement({ fromBank: 'COLLECTION_1', toBank: 'PAYOUT_1', amount: '5', bankReference: 'TRF-0042', idemKey: 'move-edit-0001' }, FIN);
   await assert.rejects(e.run('UPDATE bank_movements SET amount_minor = 999999 WHERE id=?', m.id), /never edited/); await assert.rejects(e.run('DELETE FROM bank_movements'), /never deleted/);
   assert.ok(r.ref);
