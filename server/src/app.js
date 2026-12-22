@@ -4,7 +4,7 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, tasks: TK, taskPlay: TP, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, live: LV, liveGames: LG, giftBox: GB, tasks: TK, taskPlay: TP, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', ...(env === 'production' ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' } : {}), 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   // Behind a load balancer every request arrives from the proxy's address, so the per-IP limits would hit everyone at once. With GIVANA_TRUST_PROXY=1 the
@@ -13,7 +13,7 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
   const hits = new Map();
   const limit = (key, max, windowMs) => { const now = Date.now(), a = (hits.get(key) || []).filter(t => now - t < windowMs); if (a.length >= max) throw Object.assign(new Error('too many requests'), { code: 'RATE_LIMITED' }); a.push(now); hits.set(key, a); if (hits.size > 5000) for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] > windowMs) hits.delete(k); };
   const readRaw = (req, max = 8e6) => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > max) { no(Object.assign(new Error('too large'), { code: 'BODY_TOO_LARGE' })); req.destroy(); } }); req.on('end', async () => await ok(b)); req.on('error', no); });
-  const STATUS = { DUPLICATE_REFERENCE: 409, SEPARATION_OF_DUTIES: 403, TOO_MANY_OPEN: 429, PAYMENT_NOT_POSTED: 409, RECEIPT_REQUIRED: 422, BAD_RECEIPT: 422, ALREADY_CANCELLED: 409, ALREADY_DELIVERED: 409, BAD_STATUS: 400, REASON_REQUIRED: 422, PRODUCT_NOT_FOUND: 404, OUT_OF_STOCK: 409, REFUND_RULE_PENDING: 409, NO_RULE: 503, MISSING_STATEMENTS: 422, NO_BANK_ACCOUNTS: 409, ALREADY_DECIDED: 409, DUPLICATE_BANK_REFERENCE: 409, BELOW_MINIMUM: 422, SELF_TRANSFER: 422, NOT_TRANSFERABLE: 422, IDEM_CONFLICT: 409, NO_TRANSFER_RULE: 503, BAD_POLICY: 422, SELF_APPROVAL: 403, BAD_STATE: 409, BAD_AMOUNT: 422, UNKNOWN_CATEGORY: 422, INVALID_CREDENTIALS: 401, MFA_INVALID: 401, NOT_A_BACKUP: 400, BACKUP_VERSION: 400, BACKUP_PASSPHRASE_OR_DAMAGED: 400, PASSPHRASE_WEAK: 400, PASSPHRASE_MISMATCH: 400, BACKUP_TOO_LARGE: 413, MFA_CHALLENGE_INVALID: 401, MFA_NOT_CONFIGURED: 503, MFA_ALREADY_ENABLED: 409, MFA_NOT_STARTED: 409, SELF_RESET: 403, TOO_MANY_ATTEMPTS: 429, RATE_LIMITED: 429, EMAIL_NOT_VERIFIED: 403, INVALID_TOKEN: 400, WEAK_PASSWORD: 422, BAD_EMAIL: 422, PASSWORD_INVALID: 403, ACCOUNT_DISABLED: 403, EMAIL_TAKEN: 409, BAD_MEMBER_NO: 422, SELF_LOOKUP: 422, FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 409, TARGET_REACHED: 409, RECIPIENT_NOT_ELIGIBLE: 422, FEATURE_DISABLED: 403, RATE_NOT_APPROVED: 409, ALREADY_CONFIRMED: 409, ALLOCATION_TOTAL_MISMATCH: 422, OVER_ALLOCATION: 422, RECIPIENT_REQUIRED: 422, BANK_REVIEW_REQUIRED: 409, PAYOUTS_DISABLED: 403, AMOUNT_MISMATCH: 422, ALLOCATION_ALREADY_PAID: 409, IDEMPOTENCY_CONFLICT: 409, BAD_REQUEST: 400, BAD_CONFIG: 422, BAD_RULE: 422, UNKNOWN_ACCOUNT: 500, SECOND_APPROVER_REQUIRED: 403, CHECKLIST_INCOMPLETE: 422, RELEASE_GATE_NOT_APPROVED: 403, ALREADY_APPROVED: 409, ALREADY_RESOLVED: 409, INVALID_STATE: 409, SELF_APPROVAL: 403, INSUFFICIENT_BENEFICIARY_FUNDS: 409, RECIPIENT_NOT_ELIGIBLE: 409, DUPLICATE_BANK_REFERENCE: 409, AMOUNT_MISMATCH: 422, BANK_VERIFICATION_REQUIRED: 422, DOCUMENTS_REQUIRED: 422, EVIDENCE_REQUIRED: 422, EVIDENCE_REVIEW_REQUIRED: 422, BAD_BANK_ACCOUNT: 422, BAD_FILE: 422, REASON_REQUIRED: 422, SPONSOR_BUDGET_NOT_FUNDED: 409, CAMPAIGN_BUDGET_EXHAUSTED: 409, CAMPAIGN_NOT_ACTIVE: 409, CHALLENGE_FULL: 409, ALREADY_SUBMITTED: 409, ALREADY_CHOSEN: 409, CHOICE_NOT_ALLOWED: 403, RECIPIENT_NOT_ALLOWED: 403, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 422, TARGET_REACHED: 409, CONFLICT_OF_INTEREST: 403, INSUFFICIENT_BUDGET: 409, BAD_EVENT: 400 };
+  const STATUS = { UNAUTHENTICATED: 401, LIVE_NOT_CONFIGURED: 503, FEATURE_DISABLED: 403, NOT_LIVE: 409, MEMBERS_ONLY: 403, MUTED: 403, NOT_WATCHING: 403, GUEST_LIMIT: 409, GAME_RUNNING: 409, GAME_CLOSED: 409, OUT_OF_TIME: 409, DUPLICATE_ANSWER: 409, NOT_OPEN_YET: 409, BOX_CLOSED: 409, BOX_FULL: 409, CONFIRM_PASSWORD: 403, NOT_FINISHED: 409, DUPLICATE_REFERENCE: 409, SEPARATION_OF_DUTIES: 403, TOO_MANY_OPEN: 429, PAYMENT_NOT_POSTED: 409, RECEIPT_REQUIRED: 422, BAD_RECEIPT: 422, ALREADY_CANCELLED: 409, ALREADY_DELIVERED: 409, BAD_STATUS: 400, REASON_REQUIRED: 422, PRODUCT_NOT_FOUND: 404, OUT_OF_STOCK: 409, REFUND_RULE_PENDING: 409, NO_RULE: 503, MISSING_STATEMENTS: 422, NO_BANK_ACCOUNTS: 409, ALREADY_DECIDED: 409, DUPLICATE_BANK_REFERENCE: 409, BELOW_MINIMUM: 422, SELF_TRANSFER: 422, NOT_TRANSFERABLE: 422, IDEM_CONFLICT: 409, NO_TRANSFER_RULE: 503, BAD_POLICY: 422, SELF_APPROVAL: 403, BAD_STATE: 409, BAD_AMOUNT: 422, UNKNOWN_CATEGORY: 422, INVALID_CREDENTIALS: 401, MFA_INVALID: 401, NOT_A_BACKUP: 400, BACKUP_VERSION: 400, BACKUP_PASSPHRASE_OR_DAMAGED: 400, PASSPHRASE_WEAK: 400, PASSPHRASE_MISMATCH: 400, BACKUP_TOO_LARGE: 413, MFA_CHALLENGE_INVALID: 401, MFA_NOT_CONFIGURED: 503, MFA_ALREADY_ENABLED: 409, MFA_NOT_STARTED: 409, SELF_RESET: 403, TOO_MANY_ATTEMPTS: 429, RATE_LIMITED: 429, EMAIL_NOT_VERIFIED: 403, INVALID_TOKEN: 400, WEAK_PASSWORD: 422, BAD_EMAIL: 422, PASSWORD_INVALID: 403, ACCOUNT_DISABLED: 403, EMAIL_TAKEN: 409, BAD_MEMBER_NO: 422, SELF_LOOKUP: 422, FORBIDDEN: 403, NOT_FOUND: 404, UNAUTHENTICATED: 401, INSUFFICIENT_POINTS: 409, OUT_OF_STOCK: 409, REVEAL_NOT_AUTHORIZED: 403, ACCOUNT_NOT_ACTIVE: 403, NOT_ELIGIBLE: 422, DUPLICATE_CLAIM: 409, INSUFFICIENT_FUNDS: 409, SEPARATION_OF_DUTIES: 403, BODY_TOO_LARGE: 413, FILE_TOO_LARGE: 413, FILE_TYPE_NOT_ALLOWED: 415, BAD_STATE: 409, NOT_PENDING: 409, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 409, TARGET_REACHED: 409, RECIPIENT_NOT_ELIGIBLE: 422, FEATURE_DISABLED: 403, RATE_NOT_APPROVED: 409, ALREADY_CONFIRMED: 409, ALLOCATION_TOTAL_MISMATCH: 422, OVER_ALLOCATION: 422, RECIPIENT_REQUIRED: 422, BANK_REVIEW_REQUIRED: 409, PAYOUTS_DISABLED: 403, AMOUNT_MISMATCH: 422, ALLOCATION_ALREADY_PAID: 409, IDEMPOTENCY_CONFLICT: 409, BAD_REQUEST: 400, BAD_CONFIG: 422, BAD_RULE: 422, UNKNOWN_ACCOUNT: 500, SECOND_APPROVER_REQUIRED: 403, CHECKLIST_INCOMPLETE: 422, RELEASE_GATE_NOT_APPROVED: 403, ALREADY_APPROVED: 409, ALREADY_RESOLVED: 409, INVALID_STATE: 409, SELF_APPROVAL: 403, INSUFFICIENT_BENEFICIARY_FUNDS: 409, RECIPIENT_NOT_ELIGIBLE: 409, DUPLICATE_BANK_REFERENCE: 409, AMOUNT_MISMATCH: 422, BANK_VERIFICATION_REQUIRED: 422, DOCUMENTS_REQUIRED: 422, EVIDENCE_REQUIRED: 422, EVIDENCE_REVIEW_REQUIRED: 422, BAD_BANK_ACCOUNT: 422, BAD_FILE: 422, REASON_REQUIRED: 422, SPONSOR_BUDGET_NOT_FUNDED: 409, CAMPAIGN_BUDGET_EXHAUSTED: 409, CAMPAIGN_NOT_ACTIVE: 409, CHALLENGE_FULL: 409, ALREADY_SUBMITTED: 409, ALREADY_CHOSEN: 409, CHOICE_NOT_ALLOWED: 403, RECIPIENT_NOT_ALLOWED: 403, SELF_ALLOCATION: 403, RELATED_PARTY: 403, BANK_REQUIRED: 422, TARGET_REACHED: 409, CONFLICT_OF_INTEREST: 403, INSUFFICIENT_BUDGET: 409, BAD_EVENT: 400 };
   const server = http.createServer(async (req, res) => {
     try {
       if (req.method === 'OPTIONS') return send(res, 204, {});
@@ -28,6 +28,10 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       if (p === '/health') return send(res, 200, { ok: true, env });   // liveness: the process is up
       if (p === '/ready') { try { await engine.get('SELECT 1 AS ok'); return send(res, 200, { ok: true }); } catch { return send(res, 503, { ok: false }); } }   // readiness: the database answers (no detail is ever returned)
       if (p === '/public/policy' && req.method === 'GET') return send(res, 200, await B.publicPolicy());   // non-sensitive: amounts, thresholds, limits
+      if (LV && req.method === 'POST' && p === '/webhooks/livekit') {   // signed by LiveKit; the SDK checks the signature on the RAW body; this route can only end a stream
+        let r; try { r = await LV.webhook(raw, req.headers.authorization); } catch (e) { if (e && e.code === 'LIVE_NOT_CONFIGURED') return send(res, 503, { error: 'LIVE_NOT_CONFIGURED' }); return send(res, 401, { error: 'BAD_WEBHOOK_AUTH' }); }
+        return send(res, 200, r);
+      }
       if (req.method === 'POST' && (m = /^\/webhooks\/(\w+)$/.exec(p))) {
         const provider = m[1].toLowerCase(); const adapter = adapters[provider]; if (!adapter) return send(res, 404, { error: 'UNKNOWN_PROVIDER' });
         let ev;
@@ -52,6 +56,50 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         if (m[1] === 'verify-email') return send(res, 200, await ACC.verifyEmail(body.token));
         if (m[1] === 'reset-password') return send(res, 200, await ACC.resetPassword(body));
         return send(res, 200, await ACC.logout(bearer));
+      }
+      // ---- Givana Live. Watching a PUBLIC stream needs no sign-in; everything that moves points, publishes video or changes a stream needs a signed-in member. Rights are decided on the server, never by the page. ----
+      if (LV && (p === '/live' || p.startsWith('/live/'))) {
+        const who = actor ? actor.id : clientIp(req), M = () => { if (!actor) throw Object.assign(new Error('sign in as a member'), { code: 'UNAUTHENTICATED', isAppError: true }); if (actor.role !== 'MEMBER') throw Object.assign(new Error('members only'), { code: 'FORBIDDEN', isAppError: true }); return actor; };
+        if (p === '/live/gifts' && req.method === 'GET') return send(res, 200, { gifts: await LV.giftCatalog() });
+        if (p === '/live' && req.method === 'GET') return send(res, 200, await LV.list({ subjectType: q.get('subjectType') || undefined, subjectRef: q.get('subjectRef') || undefined, mine: q.get('mine') === '1', status: q.get('status') || undefined }, actor));
+        if (p === '/live' && req.method === 'POST') { limit('lcreate:' + M().id, 20, 3600e3); return send(res, 200, await LV.create(body, actor)); }
+        if (p === '/live/session/gift' && req.method === 'POST') { limit('lgs:' + M().id, 10, 3600e3); return send(res, 200, await LV.startGiftSession(body, actor)); }
+        if (p === '/live/session/gift' && req.method === 'GET') return send(res, 200, await LV.giftSession(M()));
+        if (p === '/live/me' && req.method === 'GET') return send(res, 200, await LV.me(M()));
+        if (p === '/live/profile' && req.method === 'POST') { limit('lprof:' + M().id, 10, 3600e3); return send(res, 200, await LV.setProfile(body, actor)); }
+        if (p === '/live/gift-boxes/mine' && req.method === 'GET') return send(res, 200, await GB.myHistory(M()));
+        if ((m = /^\/live\/(LS-[0-9A-F]+)(?:\/(.*))?$/.exec(p))) {
+          const id = m[1], sub = m[2] || '', K = req.method + ' ' + sub; let mm;
+          if (K === 'GET ') return send(res, 200, await LV.info(id, actor));
+          if (K === 'POST join') { limit('ljoin:' + who, 40, 600e3); return send(res, 200, await LV.join(id, actor)); }
+          if (K === 'GET state') { limit('lstate:' + who + ':' + id, 120, 60e3); return send(res, 200, await LV.state(id, { chatSince: q.get('chatSince'), giftSince: q.get('giftSince'), vid: q.get('vid') }, actor)); }
+          if (K === 'POST start') return send(res, 200, await LV.start(id, M()));
+          if (K === 'POST end') return send(res, 200, await LV.end(id, actor));
+          if (K === 'POST chat') { limit('lchat:' + M().id, 40, 60e3); return send(res, 200, await LV.postChat(id, body.text, actor)); }
+          if (K === 'POST report') { limit('lrep:' + M().id, 12, 3600e3); return send(res, 200, await LV.report(id, body, actor)); }
+          if (K === 'POST moderators') return send(res, 200, await LV.addModerator(id, body.member, M(), body.memberNo));
+          if (K === 'POST mute') return send(res, 200, await LV.muteMember(id, body, M()));
+          if ((mm = /^POST chat\/(\d+)\/remove$/.exec(K))) return send(res, 200, await LV.removeChat(id, mm[1], M()));
+          if (K === 'POST guest-invitations') { limit('linv:' + M().id, 60, 3600e3); return send(res, 200, await LV.inviteGuest(id, body, actor)); }
+          if (K === 'POST guest-requests') { limit('lreq:' + M().id, 20, 3600e3); return send(res, 200, await LV.requestGuest(id, actor)); }
+          if ((mm = /^POST guest-requests\/([\w-]+)\/(approve|reject)$/.exec(K))) return send(res, 200, await LV.decideRequest(id, mm[1], mm[2] === 'approve', M()));
+          if (K === 'POST guest-invitation/accept') return send(res, 200, await LV.answerInvite(id, true, M()));
+          if (K === 'POST guest-invitation/decline') return send(res, 200, await LV.answerInvite(id, false, M()));
+          if ((mm = /^POST guests\/([\w-]+)\/remove$/.exec(K))) return send(res, 200, await LV.removeGuest(id, mm[1], M()));
+          if ((mm = /^POST guests\/([\w-]+)\/rights$/.exec(K))) return send(res, 200, await LV.setGuestRights(id, mm[1], body, M()));
+          if (K === 'POST guests/leave') return send(res, 200, await LV.leaveGuest(id, M()));
+          if (K === 'GET guests/history') return send(res, 200, await LV.guestHistory(id, M()));
+          if (K === 'POST gifts') { limit('lgift:' + M().id, 120, 600e3); return send(res, 200, await LV.sendGift(id, body, actor)); }
+          if (K === 'POST games') { limit('lgame:' + M().id, 30, 3600e3); return send(res, 200, await LG.create(id, body, M())); }
+          if ((mm = /^POST games\/(\d+)\/(start|end)$/.exec(K))) return send(res, 200, mm[2] === 'start' ? await LG.start(id, mm[1], M()) : await LG.endNow(id, mm[1], M()));
+          if ((mm = /^POST games\/(\d+)\/answers$/.exec(K))) { limit('lans:' + M().id, 120, 60e3); return send(res, 200, await LG.answer(id, mm[1], body, M())); }
+          if ((mm = /^GET games\/(\d+)\/results$/.exec(K))) return send(res, 200, await LG.results(id, mm[1], actor));
+          if (K === 'POST gift-boxes/preview') return send(res, 200, await GB.preview(id, body, M()));
+          if (K === 'POST gift-boxes') { limit('lbox:' + M().id, 20, 3600e3); return send(res, 200, await GB.create(id, body, body.idemKey, M())); }
+          if (K === 'GET gift-boxes') return send(res, 200, await GB.list(id, actor));
+          if ((mm = /^GET gift-boxes\/(\d+)\/status$/.exec(K))) return send(res, 200, await GB.status(id, mm[1], actor));
+          if ((mm = /^POST gift-boxes\/(\d+)\/join$/.exec(K))) { limit('lbj:' + M().id, 60, 600e3); return send(res, 200, await GB.join(id, mm[1], M())); }
+        }
       }
       if (!actor) return send(res, 401, { error: 'UNAUTHENTICATED' });
       // A staff session that has only a password (two-step sign-in not set up yet) may do nothing except set it up.
@@ -320,6 +368,16 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         if (p === '/admin/giving/adjustments' && req.method === 'POST') return send(res, 200, await G.proposeAdjustment(body, actor));
         if ((m = /^\/admin\/giving\/adjustments\/(\d+)\/(approve|reject)$/.exec(p)) && req.method === 'POST') return send(res, 200, await G.decideAdjustment(+m[1], m[2] === 'approve', actor));
         if (p === '/admin/giving/approve-rate' && req.method === 'POST') return send(res, 200, await G.approveRate(body.name, actor));
+      }
+      if (LV) {
+        if (p === '/admin/live/settings' && req.method === 'GET') return send(res, 200, await LV.settings(actor));
+        if (p === '/admin/live/settings' && req.method === 'POST') return send(res, 200, await LV.configure(body, actor));
+        if (p === '/admin/live/organizations' && req.method === 'GET') return send(res, 200, { organizations: await LV.listOrganizations(actor) });
+        if (p === '/admin/live/organizations' && req.method === 'POST') return send(res, 200, await LV.setOrganization(body, actor));
+        if (p === '/admin/live/gifts' && req.method === 'GET') { engine.authorize(actor, 'ADMIN'); return send(res, 200, { gifts: await LV.giftCatalog(true) }); }
+        if (p === '/admin/live/gifts' && req.method === 'POST') return send(res, 200, await LV.saveGift(body, actor));
+        if (p === '/admin/live/reports' && req.method === 'GET') return send(res, 200, { reports: await LV.reports(q.get('status'), actor) });
+        if ((m = /^\/admin\/live\/reports\/(\d+)\/(review|dismiss)$/.exec(p)) && req.method === 'POST') return send(res, 200, await LV.reviewReport(m[1], m[2] === 'dismiss', actor));
       }
       send(res, 404, { error: 'NOT_FOUND' });
     } catch (e) {

@@ -208,6 +208,40 @@ async function attachPointsFlow(engine, wallet, accounts, transfers) {
   }
   async function settings(actor) { authorize(actor, 'ADMIN'); return { enabled: await enabled() }; }
 
+  // ---- Givana Live (live.js / giftbox.js): the SAME one total and the SAME ledger path as any other gift, nothing separate ----
+  // A live gift: the caller already confirmed the password for a live session. Minimum 1 point; below `waiverBelow` points no fee is taken (Super Admin setting), otherwise the normal gift fee applies.
+  async function liveGift({ actor, toMember, points, idemKey, waiverBelow }) {
+    const m = needMember(actor); await needOn(); keyOk(idemKey);
+    if (!Number.isSafeInteger(points) || points < 1 || points > 1e9) throw err('BAD_AMOUNT', 'points must be a positive whole number');
+    const p = points < waiverBelow ? { points, feePoints: 0, receivedPoints: points } : (await transfers.pricing('GIFT', points)).p;
+    const toNo = await get('SELECT n.member_no FROM member_numbers n WHERE n.member=?', toMember); if (!toNo) throw err('NOT_FOUND', 'the broadcaster has no Member ID yet');
+    const want = { kind: 'GIFT', points: p.points, target: String(toNo.member_no) };
+    { const again = await replay(m, idemKey, want); if (again) return again; }
+    return await tx(async () => {
+      { const again = await replay(m, idemKey, want); if (again) return again; }
+      const s = await get('SELECT status FROM members WHERE member=?', m); if (!s || s.status !== 'ACTIVE') throw err('FORBIDDEN', 'your account cannot send points');
+      const to = await get('SELECT status FROM members WHERE member=?', toMember); if (!to || to.status !== 'ACTIVE') throw err('NOT_FOUND', 'the broadcaster cannot receive points'); if (toMember === m) throw err('SELF_TRANSFER', 'you cannot gift yourself');
+      const ref = newRef('WG-'); await draw(m, p.points, ref);
+      if (p.feePoints > 0) await post('wflow-fee:' + ref, 'GIFT_FEE', [{ account: 'OBLIG_UNIFIED', amount: -p.feePoints * PV }, { account: transfers.FEE_ACCOUNTS.GIFT, amount: p.feePoints * PV }], { member: m, txnType: 'GIFT_FEE', meta: { ref, live: true } });
+      await wallet.credit({ member: toMember, category: 'RECEIVED', amount: p.receivedPoints, type: 'WALLET_RECEIVE', ref, idemKey: 'wf-in:' + ref }); await logBacking(toMember, 'RECEIVED', p.receivedPoints, 'RECEIVE', ref, 'bk-in:' + ref);
+      await record(ref, m, 'GIFT', idemKey, p.points, p.feePoints, String(toNo.member_no)); await audit(actor, 'WALLET_GIFT', ref, { to: toMember, points: p.points, fee: p.feePoints, live: true });
+      return { ...view(await get('SELECT * FROM wallet_actions WHERE ref=?', ref)), duplicate: false };
+    });
+  }
+  // Escrow for Gift Boxes. Both run INSIDE the caller's transaction. In: the points leave the member's one total and the cash set aside for them moves from OBLIG_UNIFIED to the escrow liability.
+  // Out: the points (a payout or the refund of what was not paid) go back into a member's total and the cash moves back from the escrow liability to OBLIG_UNIFIED. Nothing is created or lost.
+  async function escrowIn({ member, points, ref, account }) {
+    if (!Number.isSafeInteger(points) || points < 1) throw err('BAD_AMOUNT', 'points must be a positive whole number');
+    const parts = await draw(member, points, ref);
+    await post('escrow-in:' + ref, 'GIFTBOX_RESERVE', [{ account: 'OBLIG_UNIFIED', amount: -points * PV }, { account, amount: points * PV }], { member, txnType: 'GIFTBOX_RESERVE', meta: { ref } });
+    return parts;
+  }
+  async function escrowOut({ member, points, ref, account, idem }) {
+    if (!Number.isSafeInteger(points) || points < 1) throw err('BAD_AMOUNT', 'points must be a positive whole number');
+    await post('escrow-out:' + idem, 'GIFTBOX_PAYOUT', [{ account, amount: -points * PV }, { account: 'OBLIG_UNIFIED', amount: points * PV }], { member, txnType: 'GIFTBOX_PAYOUT', meta: { ref } });
+    await wallet.credit({ member, category: 'RECEIVED', amount: points, type: 'WALLET_RECEIVE', ref, idemKey: 'wf-in:' + idem }); await logBacking(member, 'RECEIVED', points, 'RECEIVE', ref, 'bk-in:' + idem);
+  }
+
   const prev = engine.sinks.extraChecks;
   engine.sinks.extraChecks = async chk => {
     if (prev) await prev(chk);
@@ -219,6 +253,6 @@ async function attachPointsFlow(engine, wallet, accounts, transfers) {
     const sh = await get("SELECT COALESCE(SUM(points),0) s FROM wallet_actions WHERE kind='SHOP'"), rf = await get("SELECT COALESCE(SUM(amount_minor),0) s FROM ledger WHERE event LIKE 'wflow-shop-refund:%' AND account='OBLIG_UNIFIED'");
     chk('Shop orders paid with points equal the supplier payable (less refunds); nothing is marked paid by this module', (await engine.balance('SUPPLIER_PAYABLE')) === sh.s * PV - rf.s);
   };
-  return { enabled, configure, settings, summary, plan, send, donate, redeem, report, bulkSweep, usable, holdings, draw };
+  return { enabled, configure, settings, summary, plan, send, donate, redeem, report, bulkSweep, usable, holdings, draw, liveGift, escrowIn, escrowOut };
 }
 module.exports = { attachPointsFlow, SCHEMA, LIAB, ORDER };

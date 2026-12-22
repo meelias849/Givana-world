@@ -41,4 +41,4 @@ if (require.main === module) {
   generate().then(r => { const f = path.join(__dirname, '..', 'db', 'postgres', '001_schema.sql'); fs.writeFileSync(f, r.sql);
     console.log(`wrote ${f}: ${r.tables.length} tables, ${r.indexes} indexes, ${r.triggers} triggers`); }).catch(e => { console.error(e); process.exit(1); });
 }
-module.exports = { generate, q };
+module.exports = { generate, q, convertTable, convertTrigger };

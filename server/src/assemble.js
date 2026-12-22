@@ -23,6 +23,10 @@ const { buildServer } = require('./app');
 const M = require('./money');
 const { createChapaAdapter } = require('./chapa');
 const { attachBackup } = require('./backup');
+const { createLiveKit } = require('./livekit');
+const { attachLive } = require('./live');
+const { attachLiveGames } = require('./livegames');
+const { attachGiftBox } = require('./giftbox');
 
 // The one place that builds the whole application from its modules.
 // The real server and the tests both use it.
@@ -89,6 +93,10 @@ async function assemble(o) {
     const tasks = await attachTasks(engine, wallet);   // Task Center core: OFF until a Super Admin switches it on
     const taskPlay = await attachTaskPlay(engine, wallet, tasks);   // quizzes, games and ads: server-graded attempts
     const pointsFlow = await attachPointsFlow(engine, wallet, accounts, transfers);   // unified wallet: one total, OFF until a Super Admin turns it on
+    const livekit = createLiveKit({ env: o.liveEnv || process.env, client: o.livekitClient || null });   // credentials only from LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET
+    const live = await attachLive(engine, { livekit, pointsFlow, accounts });   // Givana Live: OFF until a Super Admin turns it on and LiveKit credentials exist
+    const liveGames = await attachLiveGames(engine, live);
+    const giftBox = await attachGiftBox(engine, live, pointsFlow);
 
     const adapters = {};
 
@@ -145,6 +153,9 @@ async function assemble(o) {
         purchases,
         transfers,
         pointsFlow,
+        live,
+        liveGames,
+        giftBox,
         tasks,
         taskPlay,
         marketplace,
@@ -184,7 +195,11 @@ async function assemble(o) {
         campaigns,
         manualPay,
         wallet,
-        backup
+        backup,
+        livekit,
+        live,
+        liveGames,
+        giftBox
     };
 }
 

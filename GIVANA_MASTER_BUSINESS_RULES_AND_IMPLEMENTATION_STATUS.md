@@ -157,7 +157,7 @@ This is the single authoritative record of what the owner has decided, what has 
 | B-121 | **Roles:** Member, Sponsor, Charity Partner, Edir Officer, Honor Reviewer, Finance, Admin, Super Admin, System. Separation of duties is enforced by user id on every sensitive step. | Owner | CONFIRMED · IMPLEMENTED (section 6) |
 | B-122 | **Member ID:** each member has an 8-digit Member ID. Real accounts (email, password, verification, reset, sessions) exist. | Owner | CONFIRMED · IMPLEMENTED |
 | B-123 | **Production target:** managed PostgreSQL and private file storage; real secure web service on managed cloud services; preferred stack if compatible: Next.js, React, TypeScript, Node API, PostgreSQL, Prisma; live streaming via LiveKit Cloud; staged beta (private testing, then 10–20 closed testers, then public only after all checks pass). | Owner | CONFIRMED direction · NOT IMPLEMENTED (current stack is Node and SQLite; no hosting chosen) |
-| B-124 | **Live gifts stay disabled until rules are approved**; the live-session backend stays disabled until LiveKit credentials exist. | Owner | CONFIRMED · NOT IMPLEMENTED (page demo only) |
+| B-124 | **Live gifts** follow the rules in section 9 (Givana Live, approved 21 Dec 2026); the live backend stays disabled until LiveKit credentials exist AND a Super Admin switches it on. | Owner | CONFIRMED · IMPLEMENTED for private testing (not deployed; see docs/LIVE.md) |
 | B-125 | Blog & Media Center (public, five languages, admin management, no fake articles shown as real news) and the Member Benefits section with six categories (Health, Education, Business Discounts, Employment, Edir, Honor Badges). | Owner | CONFIRMED · PARTIAL (screens in the page; Edir and badges are server-backed; the other benefit categories and Blog are front-end only) |
 | B-126 | "Help me" is the single help entry (the old "Request help" menu item was removed; the help-request system stays). | Owner | CONFIRMED · IMPLEMENTED (page) |
 | B-127 | Redemption spends **legacy (removed Reserve category) points first if any exist, then Level Reward points**; Reserve Reward is REMOVED (Dec 2026 spec, no new issuance). | DEV-DEFAULT in force since the first build; owner has not objected | DEV-DEFAULT · IMPLEMENTED |
@@ -403,7 +403,7 @@ Legend: **S** server and tests · **W** web page connected to the server · **D*
 | Network Points spend, transfer, withdraw, convert, expire | Category flags `transferable=0`, `spendable=0`; no code path | Not possible until approved | — |
 | Golden Badge | `REQUIRES_POLICY_CONFIRMATION` | Super Admin enters the organization's approved rule | — |
 | Campaign service fee | Rule exists; nothing charges it | — | — |
-| Live gifts and live sessions | Not built | — | — |
+| Live gifts and live sessions (Givana Live) | Built, private test only; real video path not yet exercised | docs/LIVE.md | 14 server tests + page smoke test |
 | All payments in production | Refused until the accounting policy is approved (`approvePolicy`) | Super Admin | — |
 | Sandbox provider and hand-minted tokens in production | Refused (tokens only with `GIVANA_ALLOW_LEGACY_TOKENS=1`) | — | — |
 
@@ -433,7 +433,7 @@ Release gates and the production policy are enforced **only in production**, so 
 | U7 | **Campaign service fee:** rate, base and split | Charging sponsors a campaign fee |
 | U8 | What the **Edir & Badge Account** balance is used for (it receives its 50% of purchased-points commission under (a); Edir payments are funded from Standard, B-104) | Using that balance |
 | U9 | **Referral bonus as a percentage:** a percentage of what | A rate mode (fixed points work) |
-| U10 | **Golden Badge** rule and **live gift** rules | Those features (both stay disabled) |
+| U10 | **Golden Badge** rule (live gift rules were approved 21 Dec 2026, see section 9) | Golden badge stays disabled |
 
 ### 9B. Defaults in force (not questions; the owner may override at any time)
 
@@ -675,3 +675,10 @@ This document is added after `phaseQ-s21-v1` and changes no code.
 - Paying the monthly Givana membership contribution with points is cancelled and removed from the approved usage methods; four methods remain.
 - Transfer fee is 10% (rounded up, from the recipient, minimum 20 points) and goes 100% to the Edir & Badge Account. Campaign bonus points can neither be transferred nor gifted until the owner decides.
 - Manual payments (bank transfer / mobile money) are accepted for registration, monthly contribution, point purchase and help donation: the member reports with a bank reference and a receipt photo, an Admin checks against the bank statement, a different Super Admin approves; time of approval sets queue order and billing month.
+
+## 9. Givana Live (owner decisions, 21 Dec 2026; built for private testing only)
+- Broadcasters: ACTIVE members, and organisations flagged **verified by a Super Admin**; a project goes live only for its approved owner; only the official organisation goes live as Givana. Public streams need no sign-in to watch; members-only streams need an ACTIVE member. No stream time limit. Recording is off and is not offered.
+- Gifts: catalogue from 1 to 100,000 points, managed by the Super Admin, with pictures. Password confirmed once, valid 30 minutes. Fee: the existing 5% gift fee (rounded up, from the recipient, 100% to the Edir & Badge Account); no fee below a Super Admin number of points (default 20). One total wallet: sender and receiver use only the unified wallet total; no source choice; A–F pool and Referral Reserve never used.
+- Gift Box: funded by the broadcaster from their own total, reserved in the ledger first (escrow account OBLIG_GIFTBOX), paid by the server timer from the reserve only, remainder returned to the broadcaster; the broadcaster decides total, number of people and minutes until it opens; no fee on box rewards for now; free to join, nothing staked, nothing random.
+- Games: free, no stake, no rewards until a verified sponsor budget exists through the Task Center.
+

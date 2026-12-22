@@ -12,7 +12,7 @@ async function main() {
   await require('./autoMigrate')();           // opt-in: runs only when GIVANA_AUTO_MIGRATE=1
     const mailer = makeMailer() || undefined;
   console.log('mail:', mailer ? 'Resend configured' : 'not configured');
-  const { server, engine, accounts } = await assemble({ env: ENV, dbPath: dbc.path, databaseUrl: dbc.url, secret: SECRET, storageDir: process.env.GIVANA_STORAGE_DIR, dataKey: process.env.GIVANA_DATA_KEY,
+  const { server, engine, accounts, live, giftBox } = await assemble({ env: ENV, dbPath: dbc.path, databaseUrl: dbc.url, secret: SECRET, storageDir: process.env.GIVANA_STORAGE_DIR, dataKey: process.env.GIVANA_DATA_KEY,
     publicUrl: process.env.GIVANA_PUBLIC_URL, origin: process.env.GIVANA_CORS_ORIGIN, mailer,
     mfaKey: process.env.GIVANA_MFA_KEY, mfaEnforce: process.env.GIVANA_MFA_ENFORCE === '1' });
   server.listen(+process.env.PORT || 8787, () => console.log('givana-finance listening', ENV));
@@ -24,5 +24,8 @@ async function main() {
   // Automatic monthly reveal (owner confirmed 23 Nov): checked at start-up and every hour; a month is revealed once its 1st-of-next-month (UTC) has passed. Safe to repeat.
   const tick = () => engine.autoReveal().then(r => { if (r.revealed.length) console.log('auto-reveal', r.revealed.join(',')); }).catch(e => console.error('auto-reveal failed', e && e.message));
   tick(); setInterval(tick, 60 * 60 * 1000).unref();
+  // Givana Live: Gift Boxes are opened, closed and paid by THIS timer (never by a phone or a browser); a stream nobody has touched for 15 minutes is ended. Both are safe to repeat.
+  const liveTick = () => giftBox.tick().then(() => live.tick()).catch(e => console.error('live tick failed', e && e.message));
+  setInterval(liveTick, 5000).unref();
 }
 main().catch(e => { console.error(e); process.exit(1); });
