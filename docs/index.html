@@ -2294,9 +2294,11 @@ function shopPanelWire(box,again){
 
 async function bnUpload(kind,file,owner){if(!file)throw new Error("evidence file required");if(file.size>5*1024*1024)throw new Error("file larger than 5 MB");return(await bnApi("/evidence",{method:"POST",body:{kind,ownerMember:owner,base64:await bnFile(file)}})).id}
 async function bnOpenEvidence(id){try{const b=await bnApi("/evidence/"+id,{raw:true});window.open(URL.createObjectURL(b),"_blank")}catch(e){toast(e.message)}}
+/* A server sign-in decides the role on these screens; the browser-only demo session is used only without one. */
+const bnRole=()=>AC.session&&FIN.token?AC.session.role:role();
 async function bnRefresh(){
  if(!FIN.url||!FIN.token){bn.srv=false;render();return}
- bn.loadedFor=bn.view;bn.errs=[];bn.err="";const d={},r=role(),soft=async(k,p)=>{try{d[k]=await bnApi(p)}catch(e){bn.errs.push(p+" → "+e.message)}};
+ bn.loadedFor=bn.view;bn.errs=[];bn.err="";const d={},r=bnRole(),soft=async(k,p)=>{try{d[k]=await bnApi(p)}catch(e){bn.errs.push(p+" → "+e.message)}};
  try{bn.pol=await bnApi("/public/policy");bn.srv=true}catch(e){bn.srv=false;bn.err=e.message;render();return}
  if(r==="MEMBER")await Promise.all([soft("ov","/me/benefits/overview"),soft("fam","/me/family"),soft("claims","/me/claims"),soft("ach","/me/achievements"),soft("badges","/me/badges")]);
  if(["EDIR_OFFICER","ADMIN","SUPER_ADMIN"].includes(r))await soft("eq","/edir/queues");
@@ -2309,7 +2311,7 @@ function bnWireConn(){bnWireRefresh();const b=$("bngo");if(b)b.onclick=()=>{FIN.
 const bnShell=(title,inner)=>`<div class="bnpage"><ol class="crumb"><li><a href="#/benefits">${esc(t("nav.benefits"))}</a></li><li>${esc(title)}</li>${bn.srv?`<li><button id="bnrf" aria-label="${esc(t("bn.refresh"))}">↻ ${esc(t("bn.refresh"))}</button></li>`:""}</ol>${inner}</div>`;
 function bnWireRefresh(){const b=$("bnrf");if(b)b.onclick=()=>bnRefresh()}
 // ---- overview and public directories (content for categories A-D lives in the browser: it is public information, not personal data)
-function bnOverview(){const ov=bn.d.ov,cats=[["health","✚"],["edu","✎"],["biz","％"],["jobs","⚒"],["edir","❖"],["badges","★"]],r=role(),staff=["EDIR_OFFICER","HONOR_REVIEWER","FINANCE","ADMIN","SUPER_ADMIN","SPONSOR"].includes(r);
+function bnOverview(){const ov=bn.d.ov,cats=[["health","✚"],["edu","✎"],["biz","％"],["jobs","⚒"],["edir","❖"],["badges","★"]],r=bnRole(),staff=["EDIR_OFFICER","HONOR_REVIEWER","FINANCE","ADMIN","SUPER_ADMIN","SPONSOR"].includes(r);
  const pill=k=>k==="edir"&&ov?`<p><span class="pill">${esc(bnSt(ov.edir.status))}</span></p>`:(k==="badges"&&bn.d.badges?`<p><span class="pill">${esc(t("bn.b.awards"))}: ${bn.d.badges.awards.length}</span></p>`:"");
  $("app").innerHTML=`<div class="bnpage"><div class="hm-hero"><h1>${esc(t("nav.benefits"))}</h1><p>${esc(t("bn.intro"))}</p></div><div class="hmgrid">${cats.map(([k,i])=>`<article class="card"><h3>${i} ${esc(t("bn.c."+k))}</h3><p class="mu">${esc(t("bn.d."+k))}</p>${pill(k)}<a class="btn pri" style="text-decoration:none;display:inline-block" href="#/benefits/${k}">${esc(t("bn.open"))}</a></article>`).join("")}</div>
  <p style="margin-top:14px"><a class="btn" style="text-decoration:none" href="#/benefits/mine">${esc(t("bn.mine"))}</a> ${staff?`<a class="btn" style="text-decoration:none" href="#/benefits/staff">${esc(t("bn.staff"))}</a>`:""}</p></div>`}
@@ -2328,7 +2330,7 @@ function bnApply(id){if(role()!=="MEMBER"||!S.session)return toast(t("bn.signin"
 function bnMine(){const apps=S.benefits.apps.filter(a=>a.member===S.session),d=bn.d;
  $("app").innerHTML=bnShell(t("bn.mine"),`<div class="hm-hero"><h1>${esc(t("bn.mine"))}</h1></div>
  <div class="card"><h3>${esc(t("bn.apply"))}</h3>${apps.length?apps.map(a=>{const o=S.benefits.offers.find(x=>x.id===a.offerId);return`<div class="dn"><span>${esc(o?o.title:a.offerId)}</span><span><span class="pill go">${esc(bnSt(a.status))}</span> <span class="mu">${esc(bDate(a.created))}</span></span></div>`}).join(""):`<p class="mu">${esc(t("bn.none"))}</p>`}</div>
- ${role()==="MEMBER"?`<div class="card"><h3>${esc(t("bn.claim.mine"))}</h3>${d.claims&&d.claims.length?d.claims.map(c=>`<div class="dn"><span>#${c.id} · ${esc(bnLbl("bn.rel.",c.relationship))}</span><span><span class="pill go">${esc(bnSt(c.status))}</span></span></div>`).join(""):`<p class="mu">${esc(bn.srv?t("bn.claim.none"):t("bn.srv.need"))}</p>`}</div>
+ ${bnRole()==="MEMBER"?`<div class="card"><h3>${esc(t("bn.claim.mine"))}</h3>${d.claims&&d.claims.length?d.claims.map(c=>`<div class="dn"><span>#${c.id} · ${esc(bnLbl("bn.rel.",c.relationship))}</span><span><span class="pill go">${esc(bnSt(c.status))}</span></span></div>`).join(""):`<p class="mu">${esc(bn.srv?t("bn.claim.none"):t("bn.srv.need"))}</p>`}</div>
  <div class="card"><h3>${esc(t("bn.b.awards"))}</h3>${d.badges&&(d.badges.awards.length||d.badges.applications.length)?[...d.badges.awards.map(a=>`<div class="dn"><span>${esc(t("bn.b."+a.level))}</span><span class="pill ok">${esc(bnSt("AWARDED"))} · ${esc(bDate(a.awarded_ms))}</span></div>`),...d.badges.applications.map(a=>`<div class="dn"><span>${esc(t("bn.b."+a.level))}</span><span class="pill go">${esc(bnSt(a.status))}</span></div>`)].join(""):`<p class="mu">${esc(bn.srv?t("bn.none"):t("bn.srv.need"))}</p>`}</div>${bn.srv?"":bnConn()}`:""}`);bnWireConn()}
 
 // ---- Edir (member screens: every record lives on the server, never in this browser)
@@ -2337,7 +2339,7 @@ const bnRow=()=>`<div class="card bnrow"><div class="grid"><div><label>${esc(t("
 const bnRead=host=>[...host.querySelectorAll(".bnrow")].map(r=>{const o={};r.querySelectorAll("[data-f]").forEach(i=>{if(i.value.trim())o[i.dataset.f]=i.value.trim()});return o}).filter(o=>o.fullName);
 async function bnDo(fn,okMsg){try{await fn();if(okMsg)toast(okMsg);await bnRefresh()}catch(e){toast(e.message)}}
 const bnRid=()=>"k-"+Date.now()+"-"+Math.random().toString(36).slice(2,8);
-function bnEdir(){const r=role(),ov=bn.d.ov,fam=bn.d.fam,pol=bn.pol,A=pol?pol.edir.amounts:null;
+function bnEdir(){const r=bnRole(),ov=bn.d.ov,fam=bn.d.fam,pol=bn.pol,A=pol?pol.edir.amounts:null;
  let h=`<div class="hm-hero"><h1>${esc(t("bn.c.edir"))}</h1><p>${esc(t("bn.d.edir"))}</p></div><div class="card"><h3>${esc(t("bn.edir.rules"))}</h3><ul><li>${esc(t("bn.edir.r1"))}</li><li>${esc(pol?t("bn.edir.r2",{m:pol.edir.minMembershipMonths,c:pol.edir.minContinuity}):t("bn.edir.r2",{m:6,c:6}))}</li><li>${esc(t("bn.edir.r3"))}</li><li>${esc(A?t("bn.edir.r4",{a:bnMoney(A.MEMBER/100),b:bnMoney(A.MOTHER/100),c:bnMoney(A.SISTER/100)}):t("bn.edir.r4x"))}</li><li>${esc(t("bn.edir.r5"))}</li></ul></div>`;
  if(!bn.srv)h+=`<p class="mu">${esc(t("bn.srv.need"))}</p>`+bnConn();
  else if(r!=="MEMBER")h+=`<p class="mu">${esc(t("bn.srv.members"))}</p>`+bnConn();
@@ -2365,7 +2367,7 @@ function bnEdir(){const r=role(),ov=bn.d.ov,fam=bn.d.fam,pol=bn.pol,A=pol?pol.ed
  document.querySelectorAll("[data-bnh]").forEach(b=>b.onclick=async()=>{try{const c=await bnApi("/claims/"+b.dataset.bnh);$("bnh-"+b.dataset.bnh).innerHTML=c.history.map(x=>`${esc(bDate(x.ts_ms))}: ${esc(bnSt(x.to_status))}`).join(" → ")}catch(e){toast(e.message)}})}
 // ---- Honor badges
 function bnProg(e){if(!e||!e.contribution)return"";const c=e.contribution,bar=(n,have,need)=>`<div class="bp"><span>${have>=need?"✓":"○"} ${esc(n)}</span><b dir="ltr">${Math.min(have,need)}/${need}</b><progress max="${need}" value="${Math.min(have,need)}"></progress></div>`;return bar(t("bn.b.months",{n:c.required}),c.counter,c.required)+(e.achievements||[]).map(a=>bar(bnLbl("bn.at.",a.type),a.have,a.need)).join("")}
-function bnBadges(){const r=role(),pol=bn.pol,ov=bn.d.ov,B=bn.d.badges,ach=bn.d.ach||[],DEF={WHITE:[12,"AND"],RED:[36,"AND"],YELLOW:[96,"AND"],GREEN:[180,"OR"],GOLDEN:[300,"AND"]},col={WHITE:"#e8e8ee",RED:"#d64545",YELLOW:"#e6b800",GREEN:"#2f9e5b",GOLDEN:"#c79a1c"};
+function bnBadges(){const r=bnRole(),pol=bn.pol,ov=bn.d.ov,B=bn.d.badges,ach=bn.d.ach||[],DEF={WHITE:[12,"AND"],RED:[36,"AND"],YELLOW:[96,"AND"],GREEN:[180,"OR"],GOLDEN:[300,"AND"]},col={WHITE:"#e8e8ee",RED:"#d64545",YELLOW:"#e6b800",GREEN:"#2f9e5b",GOLDEN:"#c79a1c"};
  let h=`<div class="hm-hero"><h1>${esc(t("bn.c.badges"))}</h1><p>${esc(t("bn.d.badges"))}</p></div><p class="mu" role="note">${esc(t("bn.b.note"))}</p><div class="hmgrid">`;
  for(const l of BNLV){const p=pol?pol.badges[l]:{months:DEF[l][0],combine:DEF[l][1],confirmed:l!=="GOLDEN"},e=ov&&ov.badges[l],won=B&&B.awards.some(a=>a.level===l),open=B&&B.applications.some(a=>a.level===l&&["SUBMITTED","REQUIRES_POLICY_CONFIRMATION"].includes(a.status));
   h+=`<article class="card badgecard b-${l}" data-lv="${l}"><h3><span class="medal m-${l}" aria-hidden="true">★</span> ${esc(t("bn.b."+l))}</h3>${p.confirmed?`<p>${esc(t("bn.b.months",{n:p.months}))} ${esc(t(p.combine==="OR"?"bn.b.or":"bn.b.and"))}</p>`:`<p class="mu">${esc(t("bn.b.golden"))}</p>`}${bnProg(e)}${won?`<p><span class="pill ok">${esc(bnSt("AWARDED"))}</span></p>`:(e?`<p><span class="pill">${esc(bnSt(e.status))}</span></p>${e.reasons.length?`<ul class="mu">${e.reasons.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}`:"")}${open?`<p class="pill go">${esc(bnSt("SUBMITTED"))}</p>`:""}${!won&&!open&&e&&["ELIGIBLE","REQUIRES_POLICY_CONFIRMATION"].includes(e.status)?`<button class="pri" data-bapply="${l}">${esc(t("bn.b.apply"))}</button>`:""}<div id="bap-${l}"></div></article>`}
@@ -2390,7 +2392,7 @@ const BNACT={"fam-verify":(i,r)=>["/edir/family-records/"+i+"/verify",{decision:
  "ach-verify":(i,r)=>["/honor/achievements/"+i+"/review",{decision:"VERIFIED"}],"ach-reject":(i,r)=>["/honor/achievements/"+i+"/review",{decision:"REJECTED",reason:r}],
  "app-approve":(i,r)=>["/honor/applications/"+i+"/decide",{approve:true,reason:r}],"app-reject":(i,r)=>["/honor/applications/"+i+"/decide",{approve:false,reason:r}],
  "deact-inactive":(i,r)=>["/edir/members/"+encodeURIComponent(i)+"/deactivate-inactive",{reason:r}]};
-function bnStaff(){const r=role(),d=bn.d,eq=d.eq,hq=d.hq,off=r==="EDIR_OFFICER",adm=r==="ADMIN"||r==="SUPER_ADMIN",fin=r==="FINANCE",hon=r==="HONOR_REVIEWER"||adm,L=k=>t(k);
+function bnStaff(){const r=bnRole(),d=bn.d,eq=d.eq,hq=d.hq,off=r==="EDIR_OFFICER",adm=r==="ADMIN"||r==="SUPER_ADMIN",fin=r==="FINANCE",hon=r==="HONOR_REVIEWER"||adm,L=k=>t(k);
  let h=`<div class="hm-hero"><h1>${esc(t("bn.staff"))}</h1></div>`;
  const needSrv=off||adm||fin||hon;
  if(needSrv)h+=bnConn();
@@ -2455,7 +2457,7 @@ function bnAdmin(){if(!can("benefits:manage"))return;const d=document.createElem
 // ---- sample content (clearly labelled) and page dispatcher
 function seedBenefits(){if(S.benefits.seeded)return;S.benefits.seeded=true;const day=864e5,ymd=o=>new Date(Date.now()+o*day).toISOString().slice(0,10),mk=(cat,title,provider,description,extra)=>Object.assign({id:"o_demo_"+cat,cat,title,provider,description,eligibility:"Active Givana members (demonstration).",location:"",contact:"",validFrom:"",validUntil:ymd(365),terms:"Demonstration content: not a real offer.",origPrice:"",price:"",kind:"",deadline:"",requirements:"",howto:"",status:"ACTIVE",verified:true,owner:"",demo:true,updated:Date.now()},extra);
  S.benefits.offers.push(mk("health","Sample health service offer (demonstration)","Sample clinic","A layout example for a health benefit. It is not a real service."),mk("edu","Sample course (demonstration)","Sample training partner","A layout example for a course or scholarship.",{deadline:ymd(120)}),mk("biz","Sample member price (demonstration)","Sample shop","A layout example showing the regular and member price.",{origPrice:1000,price:800}),mk("jobs","Sample volunteering opportunity (demonstration)","Sample organization","A layout example for a vacancy or volunteering opportunity.",{kind:"VOLUNTEER",deadline:ymd(60),requirements:"Demonstration requirements.",howto:"Demonstration: use the Apply button."}));save()}
-function benefitsPage(){bnSetHash();const v=bn.view;if(bn.srv&&["edir","badges","mine","staff"].includes(v)&&bn.loadedFor!==v){bn.loadedFor=v;bnRefresh()}if(["health","edu","biz","jobs"].includes(v))return bnDir(v);({overview:bnOverview,edir:bnEdir,badges:bnBadges,mine:bnMine,staff:bnStaff})[v]()}
+function benefitsPage(){bnSetHash();const v=bn.view;if(FIN.token&&["edir","badges","mine","staff"].includes(v)&&(bn.loadedFor!==v||bn.tok!==FIN.token)){bn.loadedFor=v;bn.tok=FIN.token;bnRefresh()}if(["health","edu","biz","jobs"].includes(v))return bnDir(v);({overview:bnOverview,edir:bnEdir,badges:bnBadges,mine:bnMine,staff:bnStaff})[v]()}
 
 async function init(){await idb.open();await seedHelp();await seedDemo();seedCampaigns();await seedStore();await seedVideos();await seedBlog();seedBenefits();blogParseHash();bnParseHash();hmParseHash();render()}
 
@@ -2977,5 +2979,56 @@ async function glInject(which){const app=$("app");if(!app)return;const tok=(GL.i
 function glAfter(){if(tab!=="glive"&&(GL.cur||Object.keys(GL.timers).length||GL.room)){glStopAll();glStopPreview();GL.view="discover"}if(!FIN.url||tab==="glive")return;glCss();if(["home","profile","impact","help","campaigns"].includes(tab))glInject(tab)}
 const _glRender=render;render=function(){_glRender.apply(this,arguments);try{glAfter()}catch(e){}};
 
+
+/* ===== Badge Center: per-category form, drafts, review console ===== */
+(()=>{const K={
+"bn.st.DRAFT":["Draft","ረቂቅ","Brouillon","Borrador","مسودة"],
+"bn.st.UNDER_REVIEW":["Under review","በግምገማ ላይ","En cours d’examen","En revisión","قيد المراجعة"],
+"bn.st.NEEDS_MORE_INFORMATION":["More information needed","ተጨማሪ መረጃ ያስፈልጋል","Informations requises","Falta información","مطلوب معلومات إضافية"],
+"hb.f.center":["Donation center","የደም ልገሳ ማዕከል","Centre de don","Centro de donación","مركز التبرع"],
+"hb.f.location":["Planting location","የተከላ ቦታ","Lieu de plantation","Lugar de plantación","موقع الغرس"],
+"hb.f.title":["Title","ርዕስ","Titre","Título","العنوان"],
+"hb.f.institution":["Institution","ተቋም","Institution","Institución","المؤسسة"],
+"hb.f.organization":["Organization","ድርጅት","Organisation","Organización","المنظمة"],
+"hb.f.year":["Award year","የሽልማት ዓመት","Année","Año","السنة"],
+"hb.f.service":["Service","አገልግሎት","Service","Servicio","الخدمة"],
+"hb.f.beneficiary":["Beneficiary","ተጠቃሚ","Bénéficiaire","Beneficiario","المستفيد"],
+"hb.f.material":["Material","ቁሳቁስ","Matériel","Material","المواد"],
+"hb.f.amount":["Quantity","ብዛት","Quantité","Cantidad","الكمية"],
+"hb.f.solution":["Solution","መፍትሔ","Solution","Solución","الحل"],
+"hb.f.mission":["Mission","ተልዕኮ","Mission","Misión","المهمة"],
+"hb.apps":["My applications","ማመልከቻዎቼ","Mes demandes","Mis solicitudes","طلباتي"],
+"hb.draft":["Save draft","ረቂቅ አስቀምጥ","Enregistrer","Guardar borrador","حفظ مسودة"],
+"hb.send":["Submit","አስገባ","Envoyer","Enviar","إرسال"],
+"hb.review":["Badge review","የባጅ ግምገማ","Examen des badges","Revisión de insignias","مراجعة الأوسمة"],
+"hb.open":["Open","ክፈት","Ouvrir","Abrir","فتح"],
+"hb.more":["Ask for information","ተጨማሪ መረጃ ጠይቅ","Demander des infos","Pedir información","طلب معلومات"],
+"hb.reason":["Reason","ምክንያት","Motif","Motivo","السبب"],
+"hb.ok":["Approve","አጽድቅ","Approuver","Aprobar","موافقة"],
+"hb.no":["Reject","ውድቅ አድርግ","Rejeter","Rechazar","رفض"],
+"hb.all":["All","ሁሉም","Tous","Todos","الكل"]};
+for(const k in K)["en","am","fr","es","ar"].forEach((l,i)=>DICT[l][k]=K[k][i]);
+const LV=["WHITE","RED","YELLOW","GREEN","GOLDEN"],o=(v,n)=>`<option value="${v}">${esc(n)}</option>`;
+const base=bnBadges;
+bnBadges=function(){base();const grid=document.querySelector(".hmgrid");if(!grid||!bn.srv)return;
+ const card=(h)=>{const d=document.createElement("div");d.className="card";d.innerHTML=h;grid.parentNode.appendChild(d);return d};
+ const sel=$("bat"),go=$("bagoo");
+ if(sel&&go){const F=(bn.pol&&bn.pol.fields)||{},box=document.createElement("div");box.className="grid";sel.closest(".grid").after(box);
+  const draw=()=>{box.innerHTML=(F[sel.value]||[]).map(k=>`<div><label for="hb-${k}">${esc(t("hb.f."+k))}</label><input id="hb-${k}" data-hf="${k}" maxlength="80"></div>`).join("")};sel.onchange=draw;draw();
+  go.onclick=()=>bnDo(async()=>{const date=$("bad").value;if(!date)throw new Error(t("bn.b.date"));const details={};box.querySelectorAll("[data-hf]").forEach(i=>details[i.dataset.hf]=i.value);
+   const ev=await bnUpload("BADGE",$("baf").files[0],bn.d.ov.member);await bnApi("/me/achievements",{method:"POST",body:{type:sel.value,quantity:+$("baq").value,details,dateMs:new Date(date+"T12:00:00").getTime(),description:$("bade").value,evidenceIds:[ev]}})},t("bn.b.sent"));
+  const apps=(bn.d.badges&&bn.d.badges.applications)||[];
+  const c=card(`<h3>${esc(t("hb.apps"))}</h3>${apps.map(a=>`<div class="dn"><span>${esc(t("bn.b."+a.level))} · ${esc(bnSt(a.status))} ${esc(a.decision_reason||"")}</span>${["DRAFT","NEEDS_MORE_INFORMATION"].includes(a.status)?`<button class="pri" data-hs="${a.id}">${esc(t("hb.send"))}</button>`:""}</div>`).join("")}<select id="hbl">${LV.map(l=>o(l,t("bn.b."+l))).join("")}</select> <button id="hbd">${esc(t("hb.draft"))}</button>`);
+  c.querySelector("#hbd").onclick=()=>bnDo(()=>bnApi("/me/badges/apply",{method:"POST",body:{level:$("hbl").value,draft:true}}),t("bn.b.sent"));
+  c.querySelectorAll("[data-hs]").forEach(b=>b.onclick=()=>bnDo(()=>bnApi("/me/badges/"+b.dataset.hs+"/submit",{method:"POST",body:{achievementIds:(bn.d.ach||[]).filter(a=>a.status==="VERIFIED").map(a=>a.id)}}),t("bn.b.sent")));}
+ if(["HONOR_REVIEWER","ADMIN","SUPER_ADMIN"].includes(bnRole())){
+  const c=card(`<h3>${esc(t("hb.review"))}</h3><select id="hbfl">${o("",t("hb.all"))}${LV.map(l=>o(l,t("bn.b."+l))).join("")}</select> <select id="hbfs">${o("",t("hb.all"))}${["SUBMITTED","UNDER_REVIEW","NEEDS_MORE_INFORMATION","APPROVED","REJECTED"].map(x=>o(x,bnSt(x))).join("")}</select><div id="hbq"></div><div id="hbx"></div>`);
+  const list=async()=>{try{const a=await bnApi("/honor/applications?level="+$("hbfl").value+"&status="+$("hbfs").value);$("hbq").innerHTML=a.map(x=>`<div class="dn"><span>#${x.id} ${esc(x.member)} · ${esc(t("bn.b."+x.level))} · ${esc(bnSt(x.status))}</span><button data-ho="${x.id}">${esc(t("hb.open"))}</button></div>`).join("");c.querySelectorAll("[data-ho]").forEach(b=>b.onclick=()=>open(b.dataset.ho))}catch(e){toast(e.message)}};
+  const open=async id=>{try{const d=await bnApi("/honor/applications/"+id),x=$("hbx");
+   x.innerHTML=`<h4>#${d.id} ${esc(t("bn.b."+d.level))} · ${esc(bnSt(d.status))}</h4>${bnProg(d.eligibility)}${d.achievements.map(a=>`<p>${esc(bnLbl("bn.at.",a.type))} ×${a.quantity} · ${esc(bnSt(a.status))}<br><span class="mu">${esc(a.description||"")}</span> ${a.evidenceIds.map(e=>`<button data-he="${esc(e)}">${esc(t("bn.s.evidence"))}</button>`).join(" ")}</p>`).join("")}<p class="mu">${d.history.map(h=>`${esc(bDate(h.ts_ms))} ${esc(h.action)} ${esc(h.actor)}`).join("<br>")}</p><label for="hbr">${esc(t("hb.reason"))}</label><input id="hbr" maxlength="300"><p>${[["UNDER_REVIEW",bnSt("UNDER_REVIEW")],["NEEDS_MORE_INFORMATION",t("hb.more")],["ok",t("hb.ok")],["no",t("hb.no")]].map(b=>`<button data-hd="${b[0]}">${esc(b[1])}</button>`).join(" ")}</p>`;
+   x.querySelectorAll("[data-he]").forEach(b=>b.onclick=()=>bnOpenEvidence(b.dataset.he));
+   x.querySelectorAll("[data-hd]").forEach(b=>b.onclick=async()=>{const k=b.dataset.hd,reason=$("hbr").value,decide=k==="ok"||k==="no";try{await bnApi("/honor/applications/"+id+(decide?"/decide":"/stage"),{method:"POST",body:decide?{approve:k==="ok",reason}:{stage:k,reason}});await list();await open(id)}catch(e){toast(e.message)}})}catch(e){toast(e.message)}};
+  $("hbfl").onchange=$("hbfs").onchange=list;list()}
+};})();
 </script>
 </body></html>
