@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS evidence (
   size INTEGER NOT NULL, sha256 TEXT NOT NULL, uploaded_by TEXT NOT NULL, ts_ms INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS achievements (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, member TEXT NOT NULL, type TEXT NOT NULL, date_ms INTEGER NOT NULL, description TEXT, evidence_ids TEXT,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, member TEXT NOT NULL, type TEXT NOT NULL, date_ms INTEGER NOT NULL, description TEXT, evidence_ids TEXT, quantity INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'SUBMITTED' CHECK (status IN ('SUBMITTED','VERIFIED','REJECTED')), reviewed_by TEXT, reviewed_ms INTEGER, review_reason TEXT, created_ms INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS honor_applications (
@@ -102,7 +102,7 @@ CREATE TRIGGER IF NOT EXISTS ed_no_delete BEFORE DELETE ON edir_disbursements BE
 `;
 
 const FAMILY_REL = ['MOTHER', 'FATHER', 'SPOUSE', 'CHILD', 'SISTER', 'BROTHER'];
-const ACH_TYPES = ['BLOOD_DONATION', 'SHORT_COURSE', 'EMPLOYEE_OF_YEAR', 'FREE_PROFESSIONAL_SERVICE', 'MATERIAL_SUPPLY', 'RESEARCH_PROPOSAL', 'TECHNOLOGY_SOLUTION', 'ORGAN_DONATION', 'MISSION_INJURY'];
+const ACH_TYPES = ['BLOOD_DONATION', 'TREE_PLANTING', 'SHORT_COURSE', 'EMPLOYEE_OF_YEAR', 'FREE_PROFESSIONAL_SERVICE', 'MATERIAL_SUPPLY', 'RESEARCH_PROPOSAL', 'TECHNOLOGY_SOLUTION', 'ORGAN_DONATION', 'MISSION_INJURY'];
 const LEVELS = ['WHITE', 'RED', 'YELLOW', 'GREEN', 'GOLDEN'];
 const DEFAULT_POLICIES = {
   CONTRIBUTION: { graceDays: 10, tzOffsetMin: 180 },    // Africa/Addis_Ababa is UTC+3 all year
@@ -112,12 +112,9 @@ const DEFAULT_POLICIES = {
     amounts: { MEMBER: 1000000, MOTHER: 600000, FATHER: 600000, SPOUSE: 600000, CHILD: 600000, SISTER: 300000, BROTHER: 300000 },   // ETB, minor units (cents)
     minMembershipMonths: 6, minContinuity: 6, requireRegisteredBeforeDeath: true, walletTransferEnabled: false
   },
-  BADGE: { levels: {
-    WHITE: { months: 12, combine: 'AND', achievements: [{ type: 'BLOOD_DONATION', count: 3, withinMonths: 12 }, { type: 'SHORT_COURSE', count: 3 }, { type: 'EMPLOYEE_OF_YEAR', count: 1 }, { type: 'FREE_PROFESSIONAL_SERVICE', count: 1 }, { type: 'MATERIAL_SUPPLY', count: 1 }] },
-    RED: { months: 36, combine: 'AND', achievements: [{ type: 'BLOOD_DONATION', count: 6, withinMonths: 36 }, { type: 'RESEARCH_PROPOSAL', count: 1 }] },
-    YELLOW: { months: 96, combine: 'AND', achievements: [{ type: 'TECHNOLOGY_SOLUTION', count: 1 }, { type: 'BLOOD_DONATION', count: 16, withinMonths: 96 }] },
-    GREEN: { months: 180, combine: 'OR', achievements: [{ type: 'BLOOD_DONATION', count: 28, withinMonths: 180 }] },     // the OR is the organization's stated policy
-    GOLDEN: { months: 300, confirmed: false }                                                                                      // REQUIRES_POLICY_CONFIRMATION
+  BADGE: { rev: 2, levels: {   // months AND any ONE criterion (owner approved 23 Dec 2026)
+    ...Object.fromEntries([['WHITE',12,1,50,3,[]],['RED',36,4,50,6,['EMPLOYEE_OF_YEAR','FREE_PROFESSIONAL_SERVICE']],['YELLOW',96,14,300,9,['MATERIAL_SUPPLY','RESEARCH_PROPOSAL']],['GREEN',180,28,650,12,['TECHNOLOGY_SOLUTION','ORGAN_DONATION']],['GOLDEN',300,48,1150,15,['TECHNOLOGY_SOLUTION','ORGAN_DONATION','MISSION_INJURY']]]
+      .map(([l,months,b,t,c,x])=>[l,{ months, combine:'AND', achievements:[{type:'BLOOD_DONATION',count:b},{type:'TREE_PLANTING',count:t},{type:'SHORT_COURSE',count:c},...x.map(type=>({type,count:1}))], ...(l==='GOLDEN'?{confirmed:false}:{}) }]))
   } }
 };
 const PERMS = {
@@ -147,7 +144,11 @@ async function attachBenefits(engine, opts = {}) {
   // ---------- policies (versioned, effective-dated, immutable) ----------
   for (const [kind, data] of Object.entries(DEFAULT_POLICIES))
     if (!await get('SELECT 1 x FROM policy_versions WHERE kind=?', kind)) await run('INSERT INTO policy_versions(kind,data,effective_ms,created_by,reason,created_ms) VALUES (?,?,?,?,?,?)', kind, JSON.stringify(data), 0, 'SYSTEM:', 'initial policy', clock());
+  await run('ALTER TABLE achievements ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1').catch(() => {});   // older SQLite files; PostgreSQL uses 009
   const policyRow = async (kind, at = clock()) => await get('SELECT * FROM policy_versions WHERE kind=? AND effective_ms<=? ORDER BY effective_ms DESC, id DESC LIMIT 1', kind, at);
+  { const old = JSON.parse((await policyRow('BADGE')).data);   // publish rev 2 once; old versions and awards stay
+    if (!old.rev) { const next = JSON.parse(JSON.stringify(DEFAULT_POLICY.BADGE)); if (old.levels.GOLDEN.confirmed) next.levels.GOLDEN = old.levels.GOLDEN;
+      await run('INSERT INTO policy_versions(kind,data,effective_ms,created_by,reason,created_ms) VALUES (?,?,?,?,?,?)', 'BADGE', JSON.stringify(next), clock(), 'SYSTEM:', 'owner approved badge criteria, 23 Dec 2026', clock()); } }
   const policy = async (kind, at) => JSON.parse((await policyRow(kind, at)).data);
   async function setPolicy(kind, data, effectiveMs, reason, actor) {
     need(actor, 'policy.manage');
@@ -164,6 +165,7 @@ async function attachBenefits(engine, opts = {}) {
   const getPolicies = async actor => { if (!(can(actor, 'policy.manage') || ['ADMIN', 'FINANCE'].includes(actor && actor.role))) throw err('FORBIDDEN'); return Object.fromEntries(await mapA(Object.keys(DEFAULT_POLICIES), async k => [k, { id: (await policyRow(k)).id, ...(await policy(k)) }])); };
   async function confirmGoldenPolicy(rule, reason, actor) {   // the only way Golden can become awardable
     need(actor, 'policy.manage'); const cur = await policy('BADGE');
+    if (rule && !(rule.achievements || []).length) rule = { ...rule, achievements: cur.levels.GOLDEN.achievements };   // keep the official criteria
     if (!(rule && Number.isInteger(rule.months) && ['AND', 'OR'].includes(rule.combine) && Array.isArray(rule.achievements) && rule.achievements.every(a => ACH_TYPES.includes(a.type) && Number.isInteger(a.count) && a.count > 0))) throw err('BAD_POLICY', 'Golden rule needs months, combine (AND/OR) and a list of achievements');
     cur.levels.GOLDEN = { ...rule, confirmed: true, confirmedBy: `${actor.role}:${aid(actor)}` };
     return await setPolicy('BADGE', cur, clock(), reason || 'Golden Badge policy confirmed by the organization', actor);
@@ -519,10 +521,11 @@ async function attachBenefits(engine, opts = {}) {
   const myClaims = async actor => { if (!actor || actor.role !== 'MEMBER') throw err('FORBIDDEN'); return await all('SELECT id,subject_type,relationship,status,mission_status,amount_minor,submitted_ms FROM edir_claims WHERE member=? OR submitted_by=? ORDER BY id', actor.id, actor.id); };
 
   // ---------- Honor badges ----------
-  async function submitAchievement({ member, type, dateMs, description, evidenceIds }, actor) {
+  async function submitAchievement({ member, type, dateMs, description, evidenceIds, quantity }, actor) {
+    const qty = type === 'TREE_PLANTING' ? Number(quantity) : 1; if (!(Number.isInteger(qty) && qty >= 1 && qty <= 10000)) throw err('BAD_QUANTITY', 'enter the number of trees (1 to 10000)');
     need(actor, 'badge.apply'); if (!isSelf(actor, member)) throw err('FORBIDDEN'); if (!ACH_TYPES.includes(type)) throw err('BAD_ACHIEVEMENT'); if (!(Number.isInteger(dateMs) && dateMs <= clock())) throw err('BAD_DATE');
     if (!evidenceIds || !evidenceIds.length) throw err('EVIDENCE_REQUIRED', 'supporting evidence is required'); await evidenceOk(evidenceIds, member);
-    return await tx(async () => { await assertActive(member); const id = Number((await run('INSERT INTO achievements(member,type,date_ms,description,evidence_ids,created_ms) VALUES (?,?,?,?,?,?)', member, type, dateMs, vault.seal((description || '').slice(0, 500)), JSON.stringify(evidenceIds), clock())).lastInsertRowid); await audit(actor, 'ACHIEVEMENT_SUBMITTED', id, { type }); return id; });
+    return await tx(async () => { await assertActive(member); const id = Number((await run('INSERT INTO achievements(member,type,date_ms,description,evidence_ids,created_ms,quantity) VALUES (?,?,?,?,?,?,?)', member, type, dateMs, vault.seal((description || '').slice(0, 500)), JSON.stringify(evidenceIds), clock(), qty)).lastInsertRowid); await audit(actor, 'ACHIEVEMENT_SUBMITTED', id, { type }); return id; });
   }
   async function reviewAchievement(id, decision, reason, actor) {
     need(actor, 'honor.review'); if (!['VERIFIED', 'REJECTED'].includes(decision)) throw err('BAD_DECISION'); if (decision === 'REJECTED' && !reason) throw err('REASON_REQUIRED');
@@ -534,7 +537,7 @@ async function attachBenefits(engine, opts = {}) {
     if (level === 'GOLDEN' && !rule.confirmed) return { status: 'REQUIRES_POLICY_CONFIRMATION', policyVersionId: pol.id, reasons: ['The Golden Badge policy has not been formally confirmed by the organization'] };
     const counter = await counterAt(member, asOf), contribOk = counter >= rule.months;
     const ach = await mapA(rule.achievements || [], async a => { const from = a.withinMonths ? addMonths(asOf, -a.withinMonths) : 0;
-      const have = (await get("SELECT COUNT(*) n FROM achievements WHERE member=? AND type=? AND status='VERIFIED' AND date_ms>=? AND date_ms<=?", member, a.type, from, asOf)).n; return { type: a.type, have, need: a.count, withinMonths: a.withinMonths || null, ok: have >= a.count }; });
+      const have = (await get("SELECT COALESCE(SUM(quantity),0) n FROM achievements WHERE member=? AND type=? AND status='VERIFIED' AND date_ms>=? AND date_ms<=?", member, a.type, from, asOf)).n; return { type: a.type, have, need: a.count, withinMonths: a.withinMonths || null, ok: have >= a.count }; });
     const achOk = rule.achievementMode === 'ALL' ? (ach.length > 0 && ach.every(x => x.ok)) : ach.some(x => x.ok);
     const ok = rule.combine === 'OR' ? (contribOk || achOk) : (contribOk && achOk);
     const reasons = []; if (!ok) { if (!contribOk && rule.combine !== 'OR') reasons.push(`Contribution continuity is ${counter}; ${rule.months} months required`); if (!achOk && rule.combine !== 'OR') reasons.push('No verified achievement meets the requirement'); if (rule.combine === 'OR') reasons.push(`Needs ${rule.months} months of continuity (currently ${counter}) or the verified donations requirement`); }
@@ -571,7 +574,7 @@ async function attachBenefits(engine, opts = {}) {
     const s = await continuitySummary(member, actor), el = await edirEligibility(member), fam = await get('SELECT status FROM family_registry WHERE member=?', member);
     return { member, accountStatus: s.accountStatus, counter: s.counter, membershipStart: s.membershipStart,
       edir: { status: el.eligible ? 'ELIGIBLE_TO_APPLY' : (!fam ? 'FAMILY_INFORMATION_REQUIRED' : fam.status === 'SUBMITTED' ? 'AWAITING_VERIFICATION' : 'NOT_ELIGIBLE_YET'), reasons: el.reasons, checks: el.checks },
-      badges: Object.fromEntries(await mapA(LEVELS, async l => { const e = await badgeEligibility(member, l); return [l, { status: e.status, reasons: e.reasons }]; })) };
+      badges: Object.fromEntries(await mapA(LEVELS, async l => { const e = await badgeEligibility(member, l); return [l, { status: e.status, reasons: e.reasons, contribution: e.contribution, achievements: e.achievements }]; })) };
   }
 
   // ---------- queues for staff screens (decrypted only for roles that need them; reads are audited) ----------

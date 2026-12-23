@@ -328,36 +328,32 @@ test('H1. White: 12 months continuity AND an achievement; contribution alone is 
   assert.equal((await e.get('SELECT COUNT(*) c FROM ledger')).c, ledgerBefore); assert.equal((await e.get('SELECT COUNT(*) c FROM points')).c, pointsBefore);   // no money, wallet credit or points
   await rejects(async () => await b.applyForBadge({ member: 'w1', level: 'WHITE', achievementIds: [] }, mem('w1')), 'ALREADY_AWARDED');
 });
-test('H2. an achievement needs evidence from the member and a reviewer other than the member; blood donations outside the window do not count', async () => {
+test('H2. an achievement needs evidence from the member and a reviewer other than the member; one criterion is enough, lifetime count', async () => {
   const { e, b } = await make(MS(2025, 1, 1)); await b.registerMember({ member: 'w2', registeredMs: MS(2025, 1, 1) }, SYS); await payMonths(e, 'w2', 2025, 1, 12); e.set(MS(2026, 1, 5));
   await rejects(async () => await b.submitAchievement({ member: 'w2', type: 'BLOOD_DONATION', dateMs: MS(2025, 6, 1), evidenceIds: [] }, mem('w2')), 'EVIDENCE_REQUIRED');
   const other = await bev(b, 'someone'); await rejects(async () => await b.submitAchievement({ member: 'w2', type: 'BLOOD_DONATION', dateMs: MS(2025, 6, 1), evidenceIds: [other] }, mem('w2')), 'BAD_EVIDENCE');
   const ev = await bev(b, 'w2'); const a = await b.submitAchievement({ member: 'w2', type: 'BLOOD_DONATION', dateMs: MS(2025, 6, 1), evidenceIds: [ev] }, mem('w2'));
   await rejects(async () => await b.reviewAchievement(a, 'VERIFIED', null, mem('w2')), 'FORBIDDEN'); await rejects(async () => await b.reviewAchievement(a, 'VERIFIED', null, { role: 'HONOR_REVIEWER', id: 'w2' }), 'SEPARATION_OF_DUTIES'); await b.reviewAchievement(a, 'VERIFIED', null, HON);
-  await achievement(b, 'w2', 'BLOOD_DONATION', MS(2023, 1, 1), ev); await achievement(b, 'w2', 'BLOOD_DONATION', MS(2023, 2, 1), ev);                       // too old for the 1-year window
-  assert.equal((await b.badgeEligibility('w2', 'WHITE')).status, 'NOT_ELIGIBLE'); await achievement(b, 'w2', 'SHORT_COURSE', MS(2025, 3, 1), ev); assert.equal((await b.badgeEligibility('w2', 'WHITE')).status, 'NOT_ELIGIBLE');
-  await achievement(b, 'w2', 'EMPLOYEE_OF_YEAR', MS(2025, 12, 1), ev); assert.equal((await b.badgeEligibility('w2', 'WHITE')).status, 'ELIGIBLE');   // any ONE listed achievement is enough
+  assert.equal((await b.badgeEligibility('w2', 'WHITE')).status, 'ELIGIBLE'); await achievement(b, 'w2', 'EMPLOYEE_OF_YEAR', MS(2025, 12, 1), ev);
 });
 test('H3. approval re-checks eligibility: an application whose contribution requirement no longer holds cannot be approved', async () => {
   const { e, b } = await make(MS(2025, 1, 1)); await b.registerMember({ member: 'w3', registeredMs: MS(2025, 1, 1) }, SYS); await payMonths(e, 'w3', 2025, 1, 12); e.set(MS(2026, 1, 5));
-  const ev = await bev(b, 'w3'); const a = await achievement(b, 'w3', 'EMPLOYEE_OF_YEAR', MS(2025, 12, 1), ev); const app = await b.applyForBadge({ member: 'w3', level: 'WHITE', achievementIds: [a] }, mem('w3'));
+  const ev = await bev(b, 'w3'); const a = await achievement(b, 'w3', 'BLOOD_DONATION', MS(2025, 12, 1), ev); const app = await b.applyForBadge({ member: 'w3', level: 'WHITE', achievementIds: [a] }, mem('w3'));
   e.set(MS(2026, 3, 20));                                                                    // January and February were missed -> counter 10
   await assert.rejects(async () => await b.decideBadge(app.applicationId, true, 'ok', HON), x => x.code === 'NOT_ELIGIBLE' && /12 months required/.test(x.message));
   assert.equal((await b.myBadges(mem('w3'))).awards.length, 0); await b.decideBadge(app.applicationId, false, 'requirements not met', HON); assert.equal((await b.myBadges(mem('w3'))).applications[0].status, 'REJECTED');
 });
-test('H4. Red (36 months + 6 blood donations in 3 years OR an accepted research proposal) and Yellow (96 months + technology OR 16 donations)', async () => {
+test('H4. Red and Yellow need months AND one of their criteria', async () => {
   const { e, b } = await make(MS(2020, 1, 1)); await b.registerMember({ member: 'r1', registeredMs: MS(2020, 1, 1) }, SYS); await payMonths(e, 'r1', 2020, 1, 36); e.set(MS(2023, 2, 5));
-  assert.equal((await b.badgeEligibility('r1', 'RED')).status, 'NOT_ELIGIBLE'); const ev = await bev(b, 'r1'); await achievement(b, 'r1', 'RESEARCH_PROPOSAL', MS(2022, 5, 1), ev); assert.equal((await b.badgeEligibility('r1', 'RED')).status, 'ELIGIBLE');
+  assert.equal((await b.badgeEligibility('r1', 'RED')).status, 'NOT_ELIGIBLE'); const ev = await bev(b, 'r1'); await achievement(b, 'r1', 'EMPLOYEE_OF_YEAR', MS(2022, 5, 1), ev); assert.equal((await b.badgeEligibility('r1', 'RED')).status, 'ELIGIBLE');
   const ctx = await make(MS(2015, 1, 1)); await ctx.b.registerMember({ member: 'y1', registeredMs: MS(2015, 1, 1) }, SYS); await payMonths(ctx.e, 'y1', 2015, 1, 96); ctx.e.set(MS(2023, 1, 5));
-  assert.equal((await ctx.b.badgeEligibility('y1', 'YELLOW')).status, 'NOT_ELIGIBLE'); await achievement(ctx.b, 'y1', 'TECHNOLOGY_SOLUTION', MS(2022, 1, 1), await bev(ctx.b, 'y1')); assert.equal((await ctx.b.badgeEligibility('y1', 'YELLOW')).status, 'ELIGIBLE');
+  assert.equal((await ctx.b.badgeEligibility('y1', 'YELLOW')).status, 'NOT_ELIGIBLE'); await achievement(ctx.b, 'y1', 'RESEARCH_PROPOSAL', MS(2022, 1, 1), await bev(ctx.b, 'y1')); assert.equal((await ctx.b.badgeEligibility('y1', 'YELLOW')).status, 'ELIGIBLE');
   assert.equal((await ctx.b.badgeEligibility('y1', 'YELLOW')).contribution.required, 96);
 });
-test('H5. Green keeps the OR: 180 months of continuity OR 28 verified blood donations in 15 years', async () => {
+test('H5. Green needs BOTH 180 months and a criterion (28 donations)', async () => {
   const c1 = await make(MS(2010, 1, 1)); await c1.b.registerMember({ member: 'g1', registeredMs: MS(2010, 1, 1) }, SYS); await payMonths(c1.e, 'g1', 2010, 1, 180); c1.e.set(MS(2025, 1, 5));
-  assert.equal((await c1.b.badgeEligibility('g1', 'GREEN')).status, 'ELIGIBLE'); assert.equal((await c1.b.badgeEligibility('g1', 'GREEN')).combine, 'OR');
-  const c2 = await make(MS(2026, 1, 5)); await c2.b.registerMember({ member: 'g2', registeredMs: MS(2025, 1, 1) }, SYS); const ev = await bev(c2.b, 'g2'); for (let i = 0; i < 27; i++) await achievement(c2.b, 'g2', 'BLOOD_DONATION', MS(2025, 1, 1) + i * 864e5, ev);
-  assert.equal((await c2.b.badgeEligibility('g2', 'GREEN')).status, 'NOT_ELIGIBLE'); await achievement(c2.b, 'g2', 'BLOOD_DONATION', MS(2025, 6, 1), ev); assert.equal((await c2.b.badgeEligibility('g2', 'GREEN')).status, 'ELIGIBLE');   // blood pathway alone, no contributions
-  const app = await c2.b.applyForBadge({ member: 'g2', level: 'GREEN', achievementIds: [] }, mem('g2')); assert.equal((await c2.b.myBadges(mem('g2'))).awards.length, 0); await assert.ok(app.applicationId);
+  assert.equal((await c1.b.badgeEligibility('g1', 'GREEN')).status, 'NOT_ELIGIBLE'); const ev = await bev(c1.b, 'g1'); for (let i = 0; i < 27; i++) await achievement(c1.b, 'g1', 'BLOOD_DONATION', MS(2024, 1, 1) + i * 864e5, ev);
+  assert.equal((await c1.b.badgeEligibility('g1', 'GREEN')).status, 'NOT_ELIGIBLE'); await achievement(c1.b, 'g1', 'BLOOD_DONATION', MS(2024, 6, 1), ev); assert.equal((await c1.b.badgeEligibility('g1', 'GREEN')).status, 'ELIGIBLE');
 });
 test('H6. Golden stays REQUIRES_POLICY_CONFIRMATION: evidence can be prepared, but it can never be awarded until the Super Admin confirms the policy', async () => {
   const { e, b } = await make(MS(2000, 1, 1)); await b.registerMember({ member: 'gold', registeredMs: MS(2000, 1, 1) }, SYS); await payMonths(e, 'gold', 2000, 1, 300); e.set(MS(2025, 2, 5));
@@ -450,4 +446,10 @@ test('Q1. staff queues and the public policy summary: only the right roles see p
   assert.equal((await b.listEdirQueues(OFF)).deaths.length, 0); assert.equal((await b.listHonorQueues(HON)).achievements[0].description, 'course 1');
   const pub = await b.publicPolicy(); assert.equal(pub.edir.amounts.MEMBER, ETB(10000)); assert.equal(pub.family.max, 5); assert.equal(pub.badges.GOLDEN.confirmed, false); await assert.ok(!/Almaz|q1/.test(JSON.stringify(pub)));
   assert.equal((await b.myAchievements(mem('q1'))).length, 1); await rejects(async () => await b.myAchievements(SPN), 'FORBIDDEN');
+});
+test('H9. rev 2: trees are summed by quantity; Golden stays closed', async () => {
+  const { b } = await make(MS(2026, 1, 5)); await b.registerMember({ member: 't1', registeredMs: MS(2025, 1, 1) }, SYS);
+  const id = await b.submitAchievement({ member: 't1', type: 'TREE_PLANTING', quantity: 50, dateMs: MS(2025, 5, 1), evidenceIds: [await bev(b, 't1')] }, mem('t1')); await b.reviewAchievement(id, 'VERIFIED', null, HON);
+  assert.equal((await b.badgeEligibility('t1', 'WHITE')).achievements.find(x => x.type === 'TREE_PLANTING').have, 50);
+  const g = (await b.policy('BADGE')).levels.GOLDEN; assert.equal(g.confirmed, false);
 });
