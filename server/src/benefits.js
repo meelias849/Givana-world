@@ -153,7 +153,7 @@ async function attachBenefits(engine, opts = {}) {
   const policyRow = async (kind, at = clock()) => await get('SELECT * FROM policy_versions WHERE kind=? AND effective_ms<=? ORDER BY effective_ms DESC, id DESC LIMIT 1', kind, at);
   await run('ALTER TABLE honor_applications ADD COLUMN stage TEXT').catch(() => {});
   { const old = JSON.parse((await policyRow('BADGE')).data);   // publish rev 2 once; old versions and awards stay
-    if (!old.rev) { const next = JSON.parse(JSON.stringify(DEFAULT_POLICY.BADGE)); if (old.levels.GOLDEN.confirmed) next.levels.GOLDEN = old.levels.GOLDEN;
+    if (!old.rev) { const next = JSON.parse(JSON.stringify(DEFAULT_POLICIES.BADGE)); if (old.levels.GOLDEN.confirmed) next.levels.GOLDEN = old.levels.GOLDEN;
       await run('INSERT INTO policy_versions(kind,data,effective_ms,created_by,reason,created_ms) VALUES (?,?,?,?,?,?)', 'BADGE', JSON.stringify(next), clock(), 'SYSTEM:', 'owner approved badge criteria, 23 Dec 2026', clock()); } }
   const policy = async (kind, at) => JSON.parse((await policyRow(kind, at)).data);
   async function setPolicy(kind, data, effectiveMs, reason, actor) {
