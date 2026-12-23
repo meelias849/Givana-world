@@ -378,12 +378,12 @@ test('S2. family data is encrypted at rest', async () => {
   const ctx = await make(); const { e } = ctx; await eligibleMember(ctx, 'p3');
   const raw = JSON.stringify((await e.all('SELECT full_name, dob, contact FROM family_records'))); await assert.ok(!/Almaz|Bekele|1950/.test(raw)); await assert.ok(/v1:/.test(raw));
 });
-test('S3. uploads: only PDF/JPEG/PNG up to 5 MB; evidence is encrypted on disk and only authorized people can read it', async () => {
-  const ctx = await make(); const { b } = ctx; const dir = b.vault.dir;
+test('S3. uploads: only PDF/JPEG/PNG up to 5 MB; evidence is encrypted in the database and only authorized people can read it', async () => {
+  const ctx = await make(); const { b } = ctx; 
   await rejects(async () => await b.uploadEvidence({ ownerMember: 'u1', kind: 'FAMILY', bytes: Buffer.from('<script>alert(1)</script>') }, mem('u1')), 'FILE_TYPE_NOT_ALLOWED'); await rejects(async () => await b.uploadEvidence({ ownerMember: 'u1', kind: 'FAMILY', bytes: Buffer.concat([PDF, Buffer.alloc(5 * 1024 * 1024)]) }, mem('u1')), 'FILE_TOO_LARGE');
   await rejects(async () => await b.uploadEvidence({ ownerMember: 'u2', kind: 'FAMILY', bytes: PDF }, mem('u1')), 'FORBIDDEN'); await rejects(async () => await b.uploadEvidence({ ownerMember: 'u1', kind: 'FAMILY', bytes: PDF }, SPN), 'FORBIDDEN');
   const id = await b.uploadEvidence({ ownerMember: 'u1', kind: 'FAMILY', bytes: PDF }, mem('u1'));
-  await assert.ok(!fs.readFileSync(path.join(dir, id)).includes(Buffer.from('%PDF-')));
+  assert.ok(!(await b.readEvidence(id, mem('u1'))).bytes.equals(Buffer.alloc(0))); const sealed = (await ctx.e.get('SELECT data FROM evidence_blobs WHERE id=?', id)).data; assert.ok(sealed.startsWith('v1:') && !sealed.includes(PDF.toString('base64')));
   assert.deepEqual((await b.readEvidence(id, mem('u1'))).bytes, PDF); assert.deepEqual((await b.readEvidence(id, OFF)).bytes, PDF);
   for (const bad of [mem('u2'), SPN, FIN, HON, undefined, { role: 'MEMBER', id: 'u1x' }]) await rejects(async () => await b.readEvidence(id, bad), 'FORBIDDEN');
   const bid = await bev(b, 'u1'); await rejects(async () => await b.readEvidence(bid, OFF), 'FORBIDDEN'); assert.deepEqual((await b.readEvidence(bid, HON)).bytes, PNG);
@@ -452,4 +452,16 @@ test('H9. rev 2: trees are summed by quantity; Golden stays closed', async () =>
   const id = await b.submitAchievement({ member: 't1', type: 'TREE_PLANTING', quantity: 50, dateMs: MS(2025, 5, 1), evidenceIds: [await bev(b, 't1')] }, mem('t1')); await b.reviewAchievement(id, 'VERIFIED', null, HON);
   assert.equal((await b.badgeEligibility('t1', 'WHITE')).achievements.find(x => x.type === 'TREE_PLANTING').have, 50);
   const g = (await b.policy('BADGE')).levels.GOLDEN; assert.equal(g.confirmed, false);
+});
+test('H10. draft, needs-more-information, resubmit, approve; evidence kept in the database', async () => {
+  const { e, b } = await make(MS(2025, 1, 1)); await b.registerMember({ member: 'd1', registeredMs: MS(2025, 1, 1) }, SYS); await payMonths(e, 'd1', 2025, 1, 12); e.set(MS(2026, 1, 5));
+  const ev = await bev(b, 'd1'); assert.ok((await b.readEvidence(ev, mem('d1'))).bytes.equals(PNG));
+  const { applicationId: id } = await b.applyForBadge({ member: 'd1', level: 'WHITE', draft: true }, mem('d1'));
+  await rejects(async () => await b.decideBadge(id, true, 'x', HON), 'NOT_PENDING'); assert.equal((await b.listBadgeApplications(HON)).length, 0);
+  await rejects(async () => await b.submitDraft(id, {}, mem('d1')), 'NOT_ELIGIBLE'); await achievement(b, 'd1', 'BLOOD_DONATION', MS(2025, 6, 1), ev);
+  await b.submitDraft(id, {}, mem('d1')); await rejects(async () => await b.stageBadge(id, 'NEEDS_MORE_INFORMATION', '', HON), 'REASON_REQUIRED');
+  await b.stageBadge(id, 'NEEDS_MORE_INFORMATION', 'certificate number', HON); assert.equal((await b.myBadges(mem('d1'))).applications[0].status, 'NEEDS_MORE_INFORMATION');
+  await b.submitDraft(id, { note: 'added' }, mem('d1')); await b.stageBadge(id, 'UNDER_REVIEW', null, HON); await b.decideBadge(id, true, 'verified', HON);
+  assert.equal((await b.myBadges(mem('d1'))).awards[0].level, 'WHITE'); assert.ok((await b.badgeDetail(id, HON)).history.length >= 4);
+  await rejects(async () => await b.checkAchievement({ type: 'BLOOD_DONATION', details: { center: 'x' }, evidenceIds: [ev] }, 'd1'), 'DUPLICATE_EVIDENCE');
 });

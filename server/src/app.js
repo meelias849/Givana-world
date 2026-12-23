@@ -165,7 +165,7 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       if (p === '/me/claims' && req.method === 'POST') return send(res, 200, await B.submitClaim({ ...body }, actor));
       if (p === '/me/claims' && req.method === 'GET') return send(res, 200, await B.myClaims(actor));
       if ((m = /^\/claims\/(\d+)$/.exec(p)) && req.method === 'GET') return send(res, 200, await B.getClaim(+m[1], actor));
-      if (p === '/me/achievements' && req.method === 'POST') return send(res, 200, { id: await B.submitAchievement({ ...body, member: actor.id }, actor) });
+      if (p === '/me/achievements' && req.method === 'POST') return send(res, 200, { id: await B.submitAchievement(await B.checkAchievement(body, actor.id), actor) });
       if (p === '/me/achievements' && req.method === 'GET') return send(res, 200, await B.myAchievements(actor));
       if (p === '/me/badges' && req.method === 'GET') return send(res, 200, await B.myBadges(actor));
       if (p === '/me/badges/apply' && req.method === 'POST') return send(res, 200, await B.applyForBadge({ ...body, member: actor.id }, actor));
@@ -191,7 +191,10 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       if ((m = /^\/edir\/members\/(.+)\/(deactivate-deceased|deactivate-inactive|reactivate)$/.exec(p)) && req.method === 'POST') { const mem = decodeURIComponent(m[1]); if (m[2] === 'deactivate-deceased') return send(res, 200, { ok: await B.deactivateDeceasedMember(mem, body.deathReportId, actor) }); if (m[2] === 'deactivate-inactive') return send(res, 200, { ok: await B.deactivateInactive(mem, body.reason, actor) }); return send(res, 200, { ok: await B.reactivateMember(mem, body.reason, actor) }); }
       if (p === '/edir/inactivity-candidates' && req.method === 'GET') return send(res, 200, await B.inactivityCandidates(actor));
       if ((m = /^\/honor\/achievements\/(\d+)\/review$/.exec(p)) && req.method === 'POST') return send(res, 200, { ok: await B.reviewAchievement(+m[1], body.decision, body.reason, actor) });
-      if (p === '/honor/applications' && req.method === 'GET') return send(res, 200, await B.listBadgeApplications(actor, q.get('status')));
+      if (p === '/honor/applications' && req.method === 'GET') return send(res, 200, await B.listBadgeApplications(actor, q.get('status'), q.get('level')));
+      if ((m = /^\/me\/badges\/(\d+)\/submit$/.exec(p)) && req.method === 'POST') return send(res, 200, await B.submitDraft(+m[1], body, actor));
+      if ((m = /^\/honor\/applications\/(\d+)\/stage$/.exec(p)) && req.method === 'POST') return send(res, 200, await B.stageBadge(+m[1], body.stage, body.reason, actor));
+      if ((m = /^\/honor\/applications\/(\d+)$/.exec(p)) && req.method === 'GET') return send(res, 200, await B.badgeDetail(+m[1], actor));
       if ((m = /^\/honor\/applications\/(\d+)\/decide$/.exec(p)) && req.method === 'POST') return send(res, 200, await B.decideBadge(+m[1], !!body.approve, body.reason, actor));
       // ---- policy & corrections ----
       if (p === '/admin/policies' && req.method === 'GET') return send(res, 200, await B.getPolicies(actor));

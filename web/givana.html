@@ -2977,5 +2977,56 @@ async function glInject(which){const app=$("app");if(!app)return;const tok=(GL.i
 function glAfter(){if(tab!=="glive"&&(GL.cur||Object.keys(GL.timers).length||GL.room)){glStopAll();glStopPreview();GL.view="discover"}if(!FIN.url||tab==="glive")return;glCss();if(["home","profile","impact","help","campaigns"].includes(tab))glInject(tab)}
 const _glRender=render;render=function(){_glRender.apply(this,arguments);try{glAfter()}catch(e){}};
 
+
+/* ===== Badge Center: per-category form, drafts, review console ===== */
+(()=>{const K={
+"bn.st.DRAFT":["Draft","ረቂቅ","Brouillon","Borrador","مسودة"],
+"bn.st.UNDER_REVIEW":["Under review","በግምገማ ላይ","En cours d’examen","En revisión","قيد المراجعة"],
+"bn.st.NEEDS_MORE_INFORMATION":["More information needed","ተጨማሪ መረጃ ያስፈልጋል","Informations requises","Falta información","مطلوب معلومات إضافية"],
+"hb.f.center":["Donation center","የደም ልገሳ ማዕከል","Centre de don","Centro de donación","مركز التبرع"],
+"hb.f.location":["Planting location","የተከላ ቦታ","Lieu de plantation","Lugar de plantación","موقع الغرس"],
+"hb.f.title":["Title","ርዕስ","Titre","Título","العنوان"],
+"hb.f.institution":["Institution","ተቋም","Institution","Institución","المؤسسة"],
+"hb.f.organization":["Organization","ድርጅት","Organisation","Organización","المنظمة"],
+"hb.f.year":["Award year","የሽልማት ዓመት","Année","Año","السنة"],
+"hb.f.service":["Service","አገልግሎት","Service","Servicio","الخدمة"],
+"hb.f.beneficiary":["Beneficiary","ተጠቃሚ","Bénéficiaire","Beneficiario","المستفيد"],
+"hb.f.material":["Material","ቁሳቁስ","Matériel","Material","المواد"],
+"hb.f.amount":["Quantity","ብዛት","Quantité","Cantidad","الكمية"],
+"hb.f.solution":["Solution","መፍትሔ","Solution","Solución","الحل"],
+"hb.f.mission":["Mission","ተልዕኮ","Mission","Misión","المهمة"],
+"hb.apps":["My applications","ማመልከቻዎቼ","Mes demandes","Mis solicitudes","طلباتي"],
+"hb.draft":["Save draft","ረቂቅ አስቀምጥ","Enregistrer","Guardar borrador","حفظ مسودة"],
+"hb.send":["Submit","አስገባ","Envoyer","Enviar","إرسال"],
+"hb.review":["Badge review","የባጅ ግምገማ","Examen des badges","Revisión de insignias","مراجعة الأوسمة"],
+"hb.open":["Open","ክፈት","Ouvrir","Abrir","فتح"],
+"hb.more":["Ask for information","ተጨማሪ መረጃ ጠይቅ","Demander des infos","Pedir información","طلب معلومات"],
+"hb.reason":["Reason","ምክንያት","Motif","Motivo","السبب"],
+"hb.ok":["Approve","አጽድቅ","Approuver","Aprobar","موافقة"],
+"hb.no":["Reject","ውድቅ አድርግ","Rejeter","Rechazar","رفض"],
+"hb.all":["All","ሁሉም","Tous","Todos","الكل"]};
+for(const k in K)["en","am","fr","es","ar"].forEach((l,i)=>DICT[l][k]=K[k][i]);
+const LV=["WHITE","RED","YELLOW","GREEN","GOLDEN"],o=(v,n)=>`<option value="${v}">${esc(n)}</option>`;
+const base=bnBadges;
+bnBadges=function(){base();const grid=document.querySelector(".hmgrid");if(!grid||!bn.srv)return;
+ const card=(h)=>{const d=document.createElement("div");d.className="card";d.innerHTML=h;grid.parentNode.appendChild(d);return d};
+ const sel=$("bat"),go=$("bagoo");
+ if(sel&&go){const F=(bn.pol&&bn.pol.fields)||{},box=document.createElement("div");box.className="grid";sel.closest(".grid").after(box);
+  const draw=()=>{box.innerHTML=(F[sel.value]||[]).map(k=>`<div><label for="hb-${k}">${esc(t("hb.f."+k))}</label><input id="hb-${k}" data-hf="${k}" maxlength="80"></div>`).join("")};sel.onchange=draw;draw();
+  go.onclick=()=>bnDo(async()=>{const date=$("bad").value;if(!date)throw new Error(t("bn.b.date"));const details={};box.querySelectorAll("[data-hf]").forEach(i=>details[i.dataset.hf]=i.value);
+   const ev=await bnUpload("BADGE",$("baf").files[0],bn.d.ov.member);await bnApi("/me/achievements",{method:"POST",body:{type:sel.value,quantity:+$("baq").value,details,dateMs:new Date(date+"T12:00:00").getTime(),description:$("bade").value,evidenceIds:[ev]}})},t("bn.b.sent"));
+  const apps=(bn.d.badges&&bn.d.badges.applications)||[];
+  const c=card(`<h3>${esc(t("hb.apps"))}</h3>${apps.map(a=>`<div class="dn"><span>${esc(t("bn.b."+a.level))} · ${esc(bnSt(a.status))} ${esc(a.decision_reason||"")}</span>${["DRAFT","NEEDS_MORE_INFORMATION"].includes(a.status)?`<button class="pri" data-hs="${a.id}">${esc(t("hb.send"))}</button>`:""}</div>`).join("")}<select id="hbl">${LV.map(l=>o(l,t("bn.b."+l))).join("")}</select> <button id="hbd">${esc(t("hb.draft"))}</button>`);
+  c.querySelector("#hbd").onclick=()=>bnDo(()=>bnApi("/me/badges/apply",{method:"POST",body:{level:$("hbl").value,draft:true}}),t("bn.b.sent"));
+  c.querySelectorAll("[data-hs]").forEach(b=>b.onclick=()=>bnDo(()=>bnApi("/me/badges/"+b.dataset.hs+"/submit",{method:"POST",body:{achievementIds:(bn.d.ach||[]).filter(a=>a.status==="VERIFIED").map(a=>a.id)}}),t("bn.b.sent")));}
+ if(["HONOR_REVIEWER","ADMIN","SUPER_ADMIN"].includes(role())){
+  const c=card(`<h3>${esc(t("hb.review"))}</h3><select id="hbfl">${o("",t("hb.all"))}${LV.map(l=>o(l,t("bn.b."+l))).join("")}</select> <select id="hbfs">${o("",t("hb.all"))}${["SUBMITTED","UNDER_REVIEW","NEEDS_MORE_INFORMATION","APPROVED","REJECTED"].map(x=>o(x,bnSt(x))).join("")}</select><div id="hbq"></div><div id="hbx"></div>`);
+  const list=async()=>{try{const a=await bnApi("/honor/applications?level="+$("hbfl").value+"&status="+$("hbfs").value);$("hbq").innerHTML=a.map(x=>`<div class="dn"><span>#${x.id} ${esc(x.member)} · ${esc(t("bn.b."+x.level))} · ${esc(bnSt(x.status))}</span><button data-ho="${x.id}">${esc(t("hb.open"))}</button></div>`).join("");c.querySelectorAll("[data-ho]").forEach(b=>b.onclick=()=>open(b.dataset.ho))}catch(e){toast(e.message)}};
+  const open=async id=>{try{const d=await bnApi("/honor/applications/"+id),x=$("hbx");
+   x.innerHTML=`<h4>#${d.id} ${esc(t("bn.b."+d.level))} · ${esc(bnSt(d.status))}</h4>${bnProg(d.eligibility)}${d.achievements.map(a=>`<p>${esc(bnLbl("bn.at.",a.type))} ×${a.quantity} · ${esc(bnSt(a.status))}<br><span class="mu">${esc(a.description||"")}</span> ${a.evidenceIds.map(e=>`<button data-he="${esc(e)}">${esc(t("bn.s.evidence"))}</button>`).join(" ")}</p>`).join("")}<p class="mu">${d.history.map(h=>`${esc(bDate(h.ts_ms))} ${esc(h.action)} ${esc(h.actor)}`).join("<br>")}</p><label for="hbr">${esc(t("hb.reason"))}</label><input id="hbr" maxlength="300"><p>${[["UNDER_REVIEW",bnSt("UNDER_REVIEW")],["NEEDS_MORE_INFORMATION",t("hb.more")],["ok",t("hb.ok")],["no",t("hb.no")]].map(b=>`<button data-hd="${b[0]}">${esc(b[1])}</button>`).join(" ")}</p>`;
+   x.querySelectorAll("[data-he]").forEach(b=>b.onclick=()=>bnOpenEvidence(b.dataset.he));
+   x.querySelectorAll("[data-hd]").forEach(b=>b.onclick=async()=>{const k=b.dataset.hd,reason=$("hbr").value,decide=k==="ok"||k==="no";try{await bnApi("/honor/applications/"+id+(decide?"/decide":"/stage"),{method:"POST",body:decide?{approve:k==="ok",reason}:{stage:k,reason}});await list();await open(id)}catch(e){toast(e.message)}})}catch(e){toast(e.message)}};
+  $("hbfl").onchange=$("hbfs").onchange=list;list()}
+};})();
 </script>
 </body></html>
