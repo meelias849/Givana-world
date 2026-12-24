@@ -2713,7 +2713,7 @@ function sdPaint(anim){const el=$("sd");if(!el)return;const d=SD.d,L=SD_T[S.lang
  const r=$("sdr");if(r)r.onclick=sdLoad;
  if(anim&&total>0&&!matchMedia("(prefers-reduced-motion: reduce)").matches){const o=$("sdn"),t0=performance.now(),f=t=>{const q=Math.min(1,(t-t0)/900);o.textContent=Math.round(total*q);if(q<1)requestAnimationFrame(f)};requestAnimationFrame(f)}}
 const sdOn=()=>pubSrv()&&srvRole("MEMBER")&&!!FIN.token;
-{const _h=home;home=function(){if(!sdOn())return _h();$("app").innerHTML='<div id="sd"></div>';if(SD.tok!==FIN.token){SD.tok=FIN.token;SD.d={};sdLoad()}else sdLoad();sdPaint(false)}}
+{const _h=home;home=function(){if(!sdOn())return _h();$("app").innerHTML='<div id="sd"></div>';if(SD.tok!==FIN.token){SD.tok=FIN.token;SD.d={};sdLoad()}else sdLoad();sdPaint(false);pubMount();mpayPanel()}}
 AC.ref=new URLSearchParams(location.search).get("ref")||"";if(AC.ref)AC.mode="register";
 init();
 </script>
