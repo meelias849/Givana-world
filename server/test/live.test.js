@@ -167,3 +167,50 @@ test('LV14. the join answer names the host identity for the stage layout; only m
   const t = await make(), h = await t.signup('h@x.com'), v = await t.signup('v@x.com'), id = await t.live(h), j = await t.watch(v, id); assert.equal(j.hostIdentity, h.id); await t.lv.postChat(id, 'hello all', v.actor);
   assert.equal((await t.lv.state(id, {}, v.actor)).chat[0].member, undefined); assert.equal((await t.lv.state(id, {}, null)).chat[0].member, undefined); assert.equal((await t.lv.state(id, {}, h.actor)).chat[0].member, v.id);
 });
+
+test('SOCIAL. tap-tap likes are capped, follow and unfollow work, a member cannot follow themself', async () => {
+  const t = await make(), h = await t.signup('sh@x.com'), v = await t.signup('sv@x.com'), id = await t.live(h);
+  assert.equal((await t.lv.like(id, { taps: 500 }, v.actor)).likes, 20);
+  assert.equal((await t.lv.follow(id, { on: true }, v.actor)).followers, 1);
+  assert.equal((await t.lv.follow(id, { on: true }, v.actor)).followers, 1);
+  assert.equal((await t.lv.follow(id, { on: false }, v.actor)).followers, 0);
+  await assert.rejects(t.lv.follow(id, {}, h.actor), code('BAD_REQUEST'));
+});
+
+test('SAFETY. five different reporters hold a live stream; an Admin restores it or upholds and bans; only the host allows recording', async () => {
+  const t = await make(), h = await t.signup('rh@x.com'), id = await t.live(h), v = [];
+  for (let i = 0; i < 5; i++) v.push(await t.signup('rv' + i + '@x.com'));
+  await assert.rejects(t.lv.setRecording(id, { on: true }, v[0].actor), code('FORBIDDEN'));
+  assert.equal((await t.lv.setRecording(id, { on: true }, h.actor)).recording, true);
+  for (let i = 0; i < 4; i++) await t.lv.report(id, { reason: 'abusive speech' }, v[i].actor);
+  await t.lv.report(id, { reason: 'again the same person' }, v[0].actor);
+  await t.watch(v[0], id);
+  await t.lv.report(id, { reason: 'indecent' }, v[4].actor);
+  await assert.rejects(t.watch(v[0], id), code('BAD_STATE'));
+  await assert.rejects(t.lv.decide(id, { uphold: false }, v[0].actor), code('FORBIDDEN'));
+  await t.lv.decide(id, { uphold: false }, ADM); await t.watch(v[0], id);
+  const h2 = await t.signup('rh2@x.com'), id2 = await t.live(h2);
+  for (const x of v) await t.lv.report(id2, { reason: 'hate speech' }, x.actor);
+  await t.lv.decide(id2, { uphold: true, action: 'DAYS7' }, ADM);
+  await assert.rejects(t.live(h2), code('FORBIDDEN'));
+  t.tick(8 * 86400e3); await t.live(h2);
+});
+
+test('ADS. one stream pays one price, split 50/50 solo and 25/25/50 with a guest present over 75%; the chosen ID is Super Admin only', async () => {
+  const t = await make(), { attachLiveAds } = require('../src/liveads'), ads = await attachLiveAds(t.e || t.engine, t.lv, { minFollowers: 0, minLikers: 0 });
+  const h = await t.signup('ad-h@x.com'), v = await t.signup('ad-v@x.com'), sup = { role: 'SUPER_ADMIN', id: 'sup' };
+  await assert.rejects(ads.overview(ADM), code('FORBIDDEN'));
+  await ads.setBeneficiary({ ref: 'PROJECT-1' }, sup);
+  await ads.createCampaign({ sponsor: 'S', text: 'ad', price: 2, budget: 3, fundingRef: 'F1' }, sup);   // 3 ETB: one stream only
+  const first = await t.live(h); await t.lv.like(first, { taps: 1 }, v.actor); await t.lv.follow(first, { on: true }, v.actor); await t.lv.end(first, h.actor);
+  await ads.optIn({ on: true }, h.actor);
+  const id = await t.live(h); await t.watch(v, id); t.tick(60000); await t.lv.end(id, h.actor);
+  const r = await ads.report(id, h.actor);
+  assert.deepEqual(r.ad, { hostCents: 100, guestCents: 0, chosenCents: 100 }); assert.ok(!JSON.stringify(r).includes('PROJECT-1'));
+  await ads.createCampaign({ sponsor: 'S2', text: 'ad', price: 2, budget: 2, fundingRef: 'F2' }, sup);
+  const g = await t.signup('ad-g@x.com'), duo = await t.live(h);
+  await t.e.run("INSERT INTO live_sessions(stream_id,vid,identity,member,role,joined_ms,last_seen_ms) SELECT id,'Vtest','g',?,'GUEST',started_ms,started_ms+80000 FROM live_streams WHERE id=?", g.id, duo);
+  t.tick(100000); await t.lv.end(duo, h.actor);
+  assert.deepEqual((await ads.report(duo, h.actor)).ad, { hostCents: 50, guestCents: 50, chosenCents: 100 });
+  const next = await t.live(h); assert.equal((await t.lv.social(next, v.actor)).ad, null);   // 1 ETB left does not buy a 2 ETB stream
+});

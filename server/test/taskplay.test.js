@@ -108,3 +108,16 @@ test('TP6. over HTTP: staff create, fund, approve and switch on; a member plays 
     assert.equal((await call('GET', '/admin/tasks/report', adm)).j.pointsDistributed, 10); await books(e);
   } finally { srv.close(); }
 });
+
+test('TP6. external games: gameUrl is validated and returned; the reported score must reach passScore after minSeconds; a pass pays exactly once', async () => {
+  const { w, tp, signup, live, start, tick } = await make(), m = await signup('x1@x.com'), cfg = { game: 'external', gameUrl: '/ecobloom-game.html', minSeconds: 20, passScore: 70, maxAttemptsPerDay: 5 };
+  for (const gameUrl of [undefined, '//evil.example/x', 'javascript:alert(1)', 'http://plain.example/g', '/a b', '/\\evil.example'])
+    await assert.rejects(live('GAME', 'SERVER_GAME', { ...cfg, gameUrl }), x => /gameUrl/.test(x.message));
+  const a = await live('GAME', 'SERVER_GAME', cfg);
+  let s = await start(m, a.id); assert.equal(s.game.gameUrl, '/ecobloom-game.html');
+  assert.equal((await tp.finish({ ref: s.ref, score: 100, passed: true }, m.actor)).reason, 'TOO_FAST');
+  s = await start(m, a.id); tick(21000); assert.equal((await tp.finish({ ref: s.ref, score: 10, passed: true }, m.actor)).reason, 'LOW_SCORE');
+  s = await start(m, a.id); tick(21000); const win = await tp.finish({ ref: s.ref, score: 900, passed: true, coinsEarned: 999999 }, m.actor);
+  assert.deepEqual([win.status, win.points], ['PASSED', 10]); assert.equal(await w.balance(m.id, 'TASK'), 10);
+  assert.equal((await tp.finish({ ref: s.ref, score: 900, passed: true }, m.actor)).duplicate, true); assert.equal(await w.balance(m.id, 'TASK'), 10);
+});

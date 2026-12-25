@@ -30,7 +30,7 @@ async function attachTaskPlay(engine, wallet, tasks) {
       const att = await get('SELECT * FROM task_attempts WHERE ref=?', ref); await audit(actor, 'TASK_ATTEMPT_STARTED', ref, { activity: a.id }); return { ...(await payload(att, a, cfg, lg)), status: 'STARTED', duplicate: false };
     });
   }
-  async function finish({ ref, answers, moves }, actor) {
+  async function finish({ ref, answers, moves, score, passed }, actor) {
     role(actor, 'MEMBER'); need(await enabled(), 'FEATURE_DISABLED', 'the Task Center is not open yet');
     return await tx(async () => {
       const att = await get('SELECT * FROM task_attempts WHERE ref=? AND member=?', String(ref), actor.id); need(att, 'NOT_FOUND', 'attempt');
@@ -39,7 +39,7 @@ async function attachTaskPlay(engine, wallet, tasks) {
       if (now > att.deadline_ms) { await run("UPDATE task_attempts SET status='EXPIRED', finished_ms=? WHERE id=? AND status='STARTED'", now, att.id); return { status: 'EXPIRED', duplicate: false }; }
       const elapsed = (now - att.started_ms) / 1000; let res;
       if (att.kind === 'QUIZ') res = elapsed < (cfg.minSeconds || 0) ? { passed: false, score: 0, reason: 'TOO_FAST' } : C.quizGrade(cfg, att.seed, answers);
-      else if (att.kind === 'GAME') res = C.gameGrade(cfg, att.seed, a.difficulty, { answers, moves }, elapsed);
+      else if (att.kind === 'GAME') res = C.gameGrade(cfg, att.seed, a.difficulty, { answers, moves, score, passed }, elapsed);
       else res = elapsed >= cfg.minViewSeconds ? { passed: true, score: 100, reason: null } : { passed: false, score: 0, reason: 'TOO_FAST' };
       if (!res.passed) { await run("UPDATE task_attempts SET status='FAILED', score=?, reason=?, finished_ms=? WHERE id=? AND status='STARTED'", res.score, res.reason, now, att.id); return { status: 'FAILED', score: res.score, reason: res.reason, duplicate: false }; }
       need(a.status === 'ACTIVE' && isOpen(a, now), 'INVALID_STATE', 'the activity is no longer open'); need((await countMine(a, actor.id, windowStart(cfg, now))) < a.per_member_limit, 'LIMIT_REACHED', 'you have already completed this the allowed number of times'); need((await countAll(a)) < a.max_total_rewards, 'LIMIT_REACHED', 'this activity has no places left');

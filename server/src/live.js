@@ -53,14 +53,19 @@ CREATE TABLE IF NOT EXISTS live_gifts (
 );
 CREATE INDEX IF NOT EXISTS ix_live_gifts_stream ON live_gifts(stream_id, id);
 CREATE TABLE IF NOT EXISTS live_provider_events (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, room TEXT, ts_ms INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS live_likes (stream TEXT NOT NULL REFERENCES live_streams(id), member TEXT NOT NULL REFERENCES members(member), taps INTEGER NOT NULL CHECK (taps > 0), PRIMARY KEY (stream, member));
+CREATE TABLE IF NOT EXISTS live_follows (follower TEXT NOT NULL REFERENCES members(member), host TEXT NOT NULL REFERENCES members(member), created_ms INTEGER NOT NULL, PRIMARY KEY (follower, host));
+CREATE TABLE IF NOT EXISTS live_holds (stream TEXT PRIMARY KEY REFERENCES live_streams(id), held_ms INTEGER NOT NULL, released_ms INTEGER, decision TEXT);
+CREATE TABLE IF NOT EXISTS live_sanctions (member TEXT NOT NULL REFERENCES members(member), stream TEXT NOT NULL REFERENCES live_streams(id), action TEXT NOT NULL, until_ms INTEGER, decided_by TEXT NOT NULL, created_ms INTEGER NOT NULL, PRIMARY KEY (member, stream));
+CREATE TABLE IF NOT EXISTS live_recording (stream TEXT PRIMARY KEY REFERENCES live_streams(id));
 `;
-const DEFAULTS = { enabled: false, maxGuests: 8, giftWaiverBelow: 20, giftSessionMin: 30 };
+const DEFAULTS = { enabled: false, maxGuests: 8, giftWaiverBelow: 20, giftSessionMin: 30, reportHoldAt: 5 };
 const SEED_GIFTS = [['Rose', 1, '🌹', 10], ['Heart', 5, '💖', 20], ['Star', 10, '⭐', 30], ['Fire', 50, '🔥', 40], ['Lion', 100, '🦁', 50], ['Crown', 1000, '👑', 60], ['Diamond', 10000, '💎', 70], ['Mountain', 100000, '🏔️', 80]];
 const HEX = n => crypto.randomBytes(n).toString('hex');
 const clean = (s, max) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
 async function attachLive(engine, { livekit, pointsFlow, accounts }) {
-  const { db, get, all, run, tx, err, clock, audit, authorize } = engine;
+  const { db, get, all, run, tx, err, clock, audit, authorize } = engine; const api = {};
   await db.exec(SCHEMA);
   const need = (c, code, msg) => { if (!c) throw err(code, msg); };
   for (const [k, v] of Object.entries(DEFAULTS)) await run('INSERT OR IGNORE INTO live_config(key,value) VALUES (?,?)', k, JSON.stringify(v));
@@ -113,6 +118,62 @@ async function attachLive(engine, { livekit, pointsFlow, accounts }) {
   async function myProjects(actor) { const m = member(actor); return (await all("SELECT id,name FROM giving_recipients WHERE owner_member=? AND status='APPROVED' ORDER BY id", m)).map(r => ({ id: r.id, name: r.name })); }
   async function setProfile({ displayName }, actor) { const m = member(actor); await active(m); const n = clean(displayName, 30); need(n.length >= 2, 'BAD_REQUEST', 'a display name of 2 to 30 characters is required'); await run('DELETE FROM live_profiles WHERE member=?', m); await run('INSERT INTO live_profiles(member,display_name,updated_ms) VALUES (?,?,?)', m, n, clock()); return { displayName: n }; }
 
+  // ---------------- likes (tap-tap) and follows: only active members count ----------------
+  const count = async (sql, ...a) => Number((await get(sql, ...a)).n);
+  async function social(id, actor) {
+    const m = member(actor), s = await stream(id);
+    return { likes: await count("SELECT COALESCE(SUM(l.taps),0) n FROM live_likes l JOIN members x ON x.member=l.member WHERE l.stream=? AND x.status='ACTIVE'", s.id),
+      followers: await count("SELECT COUNT(*) n FROM live_follows f JOIN members x ON x.member=f.follower WHERE f.host=? AND x.status='ACTIVE'", s.host),
+      following: !!(await get('SELECT 1 x FROM live_follows WHERE follower=? AND host=?', m, s.host)), own: s.host === m, ad: api.adFor ? await api.adFor(s.id) : null, held: await isHeld(s.id), recording: !!(await get('SELECT 1 x FROM live_recording WHERE stream=?', s.id)) };
+  }
+  async function like(id, { taps }, actor) {
+    const m = member(actor); await needOn(); await active(m); const s = await stream(id); need(s.status === 'LIVE', 'BAD_STATE', 'the stream is not live'); await info(s.id, actor);
+    const n = Math.max(1, Math.min(20, Math.floor(Number(taps) || 1)));
+    await run('INSERT INTO live_likes(stream,member,taps) VALUES (?,?,?) ON CONFLICT(stream,member) DO UPDATE SET taps = CASE WHEN live_likes.taps + excluded.taps > 1000 THEN 1000 ELSE live_likes.taps + excluded.taps END', s.id, m, n);
+    return social(id, actor);
+  }
+  async function follow(id, { on }, actor) {
+    const m = member(actor); await active(m); const s = await stream(id); need(s.host !== m, 'BAD_REQUEST', 'you cannot follow yourself');
+    if (on === false) await run('DELETE FROM live_follows WHERE follower=? AND host=?', m, s.host);
+    else await run('INSERT INTO live_follows(follower,host,created_ms) VALUES (?,?,?) ON CONFLICT(follower,host) DO NOTHING', m, s.host, clock());
+    return social(id, actor);
+  }
+
+  // ---------------- safety: enough different active members reporting puts a live stream on hold until an Admin decides ----------------
+  const isHeld = async id => !!(await get('SELECT 1 x FROM live_holds WHERE stream=? AND released_ms IS NULL', id));
+  const notBanned = async m => need(!(await get('SELECT 1 x FROM live_sanctions WHERE member=? AND (until_ms > ? OR (until_ms IS NULL AND action=?))', m, clock(), 'PERMANENT')), 'FORBIDDEN', 'going live is suspended for your account');
+  async function holdIfReported(s) {
+    if (s.status !== 'LIVE') return;
+    const n = Number((await get("SELECT COUNT(DISTINCT r.reporter) n FROM live_reports r JOIN members x ON x.member=r.reporter WHERE r.stream_id=? AND x.status='ACTIVE' AND r.reporter<>?", s.id, s.host)).n);
+    if (n < Number(await cfg('reportHoldAt'))) return;
+    const r = await run('INSERT INTO live_holds(stream,held_ms) VALUES (?,?) ON CONFLICT(stream) DO NOTHING', s.id, clock());   // one automatic hold per stream: a restored stream is not cut again by the same crowd
+    if (r.changes === 1) await livekit.deleteRoom(s.room);
+  }
+  async function holds(actor) {
+    authorize(actor, 'ADMIN');
+    const rows = await all('SELECT s.id,s.title,h.held_ms FROM live_holds h JOIN live_streams s ON s.id=h.stream WHERE h.released_ms IS NULL ORDER BY h.held_ms');
+    for (const r of rows) r.reasons = (await all('SELECT reason FROM live_reports WHERE stream_id=? ORDER BY id DESC LIMIT 10', r.id)).map(x => x.reason);
+    return { holds: rows.map(r => ({ streamId: r.id, title: r.title, heldMs: r.held_ms, reasons: r.reasons })) };
+  }
+  async function decide(id, { uphold, action }, actor) {
+    authorize(actor, 'ADMIN'); const s = await stream(id); need(await isHeld(s.id), 'BAD_STATE', 'this stream is not on hold');
+    need(actor.id !== s.host, 'FORBIDDEN', 'you cannot decide about your own stream');
+    if (uphold === true) {
+      const days = { WARN: 0, DAYS7: 7, DAYS30: 30, PERMANENT: null }; need(Object.prototype.hasOwnProperty.call(days, action), 'BAD_REQUEST', 'action must be WARN, DAYS7, DAYS30 or PERMANENT');
+      await run('INSERT INTO live_sanctions(member,stream,action,until_ms,decided_by,created_ms) VALUES (?,?,?,?,?,?)', s.host, s.id, action, days[action] === null ? null : clock() + days[action] * 86400e3, actor.id, clock());
+      if (s.status === 'LIVE') await finish(s, 'ADMIN', actor);
+    } else if (s.status === 'LIVE') { await livekit.createRoom(s.room, 500); await run("UPDATE live_reports SET status='DISMISSED', reviewed_by=?, reviewed_ms=? WHERE stream_id=? AND status='OPEN'", actor.id, clock(), s.id); }
+    await run('UPDATE live_holds SET released_ms=?, decision=? WHERE stream=?', clock(), uphold === true ? 'UPHELD' : 'RESTORED', s.id);
+    await audit(actor, 'LIVE_HOLD_DECIDED', s.id, { uphold: uphold === true, action: uphold === true ? action : null });
+    return { streamId: s.id, decision: uphold === true ? 'UPHELD' : 'RESTORED' };
+  }
+  // the host alone decides whether viewers are offered a record button (their own device; the server stores nothing)
+  async function setRecording(id, { on }, actor) {
+    const m = member(actor), s = await stream(id); needHost(s, m);
+    if (on === true) await run('INSERT INTO live_recording(stream) VALUES (?) ON CONFLICT(stream) DO NOTHING', s.id); else await run('DELETE FROM live_recording WHERE stream=?', s.id);
+    return social(id, actor);
+  }
+
   // ---------------- streams ----------------
   const pub = async (s, m) => {
     const o = await get('SELECT official FROM live_orgs WHERE member=? AND revoked_ms IS NULL', s.host);
@@ -128,18 +189,20 @@ async function attachLive(engine, { livekit, pointsFlow, accounts }) {
     if (st === 'PROJECT') { ref = clean(d.subjectRef, 80); const r = await get('SELECT id,status,owner_member FROM giving_recipients WHERE id=?', ref); need(r, 'NOT_FOUND', 'no such project'); need(r.status === 'APPROVED', 'NOT_ELIGIBLE', 'only approved projects can go live'); need(r.owner_member === m || (org && asOrg), 'FORBIDDEN', 'only the owner of this project can go live for it'); }
     if (st === 'MEMBER') ref = m;
     if (st === 'GIVANA') { need(org && org.official && asOrg, 'FORBIDDEN', 'only the official Givana account can go live as Givana'); ref = 'GIVANA'; }
+    await notBanned(m);
     const sched = d.scheduledMs === undefined || d.scheduledMs === null ? null : Number(d.scheduledMs); need(sched === null || (Number.isSafeInteger(sched) && sched > clock() && sched < clock() + 90 * 86400e3), 'BAD_REQUEST', 'a schedule must be in the future');
     const id = 'LS-' + HEX(5).toUpperCase(), room = 'gv-' + HEX(16);
     await run('INSERT INTO live_streams(id,room,host,host_kind,title,description,visibility,status,subject_type,subject_ref,scheduled_ms,created_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', id, room, m, asOrg ? 'ORGANIZATION' : 'MEMBER', title, clean(d.description, 500), vis, sched ? 'SCHEDULED' : 'DRAFT', st, ref, sched, clock());
     await audit(actor, 'LIVE_STREAM_CREATED', id, { visibility: vis, subject: st }); return await pub(await stream(id), m);
   }
   async function start(id, actor) {
-    const m = member(actor); await needOn(); const s = await stream(id); needHost(s, m); await active(m); need(['DRAFT', 'SCHEDULED'].includes(s.status), 'BAD_STATE', 'only a draft or scheduled stream can start');
+    const m = member(actor); await needOn(); const s = await stream(id); needHost(s, m); await active(m); await notBanned(m); need(['DRAFT', 'SCHEDULED'].includes(s.status), 'BAD_STATE', 'only a draft or scheduled stream can start');
     await livekit.createRoom(s.room, 500);
     const r = await run("UPDATE live_streams SET status='LIVE', started_ms=? WHERE id=? AND status IN ('DRAFT','SCHEDULED')", clock(), s.id); need(r.changes === 1, 'BAD_STATE', 'the stream already started');
+    for (const h of hooks.onStart) await h(await stream(s.id));
     await audit(actor, 'LIVE_STREAM_STARTED', s.id, {}); return await pub(await stream(s.id), m);
   }
-  const hooks = { onEnd: [] };   // games and gift boxes register here so ending a stream settles them
+  const hooks = { onStart: [], onEnd: [] };   // games and gift boxes register here so ending a stream settles them
   async function finish(s, reason, actor) {
     const r = await run("UPDATE live_streams SET status='ENDED', ended_ms=?, end_reason=? WHERE id=? AND status='LIVE'", clock(), reason, s.id); if (r.changes !== 1) return false;
     for (const h of hooks.onEnd) await h(s.id);
@@ -163,7 +226,7 @@ async function attachLive(engine, { livekit, pointsFlow, accounts }) {
 
   // Token for the watcher's role. Public streams need no sign-in; members-only streams need an ACTIVE member. Host and approved guests get theirs here too, so rights are always re-read from the database.
   async function join(id, actor) {
-    await needOn(); const s = await stream(id); needLive(s); need(await canWatch(s, actor), 'MEMBERS_ONLY', 'sign in as an active member to watch this stream');
+    await needOn(); const s = await stream(id); needLive(s); need(!(await isHeld(s.id)), 'BAD_STATE', 'this stream is paused while reports are reviewed'); need(await canWatch(s, actor), 'MEMBERS_ONLY', 'sign in as an active member to watch this stream');
     const m = actor && actor.role === 'MEMBER' ? actor.id : null; let role = 'VIEWER', perms = {};
     if (m && s.host === m) role = 'HOST';
     else if (m) { const g = await get('SELECT state,can_audio,can_video FROM live_guests WHERE stream_id=? AND member=?', s.id, m); if (g && g.state === 'ACTIVE') { role = 'GUEST'; perms = { audio: !!g.can_audio, video: !!g.can_video }; } }
@@ -239,7 +302,7 @@ async function attachLive(engine, { livekit, pointsFlow, accounts }) {
     const m = member(actor); const s = await stream(id); const tt = type === 'MESSAGE' ? 'MESSAGE' : 'STREAM'; const why = clean(reason, 300); need(why.length >= 3, 'BAD_REQUEST', 'tell us what is wrong');
     if (tt === 'MESSAGE') need(await get('SELECT 1 x FROM live_chat WHERE id=? AND stream_id=?', Number(ref), s.id), 'NOT_FOUND', 'no such message');
     need((await get('SELECT COUNT(*) c FROM live_reports WHERE reporter=? AND ts_ms>=?', m, clock() - 3600e3)).c < 10, 'RATE_LIMITED', 'too many reports; try later');
-    const r = await run('INSERT INTO live_reports(stream_id,reporter,target_type,target_ref,reason,ts_ms) VALUES (?,?,?,?,?,?)', s.id, m, tt, tt === 'MESSAGE' ? String(Number(ref)) : null, why, clock()); return { id: Number(r.lastInsertRowid) };
+    const r = await run('INSERT INTO live_reports(stream_id,reporter,target_type,target_ref,reason,ts_ms) VALUES (?,?,?,?,?,?)', s.id, m, tt, tt === 'MESSAGE' ? String(Number(ref)) : null, why, clock()); await holdIfReported(s); return { id: Number(r.lastInsertRowid) };
   }
   async function reports(status, actor) { authorize(actor, 'ADMIN'); return (await all('SELECT * FROM live_reports WHERE status=? ORDER BY id DESC LIMIT 200', status === 'REVIEWED' || status === 'DISMISSED' ? status : 'OPEN')).map(r => ({ id: r.id, streamId: r.stream_id, type: r.target_type, ref: r.target_ref, reason: r.reason, status: r.status, tsMs: r.ts_ms })); }
   async function reviewReport(rid, dismiss, actor) { authorize(actor, 'ADMIN'); const r = await run("UPDATE live_reports SET status=?, reviewed_by=?, reviewed_ms=? WHERE id=? AND status='OPEN'", dismiss ? 'DISMISSED' : 'REVIEWED', actor.id, clock(), Number(rid)); need(r.changes === 1, 'NOT_FOUND', 'no open report with this number'); await audit(actor, 'LIVE_REPORT_REVIEWED', String(rid), { dismiss: !!dismiss }); return { id: Number(rid) }; }
@@ -284,7 +347,8 @@ async function attachLive(engine, { livekit, pointsFlow, accounts }) {
     const cut = clock() - 15 * 60000, stale = await all("SELECT s.* FROM live_streams s WHERE s.status='LIVE' AND s.started_ms<? AND COALESCE((SELECT MAX(last_seen_ms) FROM live_sessions x WHERE x.stream_id=s.id),0)<?", cut, cut);
     for (const s of stale) await finish(s, 'IDLE', SYS); return stale.length;
   }
-  return { SCHEMA, me, myProjects, configure, settings, setOrganization, listOrganizations, giftCatalog, saveGift, setProfile, create, start, end, list, info, join, inviteGuest, requestGuest, decideRequest, answerInvite, removeGuest, setGuestRights, leaveGuest, guestHistory, postChat, removeChat, muteMember, addModerator, report, reports, reviewReport, startGiftSession, giftSession, sendGift, state, webhook, tick, isOn,
-    internal: { hooks, need, member, active, stream, isMod, needHost, needLive, nameOf, cfg, clean, SYS, finish, canWatch, needOn } };
+  Object.assign(api, { SCHEMA, holds, decide, setRecording, social, like, follow, me, myProjects, configure, settings, setOrganization, listOrganizations, giftCatalog, saveGift, setProfile, create, start, end, list, info, join, inviteGuest, requestGuest, decideRequest, answerInvite, removeGuest, setGuestRights, leaveGuest, guestHistory, postChat, removeChat, muteMember, addModerator, report, reports, reviewReport, startGiftSession, giftSession, sendGift, state, webhook, tick, isOn,
+    internal: { hooks, need, member, active, stream, isMod, needHost, needLive, nameOf, cfg, clean, SYS, finish, canWatch, needOn } });
+  return api;
 }
 module.exports = { attachLive, SCHEMA };

@@ -4,7 +4,14 @@
 // Honest limit: a game or ad that runs in a browser cannot be made impossible to automate. The protections are server-side grading, a minimum play time measured by the server clock, attempt limits, the member's daily Task Points limit and the
 // activity budget; they reduce abuse, they do not remove it.
 const LANGS = ['am', 'en', 'fr', 'es', 'ar'];
-const GAMES = ['MATH', 'WORD', 'MEMORY'];
+const GAMES = ['MATH', 'WORD', 'MEMORY', 'external'];
+// 'external' is an HTML5 game in an iframe. Its score comes from the browser: the server can check timing, limits and the pass score, NOT that the game was really played.
+const safeGameUrl = v => {
+  const s = typeof v === 'string' ? v.trim() : '';
+  if (!s || s.length > 500 || /[\s\\"'<>]/.test(s)) return null;
+  if (s.startsWith('/')) return s.startsWith('//') ? null : s;
+  try { const u = new URL(s); return u.protocol === 'https:' && !u.username && !u.password ? u.href : null; } catch (e) { return null; }
+};
 const SYMBOLS = ['🌳', '💧', '📚', '🌍', '🤝', '🍎', '☀️', '🐝', '🌱', '🎒', '🧠', '⭐'];
 const PERIODS = ['ONCE', 'DAILY', 'WEEKLY'];
 const rng = seed => { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
@@ -28,9 +35,10 @@ function validateConfig(verification, config, err) {
   }
   if (verification === 'SERVER_GAME') {
     if (!GAMES.includes(c.game)) bad('game must be one of ' + GAMES.join(', ')); out.game = c.game; out.passScore = int(c.passScore, 1, 100, 80, 'passScore'); out.maxAttemptsPerDay = int(c.maxAttemptsPerDay, 1, 20, 5, 'maxAttemptsPerDay');
+    if (c.game === 'external') { out.gameUrl = safeGameUrl(c.gameUrl); if (!out.gameUrl) bad('gameUrl must be a path like /game.html or an https:// address'); out.minSeconds = int(c.minSeconds, 1, 3600, 10, 'minSeconds'); out.maxSeconds = int(c.maxSeconds, out.minSeconds + 5, 3600, Math.max(out.minSeconds + 60, 600), 'maxSeconds'); }
     if (c.game === 'MATH') out.rounds = int(c.rounds, 3, 30, 8, 'rounds'); if (c.game === 'MEMORY') out.pairs = int(c.pairs, 3, 12, 6, 'pairs');
     if (c.game === 'WORD') { out.rounds = int(c.rounds, 3, 20, 5, 'rounds'); if (!Array.isArray(c.words) || c.words.length < out.rounds || c.words.length > 200) bad('a word game needs at least as many words as rounds'); out.words = c.words.map((w, i) => { const s = str(w, 4, 20, `word ${i + 1}`); if (/\s/.test(s)) bad(`word ${i + 1} must be one word`); return s; }); }
-    const n = out.rounds || out.pairs; out.minSeconds = int(c.minSeconds, 1, 3600, Math.ceil(n * (c.game === 'MEMORY' ? 3 : 2)), 'minSeconds'); out.maxSeconds = int(c.maxSeconds, out.minSeconds + 5, 3600, Math.max(out.minSeconds + 60, n * 30), 'maxSeconds'); return out;
+    const n = out.rounds || out.pairs; if (n) out.minSeconds = int(c.minSeconds, 1, 3600, Math.ceil(n * (c.game === 'MEMORY' ? 3 : 2)), 'minSeconds'); if (n) out.maxSeconds = int(c.maxSeconds, out.minSeconds + 5, 3600, Math.max(out.minSeconds + 60, n * 30), 'maxSeconds'); return out;
   }
   if (verification === 'SPONSOR_AD') { out.title = str(c.title, 3, 120, 'ad title'); out.body = c.body ? str(c.body, 1, 1000, 'ad text') : ''; if (c.url) { const u = str(c.url, 8, 500, 'ad link'); if (!/^https:\/\/[^\s]+$/.test(u)) bad('the ad link must start with https://'); out.url = u; }
     out.minViewSeconds = int(c.minViewSeconds, 5, 120, 15, 'minViewSeconds'); out.maxAttemptsPerDay = int(c.maxAttemptsPerDay, 1, 10, 1, 'maxAttemptsPerDay'); return out; }
@@ -50,12 +58,17 @@ function scramble(word, r) { let s = word; for (let k = 0; k < 8 && s === word; 
 function wordRounds(cfg, seed) { const r = rng(seed), picks = shuffle(cfg.words, r).slice(0, cfg.rounds); return picks.map(w => ({ word: w, scrambled: scramble(w, r) })); }
 function memoryLayout(cfg, seed) { const r = rng(seed); return shuffle([...Array(cfg.pairs).keys()].flatMap(i => [i, i]), r).map(i => SYMBOLS[i % SYMBOLS.length]); }
 function gamePublic(cfg, seed, difficulty) {
+  if (cfg.game === 'external') return { game: 'external', gameUrl: cfg.gameUrl };
   if (cfg.game === 'MATH') return { game: 'MATH', problems: mathProblems(cfg, seed, difficulty).map((p, i) => ({ id: i, text: `${p.a} ${p.op} ${p.b}` })) };
   if (cfg.game === 'WORD') return { game: 'WORD', rounds: wordRounds(cfg, seed).map((w, i) => ({ id: i, scrambled: w.scrambled, length: w.word.length })) };
   return { game: 'MEMORY', cards: memoryLayout(cfg, seed).length, layout: memoryLayout(cfg, seed), maxMoves: cfg.pairs * 4 };
 }
 function gameGrade(cfg, seed, difficulty, body, elapsedS) {
   if (elapsedS < cfg.minSeconds) return { passed: false, score: 0, reason: 'TOO_FAST' };
+  if (cfg.game === 'external') {
+    const score = Math.max(0, Math.min(1e9, Math.floor(Number(body.score) || 0))), passed = body.passed !== false && score >= cfg.passScore;
+    return { passed, score, reason: passed ? null : 'LOW_SCORE' };
+  }
   if (cfg.game === 'MEMORY') { const lay = memoryLayout(cfg, seed), moves = Array.isArray(body.moves) ? body.moves : null; if (!moves || moves.length > cfg.pairs * 4) return { passed: false, score: 0, reason: 'BAD_ANSWERS' };
     const done = new Set(); for (const m of moves) { if (!Array.isArray(m) || m.length !== 2 || !m.every(x => Number.isSafeInteger(x) && x >= 0 && x < lay.length) || m[0] === m[1] || done.has(m[0]) || done.has(m[1])) return { passed: false, score: 0, reason: 'BAD_ANSWERS' }; if (lay[m[0]] === lay[m[1]]) { done.add(m[0]); done.add(m[1]); } }
     const score = Math.round(done.size / 2 * 100 / cfg.pairs); return { passed: done.size === lay.length, score, reason: done.size === lay.length ? null : 'LOW_SCORE' }; }
@@ -67,7 +80,7 @@ function gameGrade(cfg, seed, difficulty, body, elapsedS) {
 function publicConfig(verification, cfg, lang) {
   const o = { period: cfg.period };
   if (verification === 'SERVER_QUIZ') Object.assign(o, { questions: cfg.questions.length, passScore: cfg.passScore, timeLimitS: cfg.timeLimitS, maxAttemptsPerDay: cfg.maxAttemptsPerDay, hasLessons: !!(cfg.lessons && cfg.lessons.length) });
-  if (verification === 'SERVER_GAME') Object.assign(o, { game: cfg.game, rounds: cfg.rounds || cfg.pairs, passScore: cfg.passScore, maxAttemptsPerDay: cfg.maxAttemptsPerDay });
+  if (verification === 'SERVER_GAME') Object.assign(o, { game: cfg.game, gameUrl: cfg.gameUrl, rounds: cfg.rounds || cfg.pairs, passScore: cfg.passScore, maxAttemptsPerDay: cfg.maxAttemptsPerDay });
   if (verification === 'SPONSOR_AD') Object.assign(o, { minViewSeconds: cfg.minViewSeconds, maxAttemptsPerDay: cfg.maxAttemptsPerDay });
   if (verification === 'COMMUNITY_TARGET') Object.assign(o, { targetUnits: cfg.targetUnits, unitLabel: cfg.unitLabel });
   return o;

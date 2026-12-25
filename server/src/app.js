@@ -70,6 +70,11 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         if (p === '/live/gift-boxes/mine' && req.method === 'GET') return send(res, 200, await GB.myHistory(M()));
         if ((m = /^\/live\/(LS-[0-9A-F]+)(?:\/(.*))?$/.exec(p))) {
           const id = m[1], sub = m[2] || '', K = req.method + ' ' + sub; let mm;
+          if (K === 'POST recording') { M(); return send(res, 200, await LV.setRecording(id, body, actor)); }
+          if (K === 'GET report') return send(res, 200, await LV.ads.report(id, actor));
+          if (K === 'GET social') return send(res, 200, await LV.social(id, actor));
+          if (K === 'POST like') { M(); limit('llike:' + who, 60, 60e3); return send(res, 200, await LV.like(id, body, actor)); }
+          if (K === 'POST follow') { M(); limit('lfol:' + who, 30, 60e3); return send(res, 200, await LV.follow(id, body, actor)); }
           if (K === 'GET ') return send(res, 200, await LV.info(id, actor));
           if (K === 'POST join') { limit('ljoin:' + who, 40, 600e3); return send(res, 200, await LV.join(id, actor)); }
           if (K === 'GET state') { limit('lstate:' + who + ':' + id, 120, 60e3); return send(res, 200, await LV.state(id, { chatSince: q.get('chatSince'), giftSince: q.get('giftSince'), vid: q.get('vid') }, actor)); }
@@ -308,7 +313,7 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         if (p === '/me/tasks/activities' && req.method === 'GET') return send(res, 200, await TK.listActivities(actor, { category: q.get('category') || undefined, lang: q.get('lang') || undefined }));
         if (p === '/me/tasks/submissions' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('tsub:' + actor.id, 20, 3600e3); return send(res, 200, await TK.submit({ activityId: body.activityId, evidenceIds: body.evidenceIds, note: body.note, idemKey: body.idemKey }, actor)); }
         if (TP && p === '/me/tasks/attempts' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('tatt:' + actor.id, 40, 3600e3); return send(res, 200, await TP.start({ activityId: body.activityId, idemKey: body.idemKey, lang: body.lang }, actor)); }
-        if (TP && (m = /^\/me\/tasks\/attempts\/([\w-]+)\/finish$/.exec(p)) && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('tfin:' + actor.id, 80, 3600e3); return send(res, 200, await TP.finish({ ref: m[1], answers: body.answers, moves: body.moves }, actor)); }
+        if (TP && (m = /^\/me\/tasks\/attempts\/([\w-]+)\/finish$/.exec(p)) && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('tfin:' + actor.id, 80, 3600e3); return send(res, 200, await TP.finish({ ref: m[1], answers: body.answers, moves: body.moves, score: body.score, passed: body.passed }, actor)); }
         if (TP && p === '/me/tasks/progress' && req.method === 'GET') return send(res, 200, await TP.myProgress(actor));
         if (p === '/me/tasks/submissions' && req.method === 'GET') return send(res, 200, await TK.mySubmissions(actor));
         if (p === '/me/tasks/history' && req.method === 'GET') return send(res, 200, await TK.history(actor));
@@ -379,6 +384,13 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         if (p === '/admin/live/organizations' && req.method === 'POST') return send(res, 200, await LV.setOrganization(body, actor));
         if (p === '/admin/live/gifts' && req.method === 'GET') { engine.authorize(actor, 'ADMIN'); return send(res, 200, { gifts: await LV.giftCatalog(true) }); }
         if (p === '/admin/live/gifts' && req.method === 'POST') return send(res, 200, await LV.saveGift(body, actor));
+        if (p === '/admin/live/ads' && req.method === 'GET') return send(res, 200, await LV.ads.overview(actor));
+        if (p === '/admin/live/ads' && req.method === 'POST') return send(res, 200, await LV.ads.createCampaign(body, actor));
+        if (p === '/admin/live/ads/beneficiary' && req.method === 'POST') return send(res, 200, await LV.ads.setBeneficiary(body, actor));
+        if (p === '/me/live/ads' && req.method === 'GET') return send(res, 200, await LV.ads.mine(actor));
+        if (p === '/me/live/ads' && req.method === 'POST') return send(res, 200, await LV.ads.optIn(body, actor));
+        if (p === '/admin/live/holds' && req.method === 'GET') return send(res, 200, await LV.holds(actor));
+        if ((m = /^\/admin\/live\/holds\/([\w-]+)$/.exec(p)) && req.method === 'POST') return send(res, 200, await LV.decide(m[1], body, actor));
         if (p === '/admin/live/reports' && req.method === 'GET') return send(res, 200, { reports: await LV.reports(q.get('status'), actor) });
         if ((m = /^\/admin\/live\/reports\/(\d+)\/(review|dismiss)$/.exec(p)) && req.method === 'POST') return send(res, 200, await LV.reviewReport(m[1], m[2] === 'dismiss', actor));
       }
