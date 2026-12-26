@@ -214,3 +214,16 @@ test('ADS. one stream pays one price, split 50/50 solo and 25/25/50 with a guest
   assert.deepEqual((await ads.report(duo, h.actor)).ad, { hostCents: 50, guestCents: 50, chosenCents: 100 });
   const next = await t.live(h); assert.equal((await t.lv.social(next, v.actor)).ad, null);   // 1 ETB left does not buy a 2 ETB stream
 });
+
+test('SOCIAL2. inbox opens only between members who follow each other and block closes it; saved and weekly ranking work', async () => {
+  const t = await make(), { attachSocial } = require('../src/social'), c = await attachSocial(t.e, t.lv);
+  const a = await t.signup('dm-a@x.com'), b = await t.signup('dm-b@x.com');
+  const no = async m => (await t.e.get('SELECT member_no FROM member_numbers WHERE member=?', m.id)).member_no, A = await no(a), B = await no(b);
+  await assert.rejects(c.send(B, { text: 'hi' }, a.actor), code('FORBIDDEN'));
+  await c.follow(B, {}, a.actor); await assert.rejects(c.send(B, { text: 'hi' }, a.actor), code('FORBIDDEN'));
+  await c.follow(A, {}, b.actor); await c.send(B, { text: 'hi' }, a.actor);
+  assert.equal((await c.inbox(b.actor)).threads[0].unread, 1); assert.equal((await c.thread(A, b.actor)).messages[0].text, 'hi');
+  await c.block(A, {}, b.actor); await assert.rejects(c.send(B, { text: 'again' }, a.actor), code('FORBIDDEN'));
+  const id = await t.live(a); await t.lv.like(id, { taps: 3 }, b.actor); await c.save(id, {}, b.actor);
+  const h = await c.hub(b.actor); assert.deepEqual([h.saved, h.following, h.ranking[0].likes], [[id], [id], 3]);
+});

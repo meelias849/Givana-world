@@ -384,6 +384,12 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
         if (p === '/admin/live/organizations' && req.method === 'POST') return send(res, 200, await LV.setOrganization(body, actor));
         if (p === '/admin/live/gifts' && req.method === 'GET') { engine.authorize(actor, 'ADMIN'); return send(res, 200, { gifts: await LV.giftCatalog(true) }); }
         if (p === '/admin/live/gifts' && req.method === 'POST') return send(res, 200, await LV.saveGift(body, actor));
+        if (p === '/social/hub' && req.method === 'GET') return send(res, 200, await LV.community.hub(actor));
+        if (p === '/social/inbox' && req.method === 'GET') return send(res, 200, await LV.community.inbox(actor));
+        if ((m = /^\/social\/saved\/([\w-]+)$/.exec(p)) && req.method === 'POST') return send(res, 200, await LV.community.save(m[1], body, actor));
+        if ((m = /^\/social\/joins\/([\w-]+)$/.exec(p)) && req.method === 'GET') return send(res, 200, await LV.community.joins(m[1], actor));
+        if ((m = /^\/social\/inbox\/([\w-]+)$/.exec(p)) && req.method === 'GET') return send(res, 200, await LV.community.thread(m[1], actor));
+        if ((m = /^\/social\/(inbox|follow|block)\/([\w-]+)$/.exec(p)) && req.method === 'POST') { limit('dm:' + actor.id, 30, 60e3); return send(res, 200, await LV.community[m[1] === 'inbox' ? 'send' : m[1]](m[2], body, actor)); }
         if (p === '/admin/live/ads' && req.method === 'GET') return send(res, 200, await LV.ads.overview(actor));
         if (p === '/admin/live/ads' && req.method === 'POST') return send(res, 200, await LV.ads.createCampaign(body, actor));
         if (p === '/admin/live/ads/beneficiary' && req.method === 'POST') return send(res, 200, await LV.ads.setBeneficiary(body, actor));

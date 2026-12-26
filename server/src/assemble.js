@@ -27,6 +27,7 @@ const { createLiveKit } = require('./livekit');
 const { attachLive } = require('./live');
 const { attachLiveGames } = require('./livegames');
 const { attachLiveAds } = require('./liveads');
+const { attachSocial } = require('./social');
 const { attachGiftBox } = require('./giftbox');
 
 // The one place that builds the whole application from its modules.
@@ -98,6 +99,7 @@ async function assemble(o) {
     const live = await attachLive(engine, { livekit, pointsFlow, accounts });   // Givana Live: OFF until a Super Admin turns it on and LiveKit credentials exist
     const liveGames = await attachLiveGames(engine, live);
     live.ads = await attachLiveAds(engine, live);
+    live.community = await attachSocial(engine, live);
     const giftBox = await attachGiftBox(engine, live, pointsFlow);
 
     const adapters = {};
