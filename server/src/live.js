@@ -177,7 +177,7 @@ async function attachLive(engine, { livekit, pointsFlow, accounts }) {
   // ---------------- streams ----------------
   const pub = async (s, m) => {
     const o = await get('SELECT official FROM live_orgs WHERE member=? AND revoked_ms IS NULL', s.host);
-    return { id: s.id, title: s.title, description: s.description, visibility: s.visibility, status: s.status, host: { name: await nameOf(s.host), kind: s.host_kind, official: !!(o && o.official), isMe: m === s.host }, subject: { type: s.subject_type, ref: s.subject_ref }, scheduledMs: s.scheduled_ms, startedMs: s.started_ms, endedMs: s.ended_ms, viewers: await audience(s.id) };
+    return { id: s.id, title: s.title, description: s.description, visibility: s.visibility, status: s.status, host: { name: await nameOf(s.host), photo: api.photoOf ? await api.photoOf(s.host) : '', kind: s.host_kind, official: !!(o && o.official), isMe: m === s.host }, subject: { type: s.subject_type, ref: s.subject_ref }, scheduledMs: s.scheduled_ms, startedMs: s.started_ms, endedMs: s.ended_ms, viewers: await audience(s.id) };
   };
   const audience = async id => (await get('SELECT COUNT(*) c FROM live_sessions WHERE stream_id=? AND last_seen_ms>=?', id, clock() - 30000)).c;
   async function create(d, actor) {

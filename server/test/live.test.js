@@ -270,3 +270,11 @@ test('PAYOUT. host shares become points once a whole birr has built up, never tw
   await play(); assert.equal(await t.w.balance(h.id, 'LIVE_AD'), 1);
   assert.equal(await t.e.balance('OBLIG_LIVE_AD'), 100); await t.books();
 });
+
+test('PHOTO. the Live host picture is the account picture and changes with it', async () => {
+  const t = await make(), { attachGate } = require('../src/gate'), g = await attachGate(t.e, { settings: async () => ({ enabled: false }) });
+  await t.e.run('CREATE TABLE IF NOT EXISTS manual_payments (member TEXT, kind TEXT, status TEXT, verified_amount_minor INTEGER, approved_ms INTEGER)'); t.lv.photoOf = g.photo; const h = await t.signup('pic@x.com'), id = await t.live(h);
+  assert.equal((await t.lv.info(id, h.actor)).host.photo, '');
+  await g.save({ country: 'ET', photo: 'data:image/png;base64,AAAA' }, h.actor);
+  assert.equal((await t.lv.info(id, h.actor)).host.photo, 'data:image/png;base64,AAAA');
+});

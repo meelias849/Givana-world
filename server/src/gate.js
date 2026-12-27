@@ -38,6 +38,7 @@ async function attachGate(engine, manualPay) {
     return status(actor);
   }
   const country = async m => { const p = await row(m); return p ? p.country : ''; };
-  return { status, skip, save, country };
+  const photo = async m => { const p = await row(m); return (p && p.photo) || ''; };   // the one picture: account and Live use it
+  return { status, skip, save, country, photo };
 }
 module.exports = { attachGate };
