@@ -138,6 +138,8 @@ body.drw #side nav,body.drw #side{flex-direction:column!important;align-items:st
 @media(max-width:899px){body.drw #side{left:0!important;top:0!important;bottom:0;width:260px!important;margin:0!important;border-radius:0;transform:translateX(-105%)}body.drw.open #side{transform:none}#burger{right:auto;left:10px}#avbtn{right:10px}}
 @media(min-width:900px){body.drw #side{right:10px!important;left:auto!important;top:60px!important;bottom:auto;width:250px!important;max-height:80vh;border-radius:18px;transform:translateY(-12px);opacity:0;pointer-events:none}body.drw.open #side{transform:none;opacity:1;pointer-events:auto}}
 body.drw #app{margin-top:52px}
+/* The menu floats now, so the page must not keep the narrow column that used to hold it. */
+body.drw .shell{display:block!important}body.drw .main{width:100%!important;max-width:1100px!important;margin:0 auto!important;box-sizing:border-box}
 #gatebar{border-radius:16px;padding:14px;background:#ffd23f;color:#221500;font-weight:700;margin-bottom:12px}
 body.paygate #app>*:not(#mpaybox):not(#gatebar){display:none!important}body.paygate #side,body.paygate #burger,body.paygate #avbtn{display:none!important}
 #prof{position:fixed;inset:0;z-index:70;background:#000b;overflow:auto;padding:60px 14px}#prof .card{max-width:420px;margin:auto}#prof input,#prof select{width:100%;margin-bottom:8px}
