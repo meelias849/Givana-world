@@ -28,6 +28,8 @@ const { attachLive } = require('./live');
 const { attachLiveGames } = require('./livegames');
 const { attachLiveAds } = require('./liveads');
 const { attachSocial } = require('./social');
+const { attachGate } = require('./gate');
+const { attachTreasury } = require('./treasury');
 const { attachGiftBox } = require('./giftbox');
 
 // The one place that builds the whole application from its modules.
@@ -98,7 +100,7 @@ async function assemble(o) {
     const livekit = createLiveKit({ env: o.liveEnv || process.env, client: o.livekitClient || null });   // credentials only from LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET
     const live = await attachLive(engine, { livekit, pointsFlow, accounts });   // Givana Live: OFF until a Super Admin turns it on and LiveKit credentials exist
     const liveGames = await attachLiveGames(engine, live);
-    live.ads = await attachLiveAds(engine, live);
+    live.ads = await attachLiveAds(engine, live, { wallet });
     live.community = await attachSocial(engine, live);
     const giftBox = await attachGiftBox(engine, live, pointsFlow);
 
@@ -148,7 +150,9 @@ async function assemble(o) {
         clock: o.clock
     });
 
-    const server = buildServer({
+    const gate = await attachGate(engine, manualPay);
+    const treasury = await attachTreasury(engine);
+    const server = buildServer({ gate, treasury,
         engine,
         benefits,
         giving,

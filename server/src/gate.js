@@ -1,0 +1,43 @@
+'use strict';
+// Country, profile and the new-member payment gate. A row is made at registration, so only members who register from now on are gated.
+const T = `
+CREATE TABLE IF NOT EXISTS member_profile (member TEXT PRIMARY KEY REFERENCES members(member), country TEXT NOT NULL, full_name TEXT, phone TEXT, city TEXT, photo TEXT, skipped_ms BIGINT, gated BIGINT NOT NULL);
+`;
+const DAY = 86400e3, CC = /^[A-Z]{2}$/;
+async function attachGate(engine, manualPay) {
+  const { db, get, all, run, err, clock } = engine;
+  await db.exec(T.replace(/BIGINT/g, 'INTEGER'));
+  engine.registrationHooks.push(async ({ member, country }) => {
+    await run('INSERT INTO member_profile(member,country,gated) VALUES (?,?,1) ON CONFLICT(member) DO NOTHING', member, CC.test(country || '') ? country : '');
+  });
+  const row = m => get('SELECT * FROM member_profile WHERE member=?', m);
+  async function status(actor) {
+    const m = actor.id, p = await row(m), pays = await all("SELECT kind,status FROM manual_payments WHERE member=? AND kind IN ('REGISTRATION','MONTHLY')", m);
+    const has = (k, s) => pays.some(x => x.kind === k && s.includes(x.status));
+    const registration = has('REGISTRATION', ['APPROVED']), monthly = has('MONTHLY', ['APPROVED']);
+    const pending = ['REGISTRATION', 'MONTHLY'].every(k => has(k, ['APPROVED', 'SUBMITTED', 'VERIFIED']));
+    // Only Ethiopian members can be gated today: there is no foreign-currency payment channel yet.
+    const open = !!(await manualPay.settings()).enabled;
+    const mustPay = !!(p && Number(p.gated) && p.country === 'ET' && open && !(registration && monthly) && !pending);
+    const skipped = p && p.skipped_ms !== null ? Number(p.skipped_ms) : null;
+    return { country: p ? p.country : '', fullName: (p && p.full_name) || '', phone: (p && p.phone) || '', city: (p && p.city) || '', photo: (p && p.photo) || '',
+      registration, monthly, mustPay, canSkip: mustPay && skipped === null, locked: mustPay && skipped !== null && clock() > skipped + DAY, skipEndsMs: skipped === null ? null : skipped + DAY };
+  }
+  async function skip(actor) {
+    await run('UPDATE member_profile SET skipped_ms=? WHERE member=? AND skipped_ms IS NULL', clock(), actor.id);   // once only
+    return status(actor);
+  }
+  async function save(d, actor) {
+    const m = actor.id, clean = (v, n) => String(v || '').trim().slice(0, n);
+    await run('INSERT INTO member_profile(member,country,gated) VALUES (?,?,0) ON CONFLICT(member) DO NOTHING', m, '');
+    const p = await row(m), country = p.country || (CC.test(d.country || '') ? d.country : '');   // once set, a member cannot change the country
+    if (!country) throw err('BAD_REQUEST', 'choose your country');
+    const photo = d.photo === undefined ? p.photo : String(d.photo);
+    if (photo && (photo.length > 60000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(photo))) throw err('BAD_REQUEST', 'the photo must be a small JPG, PNG or WebP image');
+    await run('UPDATE member_profile SET country=?, full_name=?, phone=?, city=?, photo=? WHERE member=?', country, clean(d.fullName, 80), clean(d.phone, 30), clean(d.city, 60), photo || null, m);
+    return status(actor);
+  }
+  const country = async m => { const p = await row(m); return p ? p.country : ''; };
+  return { status, skip, save, country };
+}
+module.exports = { attachGate };

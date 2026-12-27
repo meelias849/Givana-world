@@ -146,7 +146,7 @@ function attachAccounts(engine, benefits, opts = {}) {
     await run('INSERT INTO email_tokens(user_id,kind,token_hash,expires_ms,created_ms) VALUES (?,?,?,?,?)', userId, kind, sha(t), clock() + ttl, clock());
     return t;
   }
-  async function register({ email, password, referralCode }) {
+  async function register({ email, password, referralCode, country }) {
     const e = cleanEmail(email); checkPolicy(password);
     const pw = await hashPassword(password);
     const out = await tx(async () => {
@@ -154,7 +154,7 @@ function attachAccounts(engine, benefits, opts = {}) {
       const member = 'mbr_' + crypto.randomBytes(9).toString('hex');
       await benefits.registerMember({ member }, SYS);                                         // creates the member (and its Member ID through the hook)
       const id = Number((await run("INSERT INTO users(email,member,role,pw_hash,created_ms) VALUES (?,?, 'MEMBER', ?, ?)", e, member, pw, clock())).lastInsertRowid);
-      for (const h of engine.registrationHooks) await h({ member, referralCode });   // e.g. referral attribution, in the same transaction
+      for (const h of engine.registrationHooks) await h({ member, referralCode, country });   // e.g. referral attribution, in the same transaction
       const token = await issueToken(id, 'VERIFY', LIMITS.verifyTtlMs);
       await audit(SYS, 'ACCOUNT_REGISTERED', String(id), { member });
       return { token };

@@ -4,7 +4,7 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, live: LV, liveGames: LG, giftBox: GB, tasks: TK, taskPlay: TP, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ treasury: TY, gate: GT, engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, live: LV, liveGames: LG, giftBox: GB, tasks: TK, taskPlay: TP, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', ...(env === 'production' ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' } : {}), 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   // Behind a load balancer every request arrives from the proxy's address, so the per-IP limits would hit everyone at once. With GIVANA_TRUST_PROXY=1 the
@@ -228,9 +228,21 @@ function buildServer({ engine, benefits: B, giving: G, accounts: ACC, referrals:
       if (UW && p === '/me/wallet' && req.method === 'GET') return send(res, 200, await UW.myWallet(actor, { source: q.get('source'), limit: q.get('limit') }));
       if (W && p === '/me/wallet' && req.method === 'GET') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); return send(res, 200, { balances: await W.balances(actor.id) }); }
       if (MP) {   // ---- manual payments (bank transfer / mobile money until a digital provider exists): member reports, an Admin checks, a different Super Admin approves ----
+        if (TY && p === '/payment-accounts' && req.method === 'GET') return send(res, 200, await TY.payTo(actor));
+        if (TY && p === '/admin/treasury/banks' && req.method === 'POST') return send(res, 200, await TY.addBank(body, actor));
+        if (TY && p === '/admin/treasury' && req.method === 'GET') return send(res, 200, await TY.overview(actor));
+        if (TY && p === '/admin/treasury/accounts' && req.method === 'POST') return send(res, 200, await TY.addAccount(body, actor));
+        if (TY && p === '/admin/treasury/moves' && req.method === 'POST') return send(res, 200, await TY.move(body, actor));
+        if (TY && (m = /^\/admin\/treasury\/moves\/([\w-]+)$/.exec(p)) && req.method === 'POST') return send(res, 200, await TY.decide(m[1], body, actor));
+        if (GT && /^\/me\/(gate|profile)(\/skip)?$/.test(p)) {
+          if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' });
+          if (p === '/me/gate' && req.method === 'GET') return send(res, 200, await GT.status(actor));
+          if (p === '/me/gate/skip' && req.method === 'POST') return send(res, 200, await GT.skip(actor));
+          if (p === '/me/profile' && req.method === 'POST') { limit('prof:' + actor.id, 20, 60e3); return send(res, 200, await GT.save(body, actor)); }
+        }
         if (p === '/manual-payments/info' && req.method === 'GET') return send(res, 200, await MP.settings());
         if (p === '/me/manual-payments' && req.method === 'GET') return send(res, 200, await MP.mine(actor.id));
-        if (p === '/me/manual-payments' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); limit('manualpay:' + actor.id, 10, 3600e3); return send(res, 200, await MP.submit({ member: actor.id, kind: body.kind, amount: body.amount, bankReference: body.bankReference, paidOn: body.paidOn, caseId: body.caseId, receipt: body.receipt, idemKey: body.idemKey })); }
+        if (p === '/me/manual-payments' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); const cc = GT ? await GT.country(actor.id) : ''; if (cc && cc !== 'ET') return send(res, 400, { error: 'BAD_CURRENCY', message: 'ETB payments are only for members registered in Ethiopia' }); limit('manualpay:' + actor.id, 10, 3600e3); return send(res, 200, await MP.submit({ member: actor.id, kind: body.kind, amount: body.amount, bankReference: body.bankReference, paidOn: body.paidOn, caseId: body.caseId, receipt: body.receipt, idemKey: body.idemKey })); }
         if ((m = /^\/me\/manual-payments\/(\d+)\/cancel$/.exec(p)) && req.method === 'POST') return send(res, 200, await MP.cancel(m[1], actor.id));
         if (p === '/admin/manual-payments' && req.method === 'GET') return send(res, 200, await MP.adminList(actor, q.get('status')));
         if (p === '/admin/manual-payments/config' && req.method === 'POST') return send(res, 200, await MP.configure(body, actor));

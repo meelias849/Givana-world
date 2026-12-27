@@ -24,7 +24,7 @@ async function make({ on = true, env = ENV } = {}) {
   const live = async (host, o = {}) => { const s = await lv.create({ title: 'Evening live', visibility: 'PUBLIC', ...o }, host.actor); await lv.start(s.id, host.actor); return s.id; };
   const watch = async (m, id) => { const j = await lv.join(id, m.actor); return j; };
   const key = () => 'k-' + ++n + '-abcdef';
-  return { e, a, pf, lv, lg, gb, lk, calls, signup, give, total, live, watch, key, tick: ms => { t += ms; }, books: async () => { const rc = await e.reconcile(ADM); assert.equal(rc.ok, true, JSON.stringify(rc.checks.filter(c => !c.ok))); return rc; } };
+  return { w, e, a, pf, lv, lg, gb, lk, calls, signup, give, total, live, watch, key, tick: ms => { t += ms; }, books: async () => { const rc = await e.reconcile(ADM); assert.equal(rc.ok, true, JSON.stringify(rc.checks.filter(c => !c.ok))); return rc; } };
 }
 
 test('LV1. Live stays closed until a Super Admin opens it AND credentials exist; no secret is ever returned or placed in a token', async () => {
@@ -226,4 +226,47 @@ test('SOCIAL2. inbox opens only between members who follow each other and block 
   await c.block(A, {}, b.actor); await assert.rejects(c.send(B, { text: 'again' }, a.actor), code('FORBIDDEN'));
   const id = await t.live(a); await t.lv.like(id, { taps: 3 }, b.actor); await c.save(id, {}, b.actor);
   const h = await c.hub(b.actor); assert.deepEqual([h.saved, h.following, h.ranking[0].likes], [[id], [id], 3]);
+});
+
+test('GATE. new Ethiopian members must pay, may skip once for 24h, then are locked; foreign members are not gated; country cannot be changed', async () => {
+  const t = await make(), { attachGate } = require('../src/gate'), regs = []; const e = t.e;
+  const before = e.registrationHooks.length, g = await attachGate(e, { settings: async () => ({ enabled: true }) }), hook = e.registrationHooks[before];
+  await e.run('CREATE TABLE IF NOT EXISTS manual_payments (member TEXT, kind TEXT, status TEXT)').catch(() => {});
+  const a = await t.signup('gt-a@x.com'); await e.run('DELETE FROM member_profile WHERE member=?', a.id); await hook({ member: a.id, country: 'ET' });
+  let s = await g.status(a.actor); assert.deepEqual([s.mustPay, s.canSkip, s.locked], [true, true, false]);
+  s = await g.skip(a.actor); assert.equal(s.locked, false); t.tick(86400e3 + 1); await g.skip(a.actor); assert.equal((await g.status(a.actor)).locked, true);
+  assert.equal((await g.save({ country: 'US' }, a.actor)).country, 'ET');
+  const b = await t.signup('gt-b@x.com'); await e.run('DELETE FROM member_profile WHERE member=?', b.id); await hook({ member: b.id, country: 'US' }); assert.equal((await g.status(b.actor)).mustPay, false);
+});
+
+test('TREASURY. Super Admin only; bank balances follow approved transfers by a second person; ad money is booked to the sponsor group', async () => {
+  const t = await make(), { attachTreasury } = require('../src/treasury'), { attachLiveAds } = require('../src/liveads'), y = await attachTreasury(t.e);
+  const s1 = { role: 'SUPER_ADMIN', id: 's1' }, s2 = { role: 'SUPER_ADMIN', id: 's2' };
+  await t.e.run('CREATE TABLE IF NOT EXISTS manual_payments (member TEXT, kind TEXT, status TEXT, verified_amount_minor INTEGER, approved_ms INTEGER)').catch(() => {});
+  await assert.rejects(y.overview(ADM), code('FORBIDDEN'));
+  await assert.rejects(y.addAccount({ group: 'STANDARD', bank: 'Abay', branch: 'CMC', number: '1111', opening: 0 }, s1), code('BAD_REQUEST'));
+  await y.addBank({ name: 'Abay' }, s1);
+  await y.addAccount({ group: 'STANDARD', bank: 'Abay', branch: 'CMC', number: '10986558865', opening: 100000 }, s1);
+  let o = await y.addAccount({ group: 'REWARD_ACCOUNT', bank: 'Abay', branch: 'CMC', number: '2222', opening: 0 }, s1);
+  const [a, b] = [o.groups[0].accounts[0], o.groups[1].accounts[0]]; assert.equal(a.last4, '8865');
+  const pay = await y.payTo(t.signupActor || s1); assert.equal(pay.REGISTRATION.number, '10986558865'); assert.equal(pay.SPONSOR_AD, null);
+  o = await y.move({ from: a.id, to: b.id, amount: 30, bankRef: 'R1' }, s1);
+  await assert.rejects(y.decide(o.moves[0].id, { approve: true }, s1), code('FORBIDDEN'));
+  o = await y.decide(o.moves[0].id, { approve: true }, s2);
+  assert.deepEqual([o.groups[0].accounts[0].bankMinor, o.groups[1].accounts[0].bankMinor], [9997000, 3000]);
+  const ads = await attachLiveAds(t.e, t.lv); await ads.createCampaign({ sponsor: 'S', text: 'x', price: 2, budget: 50, fundingRef: 'FT' }, s1);
+  assert.equal((await y.overview(s1)).groups[4].systemMinor, 5000);
+});
+
+test('PAYOUT. host shares become points once a whole birr has built up, never twice', async () => {
+  const t = await make(), { attachLiveAds } = require('../src/liveads'), ads = await attachLiveAds(t.e, t.lv, { wallet: t.w, minFollowers: 0, minLikers: 0 });
+  const h = await t.signup('po-h@x.com'), v = await t.signup('po-v@x.com'), sup = { role: 'SUPER_ADMIN', id: 'sup' };
+  await ads.setBeneficiary({ ref: 'PROJECT-1' }, sup); await ads.createCampaign({ sponsor: 'S', text: 'ad', price: 1, budget: 10, fundingRef: 'PO1' }, sup);
+  const first = await t.live(h); await t.lv.like(first, { taps: 1 }, v.actor); await t.lv.follow(first, {}, v.actor); await t.lv.end(first, h.actor);
+  await ads.optIn({ on: true }, h.actor);
+  const play = async () => { const id = await t.live(h); await t.watch(v, id); t.tick(60000); await t.lv.end(id, h.actor); };
+  await play(); assert.equal(await t.w.balance(h.id, 'LIVE_AD'), 0);
+  await play(); assert.equal(await t.w.balance(h.id, 'LIVE_AD'), 1);
+  await play(); assert.equal(await t.w.balance(h.id, 'LIVE_AD'), 1);
+  assert.equal(await t.e.balance('OBLIG_LIVE_AD'), 100); await t.books();
 });

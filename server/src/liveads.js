@@ -9,9 +9,27 @@ CREATE TABLE IF NOT EXISTS live_ad_optin (member TEXT PRIMARY KEY REFERENCES mem
 CREATE TABLE IF NOT EXISTS live_ad_runs (stream TEXT PRIMARY KEY REFERENCES live_streams(id), campaign TEXT NOT NULL REFERENCES live_ad_campaigns(id), price_cents BIGINT NOT NULL, status TEXT NOT NULL CHECK (status IN ('RESERVED','EARNED','VOID')), created_ms BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS live_ad_earnings (stream TEXT NOT NULL REFERENCES live_streams(id), role TEXT NOT NULL CHECK (role IN ('HOST','GUEST','CHOSEN')), payee TEXT NOT NULL, cents BIGINT NOT NULL CHECK (cents >= 0), PRIMARY KEY (stream, role, payee));
 `;
-async function attachLiveAds(engine, live, { minFollowers = 100, minLikers = 1000 } = {}) {
+async function attachLiveAds(engine, live, { wallet = null, minFollowers = 100, minLikers = 1000 } = {}) {
   const { db, get, all, run, err, clock, audit, authorize } = engine;
   await db.exec(T.replace(/BIGINT/g, 'INTEGER'));
+  await db.exec('CREATE TABLE IF NOT EXISTS live_ad_points (member TEXT PRIMARY KEY REFERENCES members(member), points INTEGER NOT NULL)');
+  await engine.foundation.registerAccount({ code: 'LIVE_AD_FUNDS', label: 'Live ad money (sponsor prepaid)', grp: 'SPONSOR', kind: 'RESTRICTED' });
+  await engine.foundation.registerAccount({ code: 'LIVE_AD_PAYABLE', label: 'Live ad shares owed', grp: 'SPONSOR', kind: 'OBLIGATION' });
+  const book = (ev, from, to, cents, actor) => engine.post(ev, 'CAMPAIGN_BUDGET_FUNDED', [{ account: from, amount: -cents }, { account: to, amount: cents }], { actor, txnType: 'CAMPAIGN_BUDGET_FUNDED' });
+  // Hosts and guests are paid in points (1 point = 1 ETB). Santim below 1 ETB stay owed until they add up to a whole point.
+  async function payPoints(m) {
+    if (!wallet) return;
+    const owed = await num("SELECT COALESCE(SUM(cents),0) n FROM live_ad_earnings WHERE payee=? AND role IN ('HOST','GUEST')", m);
+    const paid = await num('SELECT COALESCE(SUM(points),0) n FROM live_ad_points WHERE member=?', m), add = Math.floor(owed / 100) - paid;
+    if (add <= 0) return;
+    // The wallet source appears only once there is something to pay into it.
+    await engine.foundation.registerAccount({ code: 'OBLIG_LIVE_AD', label: 'Live ad points owed to hosts and guests', grp: 'REWARD_ACCOUNT', kind: 'OBLIGATION' });
+    await wallet.registerCategory({ code: 'LIVE_AD', label: 'Live ad points', transferable: 1, spendable: 1 });
+    const key = 'livead:' + m + ':' + (paid + add);
+    await book(key, 'LIVE_AD_PAYABLE', 'OBLIG_LIVE_AD', add * 100, null);
+    await wallet.credit({ member: m, category: 'LIVE_AD', amount: add, type: 'LIVE_AD_SHARE', ref: key, idemKey: key });
+    await run('INSERT INTO live_ad_points(member,points) VALUES (?,?) ON CONFLICT(member) DO UPDATE SET points=excluded.points', m, paid + add);
+  }
   const need = (c, code, msg) => { if (!c) throw err(code, msg); };
   const num = async (sql, ...a) => Number((await get(sql, ...a)).n);
   const member = a => { need(a && a.role === 'MEMBER', 'FORBIDDEN', 'sign in as a member'); return a.id; };
@@ -44,8 +62,11 @@ async function attachLiveAds(engine, live, { minFollowers = 100, minLikers = 100
     need(price > 0 && budget >= price && budget <= 1e11, 'BAD_REQUEST', 'the budget must cover at least one stream');
     const id = 'AD-' + crypto.randomBytes(6).toString('hex');
     await run('INSERT INTO live_ad_campaigns(id,sponsor,body,price_cents,budget_cents,min_followers,funding_ref,created_by,created_ms) VALUES (?,?,?,?,?,?,?,?,?)', id, sponsor, body, price, budget, minF, ref, actor.id, clock());
+    await book('liveadfund:' + id, 'EXTERNAL', 'LIVE_AD_FUNDS', budget, actor);
     await audit(actor, 'LIVE_AD_CAMPAIGN_CREATED', id, { price, budget }); return overview(actor);
   }
+  // Sponsor money recorded here enters the books outside the payments table; the reconciliation must count it.
+  const prevIn = engine.sinks.extraInflow; engine.sinks.extraInflow = async () => (prevIn ? await prevIn() : 0) + await num('SELECT COALESCE(SUM(budget_cents),0) n FROM live_ad_campaigns');
   // ---- stream hooks ----
   live.internal.hooks.onStart.push(async s => {
     const e = await mine({ role: 'MEMBER', id: s.host });
@@ -70,6 +91,8 @@ async function attachLiveAds(engine, live, { minFollowers = 100, minLikers = 100
     await put('HOST', s.host, host); for (const g of guests) await put('GUEST', g, each);
     await put('CHOSEN', chosen, price - host - each * guests.length);   // half, plus any rounding remainder
     await run("UPDATE live_ad_runs SET status='EARNED' WHERE stream=?", id);
+    await book('liveadshare:' + id, 'LIVE_AD_FUNDS', 'LIVE_AD_PAYABLE', price, null);
+    for (const m of new Set([s.host, ...guests])) await payPoints(m);
   });
   const adFor = async id => { const a = await get("SELECT c.sponsor,c.body FROM live_ad_runs r JOIN live_ad_campaigns c ON c.id=r.campaign WHERE r.stream=? AND r.status='RESERVED'", id); return a ? { sponsor: a.sponsor, text: a.body } : null; };
   async function report(id, actor) {

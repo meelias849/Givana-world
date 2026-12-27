@@ -131,6 +131,33 @@ input,select{width:100%;padding:10px 12px;border-radius:10px;border:1px solid va
 @media(min-width:900px){#hbmenu{float:left;width:190px;flex-direction:column;margin-right:16px}#hbmenu input{flex:none}#hbmenu button{text-align:start}#hbmenu+#hbpanel,#hbpanel~#glroot{margin-left:206px}}
 #hbtabs{display:flex;gap:6px;margin-bottom:6px}#hbtabs button{border:1px solid #fff4;background:#0006;color:#fff;border-radius:999px;padding:4px 12px;font-size:12px}#hbgifts{display:none;color:#fff;font-size:13px}.hbg #hbgifts{display:block}.hbg #glchat,.hbq #glchat [data-q="0"]{display:none}.lsnochat #hbtabs,.lsnochat #hbgifts{display:none}
 .hbm{max-height:45vh;overflow:auto}.hbm p{width:fit-content;max-width:80%;padding:8px 12px;border-radius:14px;border:1px solid var(--line)}.hbm p.me{margin-left:auto;background:#6d3cf5;color:#fff}
+#burger,#avbtn{position:fixed;z-index:60;top:calc(8px + env(safe-area-inset-top,0px));width:44px;height:44px;border-radius:50%;border:0;background:linear-gradient(135deg,#6d3cf5,#d6337a);color:#fff;font-size:20px;cursor:pointer;overflow:hidden;padding:0}
+#avbtn img{width:100%;height:100%;object-fit:cover}#burger{right:10px}#avbtn{right:62px}
+body.drw #side{display:block!important;position:fixed!important;z-index:55;overflow:auto;background:var(--card);box-shadow:0 20px 60px #0008;transition:transform .3s,opacity .3s}
+body.drw #side nav,body.drw #side{flex-direction:column!important;align-items:stretch!important}
+@media(max-width:899px){body.drw #side{left:0!important;top:0!important;bottom:0;width:260px!important;margin:0!important;border-radius:0;transform:translateX(-105%)}body.drw.open #side{transform:none}#burger{right:auto;left:10px}#avbtn{right:10px}}
+@media(min-width:900px){body.drw #side{right:10px!important;left:auto!important;top:60px!important;bottom:auto;width:250px!important;max-height:80vh;border-radius:18px;transform:translateY(-12px);opacity:0;pointer-events:none}body.drw.open #side{transform:none;opacity:1;pointer-events:auto}}
+body.drw #app{margin-top:52px}
+#gatebar{border-radius:16px;padding:14px;background:#ffd23f;color:#221500;font-weight:700;margin-bottom:12px}
+body.paygate #app>*:not(#mpaybox):not(#gatebar){display:none!important}body.paygate #side,body.paygate #burger,body.paygate #avbtn{display:none!important}
+#prof{position:fixed;inset:0;z-index:70;background:#000b;overflow:auto;padding:60px 14px}#prof .card{max-width:420px;margin:auto}#prof input,#prof select{width:100%;margin-bottom:8px}
+body.pub{background:#05030d!important;color:#fff}body.pub #side,body.pub #burger,body.pub #avbtn,body.pub #demo,body.pub #app>*:not(#lp):not(#acctbox):not(#lpf){display:none!important}
+body.pub,body.pub .shell,body.pub .main{display:block!important;max-width:none!important;margin:0!important;padding:0!important}body.pub #app{display:grid!important;grid-template-columns:minmax(0,1fr);gap:0 40px;max-width:1100px!important;width:100%;margin:0 auto!important;padding:60px 18px 30px!important;box-sizing:border-box}
+body.pub #lp{grid-row:1;align-self:center}body.pub #acctbox{grid-row:2}body.pub #lpf{grid-row:3;grid-column:1/-1;min-width:0}#lpnav{position:absolute;top:18px;left:0;right:0}
+@media(min-width:900px){body.pub #app{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}body.pub #acctbox{grid-row:1;grid-column:2;align-self:center}}
+body.pub #acctbox .mu,body.pub #acctbox label,body.pub #acctbox h3{color:#e9d9ff!important}body.pub label[for=acurl],body.pub #acurl{display:none!important}
+body.pub #acctbox button:not(.pri){color:#fff!important;background:#ffffff14!important;border-color:#fff6!important}
+#globe{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}body:not(.pub) #globe{display:none}
+#lpnav{display:flex;gap:18px;justify-content:center;flex-wrap:wrap}#lpnav a{color:#fff;text-decoration:none;font-weight:700}
+#lp h1{font-size:clamp(34px,8vw,62px);line-height:1.15;margin:40px 0 10px;background:linear-gradient(90deg,#fff,#ffc466,#ff6fae,#fff);background-size:300%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:fxflow 9s linear infinite}
+body.pub #acctbox>*{background:#ffffff12!important;backdrop-filter:blur(14px);border:1px solid #fff4!important;color:#fff;max-width:420px;margin:20px auto;transform:perspective(900px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));transition:transform .2s}
+.lpg{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:30px 0;perspective:1000px}.lpg section{border-top:3px solid #ffc466;background:#ffffff0d;border-radius:14px;padding:14px;transition:transform .3s}.lpg section:hover{transform:rotateY(8deg) translateZ(30px)}.lpg h3{color:#ffc466;margin:0 0 8px}
+.spon{overflow:hidden;margin:18px 0}.spon div{display:flex;width:max-content;animation:spon 22s linear infinite}.spon a{margin-right:18px}@keyframes spon{to{transform:translateX(-50%)}}
+#tybox select,#tybox input{width:100%;margin-bottom:8px}
+body:not(.paygate):not([data-f]) #app:has(>#sd)>#ptsbox,body:not(.paygate):not([data-f]) #app:has(>#sd)>#mpaybox{display:none}
+body[data-f]:not(.paygate) #app>*:not(#fback):not(#ptsbox):not(#mpaybox){display:none!important}
+body[data-f=send] #mpaybox,body[data-f=buy] #mpaybox,body[data-f=pay] #ptsbox{display:none!important}
+.fhide{display:none!important}
 </style>
 <style id="fx">
 body{background:radial-gradient(60vw 60vw at 0 0,rgba(124,92,255,.22),transparent 60%),radial-gradient(55vw 55vw at 100% 30%,rgba(255,79,123,.17),transparent 60%),radial-gradient(60vw 60vw at 30% 100%,rgba(14,190,180,.18),transparent 60%),var(--bg);background-attachment:fixed}
@@ -2206,6 +2233,72 @@ async function tkSponsorPanel(){
 {const _a6=admin;admin=function(){_a6();tkAdminPanel()}}
 {const _s6=sponsors;sponsors=function(){if(!S.session&&srvRole("SPONSOR")){$("app").innerHTML=`<div class="card"><h2>${esc(t("tk.a.sp_title"))}</h2></div>`}else _s6();tkSponsorPanel();acctPanel()}}
 /* ===== end Task Center ===== */
+/* The member pays only into the account Givana has set for that kind of payment. */
+let payAcc=null,payAccTk="";
+setInterval(async()=>{const box=$("mpaybox");if(!box||!FIN.token)return;if(payAccTk!==FIN.token){payAccTk=FIN.token;try{payAcc=await bnApi("/payment-accounts")}catch(e){payAcc=null}}
+ if(!payAcc||$("payto"))return;const k=($("mpkind")||{}).value||"REGISTRATION",a=payAcc[k],am=S.lang==="am";
+ box.insertAdjacentHTML("afterbegin",`<div class="card" id="payto" data-k="${esc(k)}"><h3>🏦 ${am?"ገንዘቡን ወደዚህ አካውንት ብቻ ያስገቡ":"Pay into this account only"}</h3>${a?`<p>${esc(a.bank)} · ${esc(a.branch)}</p><p style="font-size:24px"><b>${esc(a.number)}</b></p><p>Givana</p>`:`<p>${am?"ለዚህ ክፍያ አካውንት ገና አልተወሰነም።":"No account is set for this payment yet."}</p>`}</div>`)},800);
+document.addEventListener("change",e=>{if(e.target.id==="mpkind"){const x=$("payto");if(x)x.remove()}});
+/* One button, one screen: the home page shows only the dashboard until a button opens its own form. */
+function focusOn(k){document.body.dataset.f=k;if(!$("fback")){$("app").insertAdjacentHTML("afterbegin",`<button type="button" class="btn" id="fback">← ${S.lang==="am"?"ተመለስ":"Back"}</button>`);$("fback").onclick=focusOff}scrollTo(0,0)}
+/* The wallet is one card: keep only the section (heading to next heading) that holds the form asked for. */
+function fSections(){const want={send:"#ptssend",buy:"#ptsquote"}[document.body.dataset.f],card=document.querySelector("#ptsbox>.card");if(!card)return;const groups=[[]];
+ for(const c of card.children){if(c.tagName==="H3")groups.push([]);groups[groups.length-1].push(c)}
+ for(const g of groups){const on=!want||g.some(c=>c.matches(want)||c.querySelector(want));g.forEach(c=>c.classList.toggle("fhide",!on))}}
+new MutationObserver(fSections).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:["data-f"]});
+function focusOff(){delete document.body.dataset.f;const b=$("fback");if(b)b.remove()}
+setInterval(()=>{if(tab!=="home"&&document.body.dataset.f)focusOff()},500);
+function srcOpen(){const w=SD.d.w||{sources:[]},o=document.createElement("div");o.id="prof";o.innerHTML=`<div class="card"><h3>◈ ${S.lang==="am"?"የነጥብ ምንጮች":"Point sources"}</h3>${(w.sources||[]).map(x=>`<p>${esc(x.label||x.name||x.source||x.type)}: <b>${esc(x.points??x.balance??0)}</b></p>`).join("")}<p>${S.lang==="am"?"ጠቅላላ":"Total"}: <b>${esc(w.total??0)}</b></p><button type="button" class="btn">OK</button></div>`;o.querySelector("button").onclick=()=>o.remove();document.body.appendChild(o)}
+/* Givana accounts (Super Admin): five groups, their bank accounts, transfers waiting for a second approval. */
+const TY_N={STANDARD:"1. Standard",REWARD_ACCOUNT:"2. Reward",EDIR_BADGE:"3. Edir & Badge",RESTRICTED:"4. የእርዳታ ገንዘብ",SPONSOR:"5. ስፖንሰር / ማስታወቂያ"};
+const tyB=c=>(Number(c)/100).toLocaleString(undefined,{minimumFractionDigits:2})+" ብር";
+async function tyPaint(d){if((AC.session||{}).role!=="SUPER_ADMIN"||tab!=="admin")return;try{d=d||await bnApi("/admin/treasury")}catch(e){return}let el=$("tybox");if(!el){el=document.createElement("div");el.id="tybox";$("app").prepend(el)}
+ const all=d.groups.flatMap(g=>g.accounts.map(a=>({...a,g:g.group}))),nm=id=>{const a=all.find(x=>x.id===id);return a?a.bank+" ••••"+a.last4:"ውጭ ክፍያ"},opt=all.map(a=>`<option value="${a.id}">${esc(TY_N[a.g]+" · "+a.bank+" ••••"+a.last4)}</option>`).join("");
+ el.innerHTML=`<h2>🏦 Givana አካውንት</h2><div class="lpg">${d.groups.map(g=>{const bank=g.accounts.reduce((s,a)=>s+a.bankMinor,0);return `<div class="card"><h3>${TY_N[g.group]}</h3><p>የሲስተም ባላንስ: <b>${tyB(g.systemMinor)}</b></p><p>የባንክ ባላንስ: <b>${tyB(bank)}</b></p><p class="mu">ልዩነት: ${tyB(g.systemMinor-bank)}</p>${g.accounts.map(a=>`<p>${esc(a.bank)} · ${esc(a.branch)} · ••••${esc(a.last4)}<br><b>${tyB(a.bankMinor)}</b></p>`).join("")||"<p>የባንክ አካውንት ገና አልተመዘገበም</p>"}</div>`}).join("")}</div>
+ <div class="card"><h3>አጋር ባንኮች</h3><p>${d.banks.map(esc).join(" · ")||"ገና አልተመዘገበም"}</p><input id="ty_pbank" placeholder="የባንክ ስም"><button type="button" class="btn" id="tybank">ጨምር</button></div>
+ <div class="card"><h3>አዲስ የባንክ አካውንት</h3><select id="ty_group">${Object.entries(TY_N).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select><select id="ty_bank">${d.banks.map(b=>`<option>${esc(b)}</option>`).join("")}</select>${[["branch","ቅርንጫፍ"],["number","የአካውንት ቁጥር"],["opening","መነሻ ባላንስ (ብር)"]].map(([k,l])=>`<input id="ty_${k}" placeholder="${l}">`).join("")}<button type="button" class="btn pri" id="tyadd">መዝግብ</button></div>
+ <div class="card"><h3>ዝውውር / ወጪ</h3><select id="ty_from">${opt}</select><select id="ty_to">${opt}<option value="">ውጭ ክፍያ</option></select><input id="ty_amt" placeholder="መጠን (ብር)"><input id="ty_ref" placeholder="የባንክ ግብይት ቁጥር"><button type="button" class="btn pri" id="tymv">አቅርብ</button>${d.moves.slice(0,20).map(m=>`<p>${esc(nm(m.from))} → ${esc(nm(m.to))}: <b>${tyB(m.amountMinor)}</b> · ${esc(m.status)}${m.status==="PENDING"?` <button type="button" class="btn" data-ty="${m.id}" data-ok="1">አጽድቅ</button> <button type="button" class="btn" data-ty="${m.id}">ውድቅ</button>`:""}</p>`).join("")}</div>`;
+ const send=async(u,b)=>{try{tyPaint(await bnApi(u,{method:"POST",body:b}))}catch(e){toast(String(e.message||e))}},v=k=>$("ty_"+k).value;
+ $("tybank").onclick=()=>send("/admin/treasury/banks",{name:v("pbank")});$("tyadd").onclick=()=>send("/admin/treasury/accounts",{group:v("group"),bank:v("bank"),branch:v("branch"),number:v("number"),opening:v("opening")});$("tymv").onclick=()=>send("/admin/treasury/moves",{from:v("from"),to:v("to"),amount:v("amt"),bankRef:v("ref")});
+ el.querySelectorAll("[data-ty]").forEach(b=>b.onclick=()=>send("/admin/treasury/moves/"+b.dataset.ty,{approve:!!b.dataset.ok}))}
+setInterval(()=>{if(tab==="admin"&&FIN.token&&!$("tybox"))tyPaint();if(tab!=="admin"&&$("tybox"))$("tybox").remove()},1500);
+/* Countries, profile, new-member payment page, drawer menu, public front page and Platinum sponsors. */
+const CCS="ET KE DJ ER SD SS SO UG TZ RW EG ZA NG GH AE SA QA KW IL TR GB DE FR IT NL SE NO CH US CA AU CN IN JP KR".split(" ");
+const ccName=c=>{try{return new Intl.DisplayNames([S.lang||"en"],{type:"region"}).of(c)}catch(e){return c}};
+function ccOpts(v){return `<option value="">—</option>`+CCS.map(c=>`<option value="${c}"${c===v?" selected":""}>${esc(ccName(c))}</option>`).join("")}
+/* Platinum sponsors: add {name,url} entries here. Names are drawn as SVG logos. */
+const PLATINUM=[];
+function sponHtml(){const L=PLATINUM.length?PLATINUM:Array.from({length:4},()=>({name:"Platinum Sponsor",url:""}));const one=L.concat(L).map(x=>`<a${/^https:\/\//.test(x.url)?` href="${esc(x.url)}" target="_blank" rel="noopener"`:""}><svg width="190" height="54" role="img" aria-label="${esc(x.name)}"><rect x="1" y="1" width="188" height="52" rx="14" fill="#1b1730" stroke="#d9e2f2"/><text x="95" y="33" text-anchor="middle" fill="#e8eefc" font-size="15" font-weight="700">◆ ${esc(x.name)}</text></svg></a>`).join("");return `<div class="spon"><div>${one}${one}</div></div>`}
+const GT={d:null,tk:""};
+async function gtLoad(){try{GT.d=await bnApi("/me/gate");gtApply()}catch(e){}}
+function gtApply(){const d=GT.d,av=$("avbtn");if(!d)return;if(av)av.innerHTML=d.photo?`<img alt="Profile" src="${esc(d.photo)}">`:"👤";
+ const gate=d.mustPay&&(d.canSkip||d.locked);if(d.needCountry===undefined&&!d.country&&!$("prof")&&!GT.asked){GT.asked=1;profOpen()}
+ if(gate){if(tab!=="home"){tab="home";render()}document.body.classList.add("paygate")}else document.body.classList.remove("paygate");
+ let b=$("gatebar");if(!d.mustPay||tab!=="home"){if(b)b.remove();return}
+ if(!b){b=document.createElement("div");b.id="gatebar";$("app").prepend(b)}
+ b.innerHTML=gate?`<h2>የምዝገባና የአባልነት ክፍያ</h2><p>ምዝገባ 100 ብር ${d.registration?"✓":""} · ወርሃዊ አባልነት 100 ብር ${d.monthly?"✓":""}. ሁለቱንም ለየብቻ ከፍለው ደረሰኙን ከታች ያስገቡ።</p>${d.canSkip?`<button type="button" class="btn" id="gtskip">ለአንድ ጊዜ እለፍ (24 ሰዓት)</button>`:""} <button type="button" class="btn" id="gtout">Sign out</button>`:`⏳ ክፍያውን እስከ ${esc(new Date(d.skipEndsMs).toLocaleString())} ይክፈሉ። <button type="button" class="btn" id="gtpay">አሁን ክፈል</button>`;
+ if($("gtskip"))$("gtskip").onclick=async()=>{GT.d=await bnApi("/me/gate/skip",{method:"POST",body:{}});gtApply()};
+ if($("gtout"))$("gtout").onclick=()=>{const x=$("aclogout");if(x)x.click()};
+ if($("gtpay"))$("gtpay").onclick=()=>{const x=$("mpaybox");if(x)x.scrollIntoView({behavior:"smooth"})}}
+function profOpen(){const d=GT.d||{};if($("prof"))return;const o=document.createElement("div");o.id="prof";
+ o.innerHTML=`<div class="card"><h3>👤 ፕሮፋይል / Profile</h3><p><input type="file" id="pfile" accept="image/*"></p><input id="pname" placeholder="ሙሉ ስም" value="${esc(d.fullName||"")}"><input id="pphone" placeholder="ስልክ" value="${esc(d.phone||"")}"><input id="pcity" placeholder="ከተማ" value="${esc(d.city||"")}"><select id="pcc"${d.country?" disabled":""}>${ccOpts(d.country)}</select>${d.country&&d.country!=="ET"?`<p>Payments in currencies other than ETB only. That payment channel is not open yet.</p>`:""}<button type="button" class="btn pri" id="psave">አስቀምጥ</button> <button type="button" class="btn" id="pclose">ዝጋ</button></div>`;document.body.appendChild(o);
+ let photo;$("pfile").onchange=()=>{const f=$("pfile").files[0];if(!f)return;const i=new Image();i.onload=()=>{const c=document.createElement("canvas"),m=Math.min(i.width,i.height);c.width=c.height=160;c.getContext("2d").drawImage(i,(i.width-m)/2,(i.height-m)/2,m,m,0,0,160,160);photo=c.toDataURL("image/jpeg",.8);URL.revokeObjectURL(i.src)};i.src=URL.createObjectURL(f)};
+ $("pclose").onclick=()=>o.remove();$("psave").onclick=async()=>{try{GT.d=await bnApi("/me/profile",{method:"POST",body:{fullName:$("pname").value,phone:$("pphone").value,city:$("pcity").value,country:$("pcc").value,photo}});o.remove();gtApply()}catch(e){toast(String(e.message||e))}}}
+function lpMake(){const a=$("app");if(!a||$("lp"))return;a.insertAdjacentHTML("afterbegin",`<div id="lp"><nav id="lpnav">${[["help","Help Me"],["live","Live"],["about","ስለ እኛ"],["blog","Blog"],["addr","አድራሻ"]].map(([k,l])=>`<a href="#" data-lp="${k}">${l}</a>`).join("")}</nav><h1>ወደ Givana<br>እንኳን ደህና መጡ</h1><p>የተረጋገጠ በጎ ተጽዕኖ መረብ። ይስጡ፣ ይሳተፉ፣ ነጥብ ያግኙ፣ እርስ በርስ ይደጋገፉ።</p></div>`);
+ a.insertAdjacentHTML("beforeend",`<div id="lpf"><div class="lpg">${[["help","Help Me","የተረጋገጡ የድጋፍ ጥያቄዎች። ለመደገፍ ይግቡ።"],["live","Givana Live","ቀጥታ ስርጭቶች። ለማየትና ስጦታ ለመላክ ይግቡ።"],["about","ስለ እኛ","Givana መዋጮ የሚመዘገብበት፣ ነጥብ የሚገለጽበትና ድጋፍ የት እንደደረሰ የሚታይበት ማኅበረሰብ ነው። እድር፣ የክብር ባጅና ተግባራትን ያካትታል።"],["blog","Blog እና ሚዲያ","ዜናዎች፣ እንቅስቃሴዎች፣ ፎቶዎችና ቪዲዮዎች።"]].map(([k,h,t])=>`<section id="lp-${k}"><h3>${h}</h3><p>${t}</p></section>`).join("")}</div><h3 id="lp-addr" style="text-align:center;color:#ffc466">“በመደጋገፍ እንደግ”</h3><p style="text-align:center">አድራሻ፦ [ከተማ፣ ሰፈር] · ስልክ፦ [ስልክ] · ኢሜይል፦ [ኢሜይል]<br>Facebook · Telegram · YouTube · TikTok</p>${sponHtml()}</div>`)}
+document.addEventListener("click",e=>{const l=e.target.closest&&e.target.closest("[data-lp]");if(l){e.preventDefault();const x=$("lp-"+l.dataset.lp);if(x)x.scrollIntoView({behavior:"smooth"});return}
+ if(e.target.closest&&e.target.closest("#burger"))document.body.classList.toggle("open");else if(!(e.target.closest&&e.target.closest("#side"))||e.target.closest("#side button,#side a"))document.body.classList.remove("open")});
+addEventListener("pointermove",e=>{const c=document.querySelector("body.pub #acctbox>*");if(c){c.style.setProperty("--ry",(e.clientX/innerWidth-.5)*7+"deg");c.style.setProperty("--rx",(.5-e.clientY/innerHeight)*7+"deg")}});
+addEventListener("DOMContentLoaded",()=>{document.body.insertAdjacentHTML("beforeend",`<canvas id="globe" aria-hidden="true"></canvas><button type="button" id="burger" aria-label="Menu">☰</button><button type="button" id="avbtn" aria-label="Profile">👤</button>`);$("avbtn").onclick=profOpen;
+ /* rotating 3D globe: points on a sphere, joined to near neighbours */
+ const c=$("globe"),x=c.getContext("2d"),P=Array.from({length:120},(_, i)=>{const y=1-2*(i+.5)/120,r=Math.sqrt(1-y*y),a=i*2.39996;return[Math.cos(a)*r,y,Math.sin(a)*r]}),still=matchMedia("(prefers-reduced-motion: reduce)").matches;let t=0;
+ (function draw(){if(document.body.classList.contains("pub")){const w=c.width=innerWidth,h=c.height=innerHeight,R=Math.min(w,h)*.42,cx=w>899?w*.3:w/2,cy=h*.38,q=P.map(([a,y,z])=>{const X=a*Math.cos(t)-z*Math.sin(t),Z=a*Math.sin(t)+z*Math.cos(t),k=2.6/(2.6-Z);return[cx+X*R*k,cy+y*R*k,Z]});
+  x.lineWidth=.7;for(let i=0;i<q.length;i++)for(const d of[8,13,21]){const b=q[i+d];if(b){x.strokeStyle=`rgba(255,180,90,${.12+(q[i][2]+1)*.14})`;x.beginPath();x.moveTo(q[i][0],q[i][1]);x.lineTo(b[0],b[1]);x.stroke()}}
+  for(const[a,b,z]of q){x.fillStyle=`rgba(255,255,255,${.3+(z+1)*.35})`;x.beginPath();x.arc(a,b,1.2+(z+1)*1.3,0,7);x.fill()}if(!still)t+=.003}requestAnimationFrame(draw)})();
+ setInterval(()=>{const vis=tab==="home"&&pubSrv()&&!FIN.token,b=document.body;b.classList.toggle("pub",vis);b.classList.toggle("drw",!vis);
+  if(vis){lpMake();GT.d=null;GT.tk="";GT.asked=0;b.classList.remove("paygate","open")}else{["lp","lpf"].forEach(i=>{const e=$(i);if(e&&!$("sd"))e.remove()});const av=$("avbtn");av.style.display=FIN.token&&srvRole("MEMBER")?"":"none";
+   if(FIN.token&&srvRole("MEMBER")){if(GT.tk!==FIN.token){GT.tk=FIN.token;gtLoad()}else gtApply()}else b.classList.remove("paygate");
+   const sd=$("sd");if(sd&&!sd.querySelector(".spon"))sd.insertAdjacentHTML("beforeend",sponHtml())}},600)});
 /* Live: tap-tap likes, follow, share, countdown to a scheduled stream. */
 const LS={id:"",d:null,taps:0};
 function lsPaint(){const el=$("lsbar");if(!el||!LS.d)return;const d=LS.d,am=S.lang==="am";
@@ -2328,7 +2421,7 @@ const s19Backup=(pw,p1,p2)=>s19Do(async()=>{
  AC.bk="Saved "+name+" ("+Math.ceil(buf.byteLength/1024)+" KB, "+(r.headers.get("x-backup-rows")||"?")+" rows). SHA-256: "+sha+". Keep this file and your passphrase in two different safe places outside AletCloud.";AC.msg="";AC.ok=true});
 const s19SetupStart=pw=>s19Do(async()=>{const r=await s19Post("/auth/mfa/setup",{password:pw});AC.setup={secret:r.secret,uri:r.otpauthUri};AC.msg="";AC.ok=true});
 const s19SetupEnable=code=>s19Do(async()=>{const r=await s19Post("/auth/mfa/enable",{code:String(code||"").trim()});AC.recovery=r.recoveryCodes;AC.setup=null;AC.msg="";AC.ok=true});
-const s19Register=(url,email,password,again,referralCode)=>s19Do(async()=>{s19Url(url);s19Same(password,again);AC.email=String(email||"").trim();await s19Post("/auth/register",{email:AC.email,password,referralCode:String(referralCode||"").trim()||undefined});s19Said("If this email address can be registered, a verification code has been sent to it. Enter the code below.","verify")});
+const s19Register=(url,email,password,again,referralCode)=>s19Do(async()=>{if($("accountry")&&!$("accountry").value)throw new Error("Choose your country / ሀገርዎን ይምረጡ");s19Url(url);s19Same(password,again);AC.email=String(email||"").trim();await s19Post("/auth/register",{email:AC.email,password,referralCode:String(referralCode||"").trim()||undefined,country:($("accountry")||{}).value});s19Said("If this email address can be registered, a verification code has been sent to it. Enter the code below.","verify")});
 const s19Verify=(url,token)=>s19Do(async()=>{s19Url(url);await s19Post("/auth/verify-email",{token:String(token||"").trim()});s19Said("Your email address is verified. You can sign in now.","signin")});
 const s19Forgot=(url,email)=>s19Do(async()=>{s19Url(url);AC.email=String(email||"").trim();await s19Post("/auth/forgot-password",{email:AC.email});s19Said("If an account exists for this email address, a reset code has been sent to it. Enter the code and a new password below.","reset")});
 const s19Reset=(url,token,password,again)=>s19Do(async()=>{s19Url(url);s19Same(password,again);await s19Post("/auth/reset-password",{token:String(token||"").trim(),newPassword:password});s19Said("Your password is changed and every other device was signed out. Sign in with the new password.","signin")});
@@ -2349,7 +2442,7 @@ function s19Html(){
  if(AC.session)return `<div class="card"><h2>Server account</h2><p>Signed in as <b>${esc(AC.session.role)}</b>. Your session is kept in this page's memory only and ends when you close or reload it.</p><p><button class="btn" id="aclogout" type="button"${dis}>Sign out</button></p>${msg}</div>`+(AC.session.role==="SUPER_ADMIN"?`<div class="card" id="acbackup"><h2>Database backup</h2><p>Downloads the whole database as <b>one encrypted file</b>. It can be opened only with the passphrase you type here; the server does not keep it. Keep the file and the passphrase in <b>two different safe places outside AletCloud</b>. If the passphrase is lost the file cannot be opened. Take a new backup before any big change.</p><div class="grid">${pw("acbkpw","Your password (to confirm it is you)","current-password")}${pw("acbkp1","Backup passphrase (at least 14 characters)","new-password")}${pw("acbkp2","Type the passphrase again","new-password")}</div><p><button class="btn pri" id="acbkgo" type="button"${dis}>Download backup</button></p>${AC.bk?`<p role="status" id="acbkmsg"><b>${esc(AC.bk)}</b></p>`:""}</div>`:"");
  const form={
   signin:`<h3>Sign in</h3><div class="grid">${u}${em}${pw("acpw","Password","current-password")}</div><p><button class="btn pri" id="acgo" type="button"${dis}>Sign in</button></p><p>${link("register","Create an account")} ${link("forgot","Forgot password")} ${link("verify","I have a verification code")}</p>`,
-  register:`<h3>Create an account</h3><div class="grid">${u}${em}${pw("acpw","Password (at least 10 characters, not only digits)","new-password")}${pw("acpw2","Repeat the password","new-password")}<div><label for="acref">Referral code (optional)</label><input id="acref" autocomplete="off" value="${esc(AC.ref||"")}"></div></div><p><button class="btn pri" id="acgo" type="button"${dis}>Create account</button></p><p>${link("signin","I already have an account")}</p>`,
+  register:`<h3>Create an account</h3><div class="grid">${u}${em}${pw("acpw","Password (at least 10 characters, not only digits)","new-password")}${pw("acpw2","Repeat the password","new-password")}<div><label for="acref">Referral code (optional)</label><input id="acref" autocomplete="off" value="${esc(AC.ref||"")}"><label for="accountry">ሀገር / Country *</label><select id="accountry">${typeof ccOpts==="function"?ccOpts(""):""}</select></div></div><p><button class="btn pri" id="acgo" type="button"${dis}>Create account</button></p><p>${link("signin","I already have an account")}</p>`,
   verify:`<h3>Verify your email address</h3><div class="grid">${u}${tok("Verification code from the email")}</div><p><button class="btn pri" id="acgo" type="button"${dis}>Verify</button></p><p>${link("signin","Back to sign in")}</p>`,
   forgot:`<h3>Reset your password</h3><div class="grid">${u}${em}</div><p><button class="btn pri" id="acgo" type="button"${dis}>Send a reset code</button></p><p>${link("reset","I have a reset code")} ${link("signin","Back to sign in")}</p>`,
   mfa:`<h3>Two-step sign-in</h3><div class="grid">${tok("Code from your authenticator app (or a recovery code)")}</div><p><button class="btn pri" id="acgo" type="button"${dis}>Continue</button></p><p>${link("signin","Back to sign in")}</p>`,
@@ -2784,7 +2877,8 @@ async function sdLoad(){const tk=FIN.token,p={no:"/me/member-id",w:"/me/wallet",
 function sdPaint(anim){const el=$("sd");if(!el)return;const d=SD.d,L=SD_T[S.lang]||SD_T.en,n=d.c?d.c.counter:null,total=d.w?d.w.total:null;
  const link=d.r&&d.r.code?location.origin+"/?ref="+encodeURIComponent(d.r.code):"";
  const marks=[["#e8eaf6",12],["#ff5d73",36],["#ffd23f",96],["#2ee6a6",180],["#ffae1f",300]];
- const go=[["tasks","✔",L[9],"#7c5cff"],["live","◉",L[10],"#ff4f7b"],["badges","★",L[11],"#f59f00"],["edir","❖",L[12],"#0ea5a4"],["send","➤",L[13],"#2f7cf6"],["buy","＋",L[14],"#22a55a"]];
+ const am2=S.lang==="am";
+ const go=[["tasks","✔",L[9],"#7c5cff"],["live","◉",L[10],"#ff4f7b"],["badges","★",L[11],"#f59f00"],["edir","❖",L[12],"#0ea5a4"],["send","➤",L[13],"#2f7cf6"],["buy","＋",L[14],"#22a55a"],["pay","💳",am2?"ክፍያ":"Pay","#8b5cf6"],["src","◈",am2?"የነጥብ ምንጮች":"Point sources","#475569"]];
  const am=S.lang==="am",cur=d.cur,pv=d.prev;
  const res=[pv&&pv.status==="REVEALED"&&pv.level?`<p class="sdlv">${esc(pv.level)}</p><p>${am?"ያለፈው ወር ደረጃዎ":"Your level last month"} · <b>${esc(pv.points)}</b> ${am?"ነጥብ":"points"}</p>`:"",cur&&cur.status==="PENDING_REVEAL"?`<p class="sdlv sdq">?</p><p>${am?"የዚህ ወር ደረጃዎ የሚገለጠው":"This month’s level is revealed on"} <b>${esc(cur.revealsOn)}</b></p>`:""].join("");
  el.classList.toggle("sdin",!!anim);
@@ -2811,7 +2905,7 @@ function sdPaint(anim){const el=$("sd");if(!el)return;const d=SD.d,L=SD_T[S.lang
  </div></div>
  ${d.err?`<p class="err" role="alert">${L[19]} <button type="button" class="btn" id="sdr">${L[20]}</button></p>`:""}`;
  tick();
- el.querySelectorAll("[data-sd]").forEach(b=>b.onclick=()=>{const k=b.dataset.sd;if(k==="badges"||k==="edir"){bn.view=k;tab="benefits";return render()}if(k==="tasks"||k==="live"){tab=k==="live"?"glive":k;return render()}const x=$(k==="send"?"ptssend":"ptsquote")||$("ptsamt");if(x)(x.closest(".card")||x).scrollIntoView({behavior:"smooth"})});
+ el.querySelectorAll("[data-sd]").forEach(b=>b.onclick=()=>{const k=b.dataset.sd;if(k==="badges"||k==="edir"){bn.view=k;tab="benefits";return render()}if(k==="tasks"||k==="live"){tab=k==="live"?"glive":k;return render()}if(k==="src")return srcOpen();if(k==="send"||k==="buy"||k==="pay")return focusOn(k);const x=$(k==="send"?"ptssend":"ptsquote")||$("ptsamt");if(x)(x.closest(".card")||x).scrollIntoView({behavior:"smooth"})});
  const c=$("sdc");if(c)c.onclick=async()=>{try{await navigator.clipboard.writeText(link);c.textContent=L[6]}catch(e){$("sdl").select()}};
  const r=$("sdr");if(r)r.onclick=sdLoad;
  if(anim&&total>0&&!matchMedia("(prefers-reduced-motion: reduce)").matches){const o=$("sdn"),t0=performance.now(),f=t=>{const q=Math.min(1,(t-t0)/900);o.textContent=Math.round(total*q);if(q<1)requestAnimationFrame(f)};requestAnimationFrame(f)}}
