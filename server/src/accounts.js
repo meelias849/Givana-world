@@ -358,6 +358,21 @@ function attachAccounts(engine, benefits, opts = {}) {
       await audit(actor, 'STAFF_CREATED', String(id), { role }); return { userId: id, role };
     });
   }
+  async function listStaff(actor) {
+    engine.authorize(actor, 'SUPER_ADMIN');
+    return { items: await all("SELECT email, role FROM users WHERE member IS NULL AND role<>'SUPER_ADMIN' ORDER BY email"), roles: [...STAFF_ROLES] };
+  }
+  // Staff accounts only: a member account and the Super Admin can never be changed here. The person is signed out so the new role applies at once.
+  async function setStaffRole({ email, role }, actor) {
+    engine.authorize(actor, 'SUPER_ADMIN');
+    if (!STAFF_ROLES.has(role)) throw err('BAD_ROLE', 'role not allowed');
+    return await tx(async () => {
+      const u = await get("SELECT id, role FROM users WHERE email=? AND member IS NULL AND role<>'SUPER_ADMIN'", String(email || '').trim().toLowerCase());
+      if (!u) throw err('NOT_FOUND', 'no such staff account');
+      await run('UPDATE users SET role=? WHERE id=?', role, u.id); await run('UPDATE sessions SET revoked_ms=? WHERE user_id=? AND revoked_ms IS NULL', clock(), u.id);
+      await audit(actor, 'STAFF_ROLE_CHANGED', String(u.id), { from: u.role, to: role }); return { email, role };
+    });
+  }
   async function bootstrapSuperAdmin({ email, password }) {
     const e = cleanEmail(email); checkPolicy(password); const pw = await hashPassword(password);
     return await tx(async () => {
@@ -366,7 +381,7 @@ function attachAccounts(engine, benefits, opts = {}) {
       await audit(SYS, 'SUPER_ADMIN_BOOTSTRAPPED', String(id)); return { userId: id };
     });
   }
-  return { register, verifyEmail, login, loginMfa, logout, sessionActor, forgotPassword, resetPassword, confirmPassword, createStaff, bootstrapSuperAdmin,
+  return { register, verifyEmail, login, loginMfa, logout, sessionActor, forgotPassword, resetPassword, confirmPassword, createStaff, listStaff, setStaffRole, bootstrapSuperAdmin,
     mfaStatus, mfaSetup, mfaEnable, mfaNewRecoveryCodes, resetMfa, operatorResetMfa,
     assignMemberNo, memberNoOf, myMemberNo, lookupMemberNo, backfillMemberNos, LIMITS };
 }

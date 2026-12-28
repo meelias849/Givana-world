@@ -4,7 +4,7 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ storeInfo: SI, treasury: TY, gate: GT, engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, live: LV, liveGames: LG, giftBox: GB, tasks: TK, taskPlay: TP, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ content: CT, storeInfo: SI, treasury: TY, gate: GT, engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, live: LV, liveGames: LG, giftBox: GB, tasks: TK, taskPlay: TP, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', ...(env === 'production' ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' } : {}), 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   // Behind a load balancer every request arrives from the proxy's address, so the per-IP limits would hit everyone at once. With GIVANA_TRUST_PROXY=1 the
@@ -228,7 +228,12 @@ function buildServer({ storeInfo: SI, treasury: TY, gate: GT, engine, benefits: 
       if (UW && p === '/me/wallet' && req.method === 'GET') return send(res, 200, await UW.myWallet(actor, { source: q.get('source'), limit: q.get('limit') }));
       if (W && p === '/me/wallet' && req.method === 'GET') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); return send(res, 200, { balances: await W.balances(actor.id) }); }
       if (MP) {   // ---- manual payments (bank transfer / mobile money until a digital provider exists): member reports, an Admin checks, a different Super Admin approves ----
-        if (SI && p === '/store/info' && req.method === 'GET') return send(res, 200, await SI.list(actor));
+        if (CT && p === '/content' && req.method === 'GET') return send(res, 200, await CT.list(q.get('kind')));
+      if (CT && p === '/admin/content' && req.method === 'POST') return send(res, 200, await CT.add(body, actor));
+      if (CT && p === '/admin/content/remove' && req.method === 'POST') return send(res, 200, await CT.remove(body, actor));
+      if (p === '/admin/staff' && req.method === 'GET') return send(res, 200, await ACC.listStaff(actor));
+      if (p === '/admin/staff/role' && req.method === 'POST') return send(res, 200, await ACC.setStaffRole(body, actor));
+      if (SI && p === '/store/info' && req.method === 'GET') return send(res, 200, await SI.list(actor));
         if (SI && p === '/admin/store/info' && req.method === 'POST') return send(res, 200, await SI.set(body, actor));
         if (TY && p === '/payment-accounts' && req.method === 'GET') return send(res, 200, await TY.payTo(actor));
         if (TY && p === '/admin/treasury/banks' && req.method === 'POST') return send(res, 200, await TY.addBank(body, actor));

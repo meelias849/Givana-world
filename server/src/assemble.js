@@ -31,6 +31,7 @@ const { attachSocial } = require('./social');
 const { attachGate } = require('./gate');
 const { attachTreasury } = require('./treasury');
 const { attachStoreInfo } = require('./storeinfo');
+const { attachContent } = require('./content');
 const { attachGiftBox } = require('./giftbox');
 
 // The one place that builds the whole application from its modules.
@@ -155,7 +156,8 @@ async function assemble(o) {
     live.photoOf = gate.photo;
     const treasury = await attachTreasury(engine);
     const storeInfo = await attachStoreInfo(engine);
-    const server = buildServer({ storeInfo, gate, treasury,
+    const content = await attachContent(engine);
+    const server = buildServer({ storeInfo, content, gate, treasury,
         engine,
         benefits,
         giving,
