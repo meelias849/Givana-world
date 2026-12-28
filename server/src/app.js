@@ -27,6 +27,8 @@ function buildServer({ content: CT, storeInfo: SI, treasury: TY, gate: GT, engin
       let m;
       if (p === '/health') return send(res, 200, { ok: true, env });   // liveness: the process is up
       if (p === '/ready') { try { await engine.get('SELECT 1 AS ok'); return send(res, 200, { ok: true }); } catch { return send(res, 503, { ok: false }); } }   // readiness: the database answers (no detail is ever returned)
+      if (CT && p === '/blog' && req.method === 'GET') return send(res, 200, await CT.blog(actor));
+      if (CT && p === '/content' && req.method === 'GET') return send(res, 200, await CT.list(q.get('kind')));
       if (p === '/public/policy' && req.method === 'GET') return send(res, 200, await B.publicPolicy());   // non-sensitive: amounts, thresholds, limits
       if (LV && req.method === 'POST' && p === '/webhooks/livekit') {   // signed by LiveKit; the SDK checks the signature on the RAW body; this route can only end a stream
         let r; try { r = await LV.webhook(raw, req.headers.authorization); } catch (e) { if (e && e.code === 'LIVE_NOT_CONFIGURED') return send(res, 503, { error: 'LIVE_NOT_CONFIGURED' }); return send(res, 401, { error: 'BAD_WEBHOOK_AUTH' }); }
@@ -228,7 +230,7 @@ function buildServer({ content: CT, storeInfo: SI, treasury: TY, gate: GT, engin
       if (UW && p === '/me/wallet' && req.method === 'GET') return send(res, 200, await UW.myWallet(actor, { source: q.get('source'), limit: q.get('limit') }));
       if (W && p === '/me/wallet' && req.method === 'GET') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); return send(res, 200, { balances: await W.balances(actor.id) }); }
       if (MP) {   // ---- manual payments (bank transfer / mobile money until a digital provider exists): member reports, an Admin checks, a different Super Admin approves ----
-        if (CT && p === '/content' && req.method === 'GET') return send(res, 200, await CT.list(q.get('kind')));
+        if (CT && p === '/admin/blog' && req.method === 'POST') return send(res, 200, await CT.saveBlog(body, actor));
       if (CT && p === '/admin/content' && req.method === 'POST') return send(res, 200, await CT.add(body, actor));
       if (CT && p === '/admin/content/remove' && req.method === 'POST') return send(res, 200, await CT.remove(body, actor));
       if (p === '/admin/staff' && req.method === 'GET') return send(res, 200, await ACC.listStaff(actor));

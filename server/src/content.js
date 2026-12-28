@@ -16,6 +16,21 @@ async function attachContent(engine) {
     await audit(actor, 'CONTENT_ADDED', id, { kind }); return { id };
   }
   async function remove(d, actor) { authorize(actor, 'ADMIN'); const id = String((d && d.id) || ''); await run('DELETE FROM site_content WHERE id=?', id); await audit(actor, 'CONTENT_REMOVED', id); return { id }; }
-  return { list, add, remove };
+  // The whole blog (posts, categories, pictures) as one document, in the shape the page's blog editor already uses.
+  const load = async () => { const r = (await all("SELECT body FROM site_content WHERE id='blogdoc'"))[0]; return r ? JSON.parse(r.body) : { posts: [], cats: [], media: [], featuredId: null }; };
+  async function blog(actor) {
+    const d = await load();
+    if (actor && (actor.role === 'ADMIN' || actor.role === 'SUPER_ADMIN')) return d;
+    const posts = d.posts.filter(p => p.status === 'PUBLISHED' || (p.status === 'SCHEDULED' && p.publishAt <= Date.now())), ids = new Set(posts.map(p => p.id));   // drafts stay private
+    return { ...d, posts, media: d.media.filter(m => ids.has(m.ownerId)) };
+  }
+  async function saveBlog(d, actor) {
+    authorize(actor, 'ADMIN');
+    if (!d || !Array.isArray(d.posts) || !Array.isArray(d.cats) || !Array.isArray(d.media)) throw err('BAD_REQUEST', 'not a blog document');
+    const body = JSON.stringify({ posts: d.posts, cats: d.cats, media: d.media, featuredId: d.featuredId || null });
+    await run("INSERT INTO site_content(id,kind,title,body,image,created_ms) VALUES ('blogdoc','BLOGDOC','-',?,'',?) ON CONFLICT(id) DO UPDATE SET body=excluded.body", body, Date.now());
+    await audit(actor, 'BLOG_SAVED', 'blog', { posts: d.posts.length }); return { status: 'SAVED' };
+  }
+  return { list, add, remove, blog, saveBlog };
 }
 module.exports = { attachContent };
