@@ -2287,11 +2287,15 @@ async function mkAdmin(){if(!srvStaff()||tab!=="admin"||$("mkadm"))return;const 
  el.querySelectorAll("[data-mkr]").forEach(b=>b.onclick=async()=>{try{await bnApi("/admin/giving/recipients/"+b.dataset.mkr,{method:"POST",body:{}});el.remove()}catch(e){mkErr(e)}})}
 setInterval(()=>{if(FIN.token)mkAdmin();else{const p=$("mk");if(p)p.remove()}},1500);
 /* The member menu: every entry of the demo menu, each leading to real data; what is not connected yet says so. */
-const MM=[["home","▦","Dashboard","ዳሽቦርድ"],["tx","◔","Transactions","ዝውውሮች"],["prof","☺","My Profile","ፕሮፋይሌ"],["camp","✦","Campaigns","ዘመቻዎች"],["src","★","Rewards","ሽልማቶች"],["tasks","✔","Task Center","ተግባራት"],["store","▣","Stores","መደብሮች"],["glive","◉","Live","ላይቭ"],["net","◈","My Network","ኔትወርኬ"],["help","♡","Help Me","እርዱኝ"],["blog","✎","Blog","ብሎግ"],["benefits","❖","Member Benefits","የአባላት ጥቅሞች"],["give","♡","Donate now","አሁን ለግስ"],["theme","◐","Theme","ገጽታ"],["out","↩","Sign out","ውጣ"]];
+const MM=[["home","▦","Dashboard","ዳሽቦርድ"],["camp","✦","Campaigns","ዘመቻዎች"],["src","★","Rewards","ሽልማቶች"],["tasks","✔","Task Center","ተግባራት"],["store","▣","Stores","መደብሮች"],["glive","◉","Live","ላይቭ"],["help","♡","Help Me","እርዱኝ"],["blog","✎","Blog","ብሎግ"],["benefits","❖","Member Benefits","የአባላት ጥቅሞች"],["give","♡","Donate now","አሁን ለግስ"],["set","⚙","Settings","ማስተካከያ"]];
+const MMS=[["prof","☺","My Profile","ፕሮፋይሌ"],["tx","◔","Transactions","ግብይቶች"],["net","◈","My Network","ኔትወርኬ"],["lang","🌐","Language","ቋንቋ"],["theme","◐","Theme","ገጽታ"],["out","↩","Sign out","ውጣ"]];
 const mmA=()=>S.lang==="am";
 function mmHome(then){tab="home";render();if(then)setTimeout(then,400)}
 function mmModal(title,html){const o=document.createElement("div");o.id="prof";o.innerHTML=`<div class="card"><h3>${esc(title)}</h3>${html}<button type="button" class="btn">OK</button></div>`;document.body.appendChild(o);o.querySelector(".card>button:last-child").onclick=()=>o.remove();return o}
-async function mmGo(k){const am=mmA();document.body.classList.remove("open");
+async function mmGo(k){const am=mmA();
+ if(k==="lang"){const o=mmModal(am?"ቋንቋ":"Language",[["am","አማርኛ"],["en","English"],["fr","Français"],["es","Español"],["ar","العربية"]].map(([c,n])=>`<button type="button" class="btn" data-lg="${c}">${n}</button> `).join(""));o.onclick=e=>{const c=e.target.dataset.lg;if(c){S.lang=c;save();o.remove();render()}};return}
+ if(k==="tx"){document.body.classList.remove("open");const get=async u=>{try{return await bnApi(u)}catch(e){return null}},[w,p]=await Promise.all([get("/me/wallet?limit=100"),get("/me/manual-payments")]),row=(d,a,b)=>`<p>${esc(new Date(d).toLocaleDateString())} · ${esc(a)} · <b>${esc(b)}</b></p>`,pay=(p&&(p.items||p))||[];
+  return mmModal(am?"ግብይቶች":"Transactions",!w||!p?`<p>${am?"ሁሉንም መጫን አልተቻለም። እንደገና ይሞክሩ።":"Could not load everything. Try again."}</p>`:`<h4>${am?"ነጥቦች":"Points"}</h4>${(w.recent||[]).map(x=>row(x.ts,x.typeLabel+" · "+x.sourceLabel,x.points)).join("")||"<p>—</p>"}<h4>${am?"ክፍያዎች":"Payments"}</h4>${(Array.isArray(pay)?pay:[]).map(x=>row(x.createdMs||x.created_ms,String(x.kind||"")+" · "+String(x.status||""),(x.amountMinor!=null?x.amountMinor/100:x.amount??x.amountEtb??"")+" ETB")).join("")||"<p>—</p>"}`)}document.body.classList.remove("open");
  if(k==="store"||k==="help"||k==="camp")return mkOpen(k);if(k==="home"){if(window.focusOff)focusOff();return mmHome()}if(k==="prof")return profOpen();if(k==="src")return srcOpen();
  if(k==="tasks"||k==="glive"||k==="blog"){tab=k;return render()}if(k==="benefits"){bn.view="overview";tab="benefits";return render()}
  if(k==="give")return mmHome(()=>focusOn("pay"));if(k==="out")return mmHome(()=>{const x=$("aclogout");if(x)x.click()});
@@ -2301,7 +2305,7 @@ async function mmGo(k){const am=mmA();document.body.classList.remove("open");
  mmModal(am?"በቅርቡ":"Coming soon",`<p>${am?"ይህ ክፍል ገና ከሰርቨሩ ጋር አልተገናኘም።":"This section is not connected to the server yet."}</p>`)}
 setInterval(()=>{const on=!!FIN.token&&srvRole("MEMBER"),b=document.body;b.classList.toggle("mm",on);if(!on)return;let el=$("mmenu");const sig=S.lang;
  if(!el){el=document.createElement("nav");el.id="mmenu";b.appendChild(el);el.onclick=e=>{const x=e.target.closest("[data-mm]");if(x)mmGo(x.dataset.mm)}}
- if(el.dataset.l!==sig){el.dataset.l=sig;el.innerHTML=MM.map(([k,i,e,a,soon])=>`<button type="button" data-mm="${k}">${i}&nbsp; ${mmA()?a:e}${soon?` <small>· ${mmA()?"በቅርቡ":"soon"}</small>`:""}</button>`).join("")}},600);
+ if(el.dataset.l!==sig){el.dataset.l=sig;const bt=([k,i,e,a])=>`<button type="button" data-mm="${k}">${i}&nbsp; ${mmA()?a:e}</button>`;el.innerHTML=MM.map(m=>m[0]==="set"?`<details class="mmset"><summary>${m[1]}&nbsp; ${mmA()?m[3]:m[2]}</summary>${MMS.map(bt).join("")}</details>`:bt(m)).join("")}},600);
 /* The member pays only into the account Givana has set for that kind of payment. */
 let payAcc=null,payAccTk="";
 setInterval(async()=>{const box=$("mpaybox");if(!box||!FIN.token)return;if(payAccTk!==FIN.token){payAccTk=FIN.token;try{payAcc=await bnApi("/payment-accounts")}catch(e){payAcc=null}}
@@ -3376,5 +3380,31 @@ bnBadges=function(){base();const grid=document.querySelector(".hmgrid");if(!grid
    x.querySelectorAll("[data-hd]").forEach(b=>b.onclick=async()=>{const k=b.dataset.hd,reason=$("hbr").value,decide=k==="ok"||k==="no";try{await bnApi("/honor/applications/"+id+(decide?"/decide":"/stage"),{method:"POST",body:decide?{approve:k==="ok",reason}:{stage:k,reason}});await list();await open(id)}catch(e){toast(e.message)}})}catch(e){toast(e.message)}};
   $("hbfl").onchange=$("hbfs").onchange=list;list()}
 };})();
+
+/* Blog and member benefits from the server; staff role management; 3D motion. */
+const CTK={blog:"BLOG",health:"HEALTH",edu:"EDU",biz:"BIZ",jobs:"JOBS"},ctLive=()=>!!FIN.token||PUBLIC_HOST;
+async function ctPage(key,title,back){const kind=CTK[key],app=$("app"),am=S.lang==="am";app.innerHTML=`<div class="ct">${back?'<button class="btn" id="ctb">←</button>':""}<h2>${esc(title)}</h2><div id="ctl">…</div></div>`;const box=$("ctl");if(back)$("ctb").onclick=()=>{bn.view="overview";render()};
+ try{const r=await bnApi("/content?kind="+kind);box.innerHTML=r.items.map(x=>`<article class="card">${x.image?`<img src="${esc(x.image)}" alt="" style="max-width:100%">`:""}<h3>${esc(x.title)}</h3><p style="white-space:pre-wrap">${esc(x.body)}</p><small>${esc(new Date(Number(x.created_ms)).toLocaleDateString())}</small></article>`).join("")||`<p>${am?"ገና የታተመ ነገር የለም።":"Nothing published yet."}</p>`}catch(e){box.textContent=String(e.message||e)}}
+const ctBlog=blogPage,ctBen=benefitsPage;
+blogPage=function(){return ctLive()?ctPage("blog","Blog"):ctBlog()};
+benefitsPage=function(){const v=bn.view;return ctLive()&&CTK[v]?ctPage(v,{health:"Health",edu:"Education",biz:"Discounts",jobs:"Jobs"}[v],true):ctBen()};
+async function ctAdmin(){if(tab!=="admin"||!srvStaff()||$("ctadm"))return;const el=document.createElement("div");el.id="ctadm";el.className="card";$("app").appendChild(el);
+ const v=i=>$(i).value,post=async(u,b)=>{try{await bnApi(u,{method:"POST",body:b});toast("✓");el.remove()}catch(e){toast(String(e.message||e))}};
+ let st=null,items=[];if(srvRole("SUPER_ADMIN"))try{st=await bnApi("/admin/staff")}catch(e){}
+ try{for(const k of Object.values(CTK))items.push(...(await bnApi("/content?kind="+k)).items)}catch(e){}
+ const opts=(a,s)=>a.map(x=>`<option ${x===s?"selected":""}>${x}</option>`).join("");
+ el.innerHTML=(st?`<h3>Roles</h3>${st.items.map(u=>`<p>${esc(u.email)} <select data-ro="${esc(u.email)}">${opts(st.roles,u.role)}</select></p>`).join("")||"<p>No staff yet.</p>"}<input id="stE" type="email" placeholder="Email"><input id="stP" type="password" placeholder="Temporary password" autocomplete="new-password"><select id="stR">${opts(st.roles)}</select><button class="btn pri" id="stGo">Add staff</button>`:"")+`<h3>Blog &amp; benefits</h3><select id="ctK">${opts(Object.values(CTK))}</select><input id="ctT" placeholder="Title"><textarea id="ctX" placeholder="Text"></textarea><input id="ctI" placeholder="Picture link (https://, optional)"><button class="btn pri" id="ctGo">Publish</button>${items.map(x=>`<p>${esc(x.kind)} · ${esc(x.title)} <button class="btn" data-del="${esc(x.id)}">✕</button></p>`).join("")}`;
+ $("ctGo").onclick=()=>post("/admin/content",{kind:v("ctK"),title:v("ctT"),body:v("ctX"),image:v("ctI")});
+ if(st){$("stGo").onclick=()=>post("/admin/staff",{email:v("stE"),password:v("stP"),role:v("stR")});el.querySelectorAll("[data-ro]").forEach(s=>s.onchange=()=>post("/admin/staff/role",{email:s.dataset.ro,role:s.value}))}
+ el.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{if(!b.dataset.sure){b.dataset.sure=1;b.textContent="✕?";return}post("/admin/content/remove",{id:b.dataset.del})})}
+setInterval(()=>{if(FIN.token)ctAdmin()},1500);
+(()=>{const st=document.createElement("style");st.textContent=`#mmenu{overflow-y:auto}.mmset summary{cursor:pointer;padding:10px}.mmset button{padding-left:28px}#prof .card{max-height:85vh;overflow:auto}
+@media (prefers-reduced-motion:no-preference){
+body::before{content:"";position:fixed;inset:-30%;z-index:-1;pointer-events:none;background:radial-gradient(circle at 25% 30%,#6d3cf533,transparent 40%),radial-gradient(circle at 75% 70%,#0ea5a433,transparent 40%);animation:gvA 18s ease-in-out infinite alternate}
+@keyframes gvA{to{transform:translate3d(6%,-5%,0) rotate(12deg)}}
+#app .card,#app article,#mk article,#prof .card{animation:gvIn .7s cubic-bezier(.2,.8,.2,1) backwards;transition:translate .3s,box-shadow .3s,transform .2s}
+@keyframes gvIn{from{opacity:0;translate:0 40px;rotate:x -14deg;scale:.96}}
+#app .card:hover,#app article:hover,#mk article:hover{translate:0 -6px;box-shadow:0 22px 40px #0004}}`;document.head.appendChild(st);
+ if(!matchMedia("(prefers-reduced-motion: reduce)").matches&&matchMedia("(hover:hover)").matches){let last=null;document.addEventListener("pointermove",e=>{const c=e.target.closest&&e.target.closest("#app article,#app .card,#mk article");if(last&&last!==c)last.style.transform="";last=c;if(!c||c.querySelector("input,select,textarea")||c.offsetHeight>420)return;const r=c.getBoundingClientRect();c.style.transform=`perspective(800px) rotateX(${(.5-(e.clientY-r.top)/r.height)*8}deg) rotateY(${((e.clientX-r.left)/r.width-.5)*8}deg)`})}})();
 </script>
 </body></html>
