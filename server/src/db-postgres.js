@@ -21,6 +21,15 @@ const fs = require('node:fs'), path = require('node:path');
 const LOCK_KEY = 7430021;            // arbitrary constant: the one advisory lock that serialises write transactions
 const RETRYABLE = new Set(['40001', '40P01']);   // serialization_failure, deadlock_detected
 
+// "No free connection" errors: 53300 covers both "too many clients" and "remaining connection slots are reserved". They happen while CONNECTING, before any
+// statement is sent, so trying again cannot run anything twice. A short wait is usually enough (another query or an old instance releases its connection).
+async function whenSlotFree(connect, waits = [100, 300, 800, 1500]) {
+  for (let i = 0; ; i++) {
+    try { return await connect(); }
+    catch (e) { if (!e || e.code !== '53300' || i >= waits.length) throw e; await new Promise(r => setTimeout(r, waits[i])); }
+  }
+}
+
 class BindError extends TypeError {}
 function checkParam(v, i) {
   if (v === null) return v;
@@ -74,15 +83,15 @@ async function openPostgres({ pool, connectionString, schema, serialize = true, 
     let pg; try { pg = require('pg'); } catch (e) { throw new Error("The 'pg' package is not installed. Run: npm install pg   (PostgreSQL is only used when DATABASE_URL is set)"); }
     const num = v => { const n = Number(v); if (!Number.isFinite(n) || (Number.isInteger(n) && !Number.isSafeInteger(n))) throw new Error('database integer is outside the safe range: ' + v); return n; };
     const types = { getTypeParser: (oid, fmt) => (oid === 20 || oid === 1700) ? num : pg.types.getTypeParser(oid, fmt) };
-    pool = new pg.Pool({ connectionString, types, max: +process.env.GIVANA_PG_POOL || 10, statement_timeout: 30000, idle_in_transaction_session_timeout: 60000, application_name: 'givana-finance' });
+    pool = new pg.Pool({ connectionString, types, max: +process.env.GIVANA_PG_POOL || 5, connectionTimeoutMillis: 10000, statement_timeout: 30000, idle_in_transaction_session_timeout: 60000, application_name: 'givana-finance' });
     pool.on('error', e => console.error('postgres pool error', e && e.message));
     if (schema) { if (!/^[a-z_][a-z0-9_]*$/.test(schema)) throw new Error('invalid schema name'); pool.on('connect', c => c.query(`SET search_path TO ${schema}`)); }   // tests give every database its own schema
   }
   const als = new AsyncLocalStorage();
-  const exe = (store, text, params) => (store ? store.client : pool).query(text, params);
+  const exe = (store, text, params) => store ? store.client.query(text, params) : whenSlotFree(() => pool.query(text, params));
 
   // tables with an identity "id" column (so INSERT can return it)
-  const idRows = (await pool.query("SELECT table_name FROM information_schema.columns WHERE table_schema = current_schema() AND column_name = 'id' AND is_identity = 'YES'")).rows;
+  const idRows = (await whenSlotFree(() => pool.query("SELECT table_name FROM information_schema.columns WHERE table_schema = current_schema() AND column_name = 'id' AND is_identity = 'YES'"))).rows;
   let idTables = new Set(idRows.map(r => String(r.table_name).toLowerCase()));
 
   async function query(sql, params) {
@@ -101,7 +110,7 @@ async function openPostgres({ pool, connectionString, schema, serialize = true, 
   async function tx(fn) {
     if (als.getStore()) return fn();                 // nested: join the outer transaction
     for (let attempt = 1; ; attempt++) {
-      const client = await pool.connect(); let broken = false;
+      const client = await whenSlotFree(() => pool.connect()); let broken = false;
       try {
         await client.query('BEGIN');
         if (serialize) await client.query('SELECT pg_advisory_xact_lock($1)', [LOCK_KEY]);
@@ -133,4 +142,4 @@ async function openPostgres({ pool, connectionString, schema, serialize = true, 
   const tableCount = await assertSchema();
   return { dialect: 'postgres', db: { dialect: 'postgres', exec }, get, all, run, tx, exec, pool, tableCount, close: async () => { if (pool.end) await pool.end(); }, _translate: sql => translate(sql, idTables), _skipped: skipped };
 }
-module.exports = { openPostgres, translate, checkParam, isDdl };
+module.exports = { openPostgres, translate, checkParam, isDdl, whenSlotFree };

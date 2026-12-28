@@ -25,7 +25,8 @@ async function main() {
   const tick = () => engine.autoReveal().then(r => { if (r.revealed.length) console.log('auto-reveal', r.revealed.join(',')); }).catch(e => console.error('auto-reveal failed', e && e.message));
   tick(); setInterval(tick, 60 * 60 * 1000).unref();
   // Givana Live: Gift Boxes are opened, closed and paid by THIS timer (never by a phone or a browser); a stream nobody has touched for 15 minutes is ended. Both are safe to repeat.
-  const liveTick = () => giftBox.tick().then(() => live.tick()).catch(e => console.error('live tick failed', e && e.message));
+  let ticking = false;   // never two ticks at once: a slow database would otherwise pile them up, each asking for a connection
+  const liveTick = () => { if (ticking) return; ticking = true; giftBox.tick().then(() => live.tick()).catch(e => console.error('live tick failed', e && e.message)).finally(() => { ticking = false; }); };
   setInterval(liveTick, 5000).unref();
 }
 main().catch(e => { console.error(e); process.exit(1); });

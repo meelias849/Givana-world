@@ -125,3 +125,12 @@ test('PG-mfa. start-up checks the tables of EVERY migration file, so an unapplie
   const ok = await openPostgres({ pool: fakePool({ tables: [...fs.readdirSync(path.join(__dirname, '..', 'db', 'postgres')).filter(f => /\.sql$/.test(f)).flatMap(f => [...fs.readFileSync(path.join(__dirname, '..', 'db', 'postgres', f), 'utf8').matchAll(/^CREATE TABLE (\w+)/gm)].map(m => m[1]))] }) });
   assert.ok(ok.tableCount >= 81); assert.ok(all.length);
 });
+
+test('a full database (53300) is retried, then given up; other errors are not retried', async () => {
+  const { whenSlotFree } = require('../src/db-postgres');
+  const busy = () => Object.assign(new Error('remaining connection slots are reserved'), { code: '53300' });
+  let n = 0;
+  assert.equal(await whenSlotFree(async () => { if (++n < 3) throw busy(); return 'ok'; }, [1, 1, 1]), 'ok'); assert.equal(n, 3);
+  n = 0; await assert.rejects(whenSlotFree(async () => { n++; throw busy(); }, [1, 1]), { code: '53300' }); assert.equal(n, 3);
+  n = 0; await assert.rejects(whenSlotFree(async () => { n++; throw Object.assign(new Error('x'), { code: '23514' }); }, [1]), { code: '23514' }); assert.equal(n, 1);
+});

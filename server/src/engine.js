@@ -246,6 +246,10 @@ async function createEngine({ path = ':memory:', clock = Date.now, env = 'sandbo
   // ---------- products & redemption ----------
   async function upsertProduct(p, actor) {
     authorize(actor, 'ADMIN');
+    const text = v => typeof v === 'string' && v.trim() !== '';
+    if (!text(p.id) || !text(p.name)) throw err('BAD_REQUEST', 'product ID and name are required');
+    if (!Number.isSafeInteger(p.pricePoints) || p.pricePoints <= 0) throw err('BAD_REQUEST', 'price must be a whole number of points, 1 or more');
+    if (!Number.isSafeInteger(p.stock) || p.stock < 0) throw err('BAD_REQUEST', 'stock must be a whole number, 0 or more');
     await run('INSERT INTO products(id,name,price_points,stock,fulfiller) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, price_points=excluded.price_points, stock=excluded.stock, fulfiller=excluded.fulfiller',
       p.id, p.name, p.pricePoints, p.stock, p.fulfiller || 'GIVANA');
     await audit(actor, 'PRODUCT_UPSERT', p.id, p);

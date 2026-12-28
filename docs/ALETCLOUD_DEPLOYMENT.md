@@ -30,7 +30,7 @@ Order of work: **staging first, with synthetic data only.** Production comes lat
 | `GIVANA_MFA_KEY` | optional | key that encrypts the two-step sign-in secrets; when not set, `GIVANA_DATA_KEY` is used. Two-step sign-in is **always enforced in production** for Admin and Super Admin; see `docs/TWO_STEP_SIGN_IN.md` (deploy order, lost phone). |
 | `GIVANA_PUBLIC_URL`, `GIVANA_CORS_ORIGIN` | yes | the public web address and the web page's origin |
 | `GIVANA_WEBHOOK_SECRET_<PROVIDER>` | per provider | webhook signing secret (only when a real provider is connected) |
-| `GIVANA_PG_POOL` | optional | maximum connections (default 10; keep it below the plan's connection limit divided by the number of instances) |
+| `GIVANA_PG_POOL` | optional | maximum connections (default 5; keep it below the plan's connection limit divided by the number of instances) |
 | `GIVANA_PG_ALLOW_NO_TLS` | no | `1` only if the database is on a private network encrypted end to end; write the reason in the deployment record |
 | `GIVANA_STORAGE_DIR` | see section 5 | evidence file directory |
 

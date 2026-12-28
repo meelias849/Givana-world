@@ -419,6 +419,7 @@ function buildServer({ storeInfo: SI, treasury: TY, gate: GT, engine, benefits: 
       // Only errors the application raised on purpose (or the transport codes mapped above) reach the client; anything else (database, runtime) is logged here and answered with a bare 500.
       // A missing or wrongly typed field that reaches the database layer is the caller's mistake, not a server fault: answer 400 without describing the query.
       if (e instanceof TypeError && /cannot be bound to (SQLite|SQL) parameter/.test(e.message)) return send(res, 400, { error: 'BAD_REQUEST', message: 'a required field is missing or has the wrong type' });
+      if (e && e.code === '53300') { console.error('DB_BUSY', req.method, req.url && req.url.split('?')[0], e.message); return send(res, 503, { error: 'DB_BUSY', message: 'the server is busy, please try again in a moment' }, { 'retry-after': '5' }); }
       const known = e.isAppError || (e.code && STATUS[e.code] !== undefined);
       if (!known) console.error('INTERNAL', req.method, req.url && req.url.split('?')[0], e && e.stack || e);
       const status = known ? (STATUS[e.code] || 400) : 500;
