@@ -1,0 +1,1769 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>EcoBloom: Guardians of the Wild (20 Levels &amp; Birr Rewards)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --forest-deep: #1b4332;
+      --forest-mid: #2d6a4f;
+      --gold-coin: #ffb703;
+      --gold-dark: #fb8500;
+      --danger-red: #e63946;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: 'Nunito', sans-serif;
+      background: radial-gradient(circle at top, #d8f3dc 0%, #b7e4c7 100%);
+      color: #1b4332;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow-x: hidden;
+    }
+
+    h1, h2, h3, .font-display {
+      font-family: 'Fredoka', sans-serif;
+    }
+
+    #game-wrapper {
+      width: 100%;
+      max-width: 580px;
+      background: #f8faf7;
+      border-radius: 26px;
+      box-shadow: 0 24px 50px rgba(27, 67, 50, 0.22), 0 0 0 4px rgba(255, 255, 255, 0.85);
+      overflow: hidden;
+      position: relative;
+      margin: 10px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Dramatic Header */
+    .game-header {
+      background: linear-gradient(135deg, #1b4332 0%, #2d6a4f 60%, #40916c 100%);
+      color: #ffffff;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 3px solid rgba(255, 255, 255, 0.15);
+    }
+
+    /* Interactive Canvas Container */
+    #canvas-container {
+      position: relative;
+      width: 100%;
+      height: 430px;
+      background: #1b4332;
+      overflow: hidden;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Tactile Buttons */
+    .btn-nature {
+      background: linear-gradient(180deg, #52b788 0%, #2d6a4f 100%);
+      color: white;
+      font-family: 'Fredoka', sans-serif;
+      font-weight: 600;
+      letter-spacing: 0.4px;
+      border: none;
+      border-radius: 16px;
+      padding: 11px 22px;
+      box-shadow: 0 5px 0 #1b4332, 0 8px 18px rgba(27, 67, 50, 0.28);
+      transition: transform 0.1s ease, box-shadow 0.1s ease, filter 0.15s ease;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .btn-nature:hover {
+      filter: brightness(1.07);
+      transform: translateY(-1px);
+    }
+
+    .btn-nature:active {
+      transform: translateY(4px);
+      box-shadow: 0 1px 0 #1b4332;
+    }
+
+    .btn-gold {
+      background: linear-gradient(180deg, #ffd166 0%, #f77f00 100%);
+      color: #1b263b;
+      font-family: 'Fredoka', sans-serif;
+      font-weight: 700;
+      border: none;
+      border-radius: 16px;
+      padding: 11px 20px;
+      box-shadow: 0 5px 0 #b85d00, 0 8px 18px rgba(247, 127, 0, 0.3);
+      transition: transform 0.1s ease, box-shadow 0.1s ease;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .btn-gold:active {
+      transform: translateY(4px);
+      box-shadow: 0 1px 0 #b85d00;
+    }
+
+    /* Overlay Panels */
+    .overlay-panel {
+      position: absolute;
+      inset: 0;
+      background: rgba(248, 250, 247, 0.94);
+      backdrop-filter: blur(8px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      text-align: center;
+      z-index: 25;
+      overflow-y: auto;
+    }
+
+    .hidden-panel {
+      display: none !important;
+    }
+
+    .progress-fill {
+      transition: width 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+
+    @keyframes floatSlow {
+      0%, 100% { transform: translateY(0px) scale(1); }
+      50% { transform: translateY(-6px) scale(1.04); }
+    }
+    .animate-float {
+      animation: floatSlow 2.8s ease-in-out infinite;
+    }
+
+    @keyframes coinShimmer {
+      0% { box-shadow: 0 0 0 0 rgba(255, 183, 3, 0.55); }
+      70% { box-shadow: 0 0 0 12px rgba(255, 183, 3, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(255, 183, 3, 0); }
+    }
+    .birr-card {
+      animation: coinShimmer 2.2s infinite;
+      background: linear-gradient(135deg, #fffdf5 0%, #fff3cc 100%);
+      border: 2.5px dashed #f77f00;
+    }
+
+    /* Level Grid Pills */
+    .lvl-pill {
+      aspect-ratio: 1;
+      border-radius: 12px;
+      font-family: 'Fredoka', sans-serif;
+      font-weight: 700;
+      font-size: 0.85rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.12s ease;
+    }
+    .lvl-pill.unlocked {
+      background: linear-gradient(180deg, #52b788 0%, #2d6a4f 100%);
+      color: white;
+      box-shadow: 0 3px 0 #1b4332;
+      cursor: pointer;
+    }
+    .lvl-pill.unlocked:hover {
+      transform: scale(1.06);
+    }
+    .lvl-pill.current {
+      background: linear-gradient(180deg, #ffd166 0%, #f77f00 100%);
+      color: #1b263b;
+      box-shadow: 0 3px 0 #b85d00;
+      cursor: pointer;
+    }
+    .lvl-pill.locked {
+      background: #e2e8f0;
+      color: #94a3b8;
+      cursor: not-allowed;
+    }
+
+    /* Custom Toast */
+    #toast-msg {
+      position: absolute;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: #1b4332;
+      color: #fff;
+      padding: 8px 18px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 800;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.25s ease;
+      z-index: 60;
+      white-space: nowrap;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+    }
+    #toast-msg.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+
+  <div id="game-wrapper">
+
+    <!-- Top Brand & Birr Coin Wallet Bar -->
+    <header class="game-header">
+      <div class="flex items-center gap-2">
+        <span class="text-2xl" aria-hidden="true">🦁</span>
+        <div>
+          <h1 id="ui-brand-title" class="text-base sm:text-lg font-bold leading-tight tracking-wide">EcoBloom Wild</h1>
+          <p class="text-[11px] text-emerald-100 opacity-90">20 Levels • Protect Wildlife &amp; Earn Birr</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <!-- Live Eco-Coin & Birr Balance Button -->
+        <button id="btn-open-wallet" title="Convert Eco-Coins to Birr"
+          class="bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/50 text-amber-200 px-2.5 py-1 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition">
+          <span>🪙 <span id="ui-total-coins">0</span></span>
+          <span class="text-white/40">|</span>
+          <span class="text-amber-300"><span id="ui-total-birr">0.0</span> ብር</span>
+        </button>
+
+        <!-- Level Map Selector -->
+        <button id="btn-open-levels" title="Select Level (1-20)"
+          class="bg-white/15 hover:bg-white/25 text-white px-2 py-1.5 rounded-xl text-xs font-bold transition">
+          🗺️
+        </button>
+
+        <!-- Sound Toggle -->
+        <button id="btn-sound" title="Toggle Sound"
+          class="bg-white/15 hover:bg-white/25 text-white p-1.5 rounded-xl transition" aria-label="Toggle Sound">
+          <span id="sound-icon">🔊</span>
+        </button>
+
+        <!-- Business Settings -->
+        <button id="btn-config" title="Business Website Settings"
+          class="bg-white/15 hover:bg-white/25 text-white p-1.5 rounded-xl transition" aria-label="Business Settings">
+          ⚙️
+        </button>
+      </div>
+    </header>
+
+    <!-- HUD: Scaling Points, Level Info, Wildlife Health & Timer -->
+    <div class="bg-white px-4 py-2 border-b border-emerald-900/10 flex flex-col gap-1.5">
+      <div class="flex items-center justify-between text-xs font-extrabold">
+        <div class="flex items-center gap-1.5">
+          <span class="px-2 py-0.5 rounded-md bg-emerald-900 text-white" id="ui-level-badge">LVL 1/20</span>
+          <span id="ui-level-name" class="text-emerald-950 truncate max-w-[140px] sm:max-w-[200px]">Awakening Valley</span>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <!-- Wildlife Lives / Safety -->
+          <span class="flex items-center gap-0.5 text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200" title="Wildlife Safety">
+            🦌 <span id="ui-lives">3</span>
+          </span>
+          <!-- Timer -->
+          <span class="flex items-center gap-1 text-sky-800 bg-sky-100 px-2 py-0.5 rounded-md" title="Time Left">
+            ⏱️ <span id="ui-timer">35s</span>
+          </span>
+        </div>
+      </div>
+
+      <!-- Scaling Level Points Progress Bar -->
+      <div class="w-full bg-stone-200 h-4 rounded-full overflow-hidden p-0.5 shadow-inner relative">
+        <div id="ui-points-bar" class="progress-fill h-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-500 to-amber-400" style="width: 0%;"></div>
+        <div class="absolute inset-0 flex items-center justify-center text-[10px] font-black text-stone-800 drop-shadow-sm">
+          <span id="ui-points-text">0 / 100 PTS</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Interactive Game Canvas Container -->
+    <div id="canvas-container">
+      <canvas id="gameCanvas"></canvas>
+
+      <!-- START SCREEN OVERLAY -->
+      <div id="screen-start" class="overlay-panel">
+        <div class="text-4xl sm:text-5xl mb-2 animate-float">🦁🌳🛡️🪙</div>
+        <h2 class="text-2xl sm:text-3xl font-bold text-emerald-950 mb-1">Protect Nature &amp; Wildlife!</h2>
+        <p class="text-xs sm:text-sm text-stone-600 max-w-sm mb-3 leading-relaxed">
+          Move your <strong>Guardian Shield</strong> to catch <strong>Water 💧</strong>, <strong>Sun ☀️</strong> &amp; <strong>Seeds 🌱</strong>. Tap/block <strong>Poacher Nets 🕸️</strong>, <strong>Traps 🪤</strong> &amp; <strong>Fire 🔥</strong> before they harm endangered animals!
+        </p>
+
+        <div class="bg-amber-50 border border-amber-300 rounded-2xl p-3 mb-4 max-w-xs w-full shadow-sm">
+          <p class="text-xs font-black text-amber-800 uppercase tracking-wider mb-0.5">🪙 Earn Coins → Convert to Birr (ብር)</p>
+          <p class="text-xs text-amber-950/85">
+            Conquer all <strong>20 Dramatic Levels</strong>, rescue wildlife for bonus coins, and redeem your balance as <strong>Ethiopian Birr</strong> on <strong id="start-brand-name">Our Website</strong>!
+          </p>
+        </div>
+
+        <div class="flex gap-2.5">
+          <button id="btn-start-game" class="btn-nature text-base px-7 py-3">
+            <span>🌿 Play Level <span id="start-btn-lvl">1</span></span>
+          </button>
+          <button id="btn-start-map" class="btn-gold text-sm px-4 py-3">
+            🗺️ 20 Levels
+          </button>
+        </div>
+      </div>
+
+      <!-- 20-LEVEL SELECTOR MAP OVERLAY -->
+      <div id="screen-levels" class="overlay-panel hidden-panel">
+        <div class="w-full max-w-sm flex flex-col h-full justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <h2 class="text-lg font-bold text-emerald-950">🗺️ 20 Conservation Chapters</h2>
+              <button id="btn-close-levels" class="text-stone-500 hover:text-stone-800 font-bold text-lg px-2">✕</button>
+            </div>
+            <p class="text-[11px] text-stone-500 mb-3 text-left">
+              Higher levels require more points, feature tougher poachers, and award bigger <strong>Eco-Coin</strong> payouts!
+            </p>
+            <div id="levels-grid" class="grid grid-cols-5 gap-2 max-h-60 overflow-y-auto p-1">
+              <!-- Generated 1..20 -->
+            </div>
+          </div>
+          <button id="btn-levels-back" class="btn-nature w-full py-2 text-sm mt-3">
+            Back
+          </button>
+        </div>
+      </div>
+
+      <!-- LEVEL COMPLETE & ECO-COIN REWARD MODAL -->
+      <div id="screen-level-win" class="overlay-panel hidden-panel">
+        <div class="text-4xl mb-1 animate-float">🏆🪙</div>
+        <span class="px-3 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-black uppercase tracking-wider mb-1" id="win-biome-badge">
+          Valley Protected!
+        </span>
+        <h2 id="win-title" class="text-2xl font-bold text-emerald-950 mb-1">Level 1 Complete!</h2>
+        <p id="win-stats-line" class="text-xs text-stone-600 mb-3">
+          Animals Rescued: <strong>2</strong> • Score Multiplier: <strong>1.2x</strong>
+        </p>
+
+        <!-- Earned Eco-Coins & Birr Conversion Box -->
+        <div class="birr-card rounded-2xl p-3.5 w-full max-w-xs mb-4 shadow-sm">
+          <div class="flex items-center justify-around border-b border-amber-300/70 pb-2 mb-2">
+            <div>
+              <div class="text-[10px] font-extrabold uppercase text-amber-800">Level Reward</div>
+              <div class="text-lg font-display font-bold text-amber-600">+<span id="win-coins-earned">50</span> 🪙</div>
+            </div>
+            <div class="h-8 w-px bg-amber-300"></div>
+            <div>
+              <div class="text-[10px] font-extrabold uppercase text-emerald-800">Total Birr Value</div>
+              <div class="text-lg font-display font-bold text-emerald-800"><span id="win-birr-total">5.0</span> ብር</div>
+            </div>
+          </div>
+          <button id="btn-win-redeem" class="w-full bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold py-1.5 rounded-xl transition shadow-sm">
+            💵 Convert Coins to Birr Voucher
+          </button>
+        </div>
+
+        <div class="flex items-center justify-center gap-2.5 w-full">
+          <button id="btn-next-level" class="btn-nature text-sm py-2.5 px-6">
+            Next Level ➡️
+          </button>
+        </div>
+      </div>
+
+      <!-- LEVEL FAILED OVERLAY -->
+      <div id="screen-level-lose" class="overlay-panel hidden-panel">
+        <div class="text-5xl mb-2" id="lose-icon">🔥🦌</div>
+        <h2 id="lose-title" class="text-2xl font-bold text-rose-700 mb-1">Wildlife in Danger!</h2>
+        <p id="lose-reason" class="text-xs sm:text-sm text-stone-600 max-w-xs mb-3">
+          Poachers and wildfires overwhelmed the habitat before you reached the target points.
+        </p>
+        <div id="lose-penalty-badge" class="bg-rose-50 border border-rose-300 text-rose-700 font-extrabold text-xs px-3.5 py-1.5 rounded-xl mb-4">
+          Level Failure Penalty: -15 🪙
+        </div>
+        <div class="flex gap-2.5">
+          <button id="btn-retry-level" class="btn-nature text-sm px-6 py-3">
+            🔄 Defend Again
+          </button>
+          <button id="btn-lose-map" class="btn-gold text-sm px-4 py-3">
+            🗺️ Levels
+          </button>
+        </div>
+      </div>
+
+      <!-- BIRR WALLET & COIN CONVERSION MODAL -->
+      <div id="screen-wallet" class="overlay-panel hidden-panel">
+        <div class="w-full max-w-sm bg-white rounded-2xl p-4 shadow-md border border-amber-200 text-left">
+          <div class="flex items-center justify-between mb-2">
+            <h2 class="text-lg font-bold text-emerald-950 flex items-center gap-1.5">
+              <span>🪙</span> Eco-Coin → Birr Wallet
+            </h2>
+            <button id="btn-close-wallet" class="text-stone-400 hover:text-stone-700 font-bold text-lg">✕</button>
+          </div>
+
+          <div class="bg-gradient-to-r from-emerald-900 to-teal-800 text-white rounded-xl p-3 mb-3 flex items-center justify-between">
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-emerald-200">Available Balance</div>
+              <div class="text-xl font-display font-bold text-amber-300"><span id="wallet-coins">0</span> Eco-Coins</div>
+              <div class="text-[11px] text-emerald-100">Rate: <span id="wallet-rate-info">10 Coins = 1 Birr</span></div>
+            </div>
+            <div class="text-right">
+              <div class="text-[10px] uppercase tracking-wider text-emerald-200">Cash / Discount Value</div>
+              <div class="text-2xl font-display font-bold text-white"><span id="wallet-birr">0.00</span> ብር</div>
+            </div>
+          </div>
+
+          <!-- Voucher Generator Section -->
+          <div id="voucher-box" class="bg-amber-50 border border-amber-300 rounded-xl p-3 mb-3">
+            <div class="text-xs font-extrabold text-amber-900 mb-1">Convert Your Coins into a Website Birr Voucher:</div>
+            <p class="text-[11px] text-stone-600 mb-2">
+              Minimum conversion: <strong id="wallet-min-birr">5</strong> Birr (<span id="wallet-min-coins">50</span> Coins). Use your voucher code at checkout or claim on <strong id="wallet-brand-name">our website</strong>!
+            </p>
+            <button id="btn-generate-voucher" class="btn-gold w-full py-2 text-xs">
+              ✨ Convert Coins to Birr Voucher Now
+            </button>
+          </div>
+
+          <!-- Generated Voucher Display -->
+          <div id="active-voucher-display" class="hidden bg-emerald-50 border-2 border-dashed border-emerald-600 rounded-xl p-3 mb-3 text-center">
+            <div class="text-[10px] font-black uppercase text-emerald-800">Active Birr Reward Voucher</div>
+            <div class="text-lg font-display font-bold text-emerald-950 my-0.5"><span id="voucher-birr-amount">0</span> ETB (ብር) OFF</div>
+            <div class="flex items-center justify-between bg-white border border-emerald-300 rounded-lg px-2.5 py-1.5 mt-1.5">
+              <code id="voucher-code-text" class="font-mono font-black text-xs text-emerald-800">ECO-ETB-100</code>
+              <button id="btn-copy-voucher" class="bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold px-2.5 py-1 rounded">
+                Copy Code
+              </button>
+            </div>
+            <a id="btn-wallet-store-link" href="#" target="_blank" rel="noopener noreferrer"
+               class="mt-2 inline-block w-full bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold py-1.5 rounded-lg hidden">
+              🛍️ Redeem Birr on Business Website
+            </a>
+          </div>
+
+          <button id="btn-wallet-done" class="btn-nature w-full py-2 text-xs">
+            Continue Protecting Wildlife
+          </button>
+        </div>
+      </div>
+
+      <!-- BUSINESS OWNER CONFIGURATION PANEL -->
+      <div id="screen-config" class="overlay-panel hidden-panel text-left">
+        <div class="w-full max-w-sm bg-white p-4 rounded-2xl shadow-md border border-stone-200 max-h-full overflow-y-auto">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-base font-bold text-emerald-950">⚙️ Business &amp; Birr Setup</h3>
+            <button id="btn-close-config" class="text-stone-400 hover:text-stone-700 font-bold">✕</button>
+          </div>
+          <p class="text-[11px] text-stone-500 mb-3">
+            Configure your brand name, Eco-Coin to Birr exchange rate, and website checkout URL.
+          </p>
+
+          <div class="space-y-2.5 text-xs">
+            <div>
+              <label class="font-bold text-stone-700 block mb-0.5">Business / Website Name</label>
+              <input id="cfg-brand" type="text" class="w-full border border-stone-300 rounded-lg px-2.5 py-1.5" />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="font-bold text-stone-700 block mb-0.5">Coins per 1 Birr (ETB)</label>
+                <input id="cfg-rate" type="number" min="1" max="1000" class="w-full border border-stone-300 rounded-lg px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label class="font-bold text-stone-700 block mb-0.5">Min. Redeem (Birr)</label>
+                <input id="cfg-min-birr" type="number" min="1" max="5000" class="w-full border border-stone-300 rounded-lg px-2.5 py-1.5" />
+              </div>
+            </div>
+            <div>
+              <label class="font-bold text-rose-700 block mb-0.5">Coin Penalty per Mistake (🪙)</label>
+              <input id="cfg-penalty" type="number" min="0" max="500" class="w-full border border-rose-300 bg-rose-50/40 rounded-lg px-2.5 py-1.5" />
+            </div>
+            <div>
+              <label class="font-bold text-stone-700 block mb-0.5">Voucher Code Prefix</label>
+              <input id="cfg-prefix" type="text" placeholder="e.g. MYSHOP-ETB" class="w-full border border-stone-300 rounded-lg px-2.5 py-1.5 font-mono" />
+            </div>
+            <div>
+              <label class="font-bold text-stone-700 block mb-0.5">Website / Checkout URL (Optional)</label>
+              <input id="cfg-url" type="url" placeholder="https://yourbusiness.com" class="w-full border border-stone-300 rounded-lg px-2.5 py-1.5" />
+            </div>
+          </div>
+
+          <div class="mt-4 flex gap-2">
+            <button id="btn-save-config" class="btn-nature text-xs py-2 px-4 w-full">Save Business Settings</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Toast Notification -->
+      <div id="toast-msg">Notification</div>
+    </div>
+
+    <!-- Bottom Legend Footer -->
+    <footer class="bg-white px-3 py-2 text-[10px] sm:text-[11px] text-stone-600 flex items-center justify-between border-t border-emerald-900/10">
+      <div class="flex items-center gap-2 font-bold">
+        <span>💧☀️🌱 Grow</span>
+        <span class="text-emerald-700">🦌 Save Animals (+Coins)</span>
+        <span class="text-rose-600">🕸️🪤🔥 Tap/Block Poachers!</span>
+      </div>
+      <div class="font-extrabold text-emerald-900 truncate max-w-[120px]" id="ui-footer-brand">
+        EcoBloom
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    /**
+     * =========================================================================
+     * BUSINESS OWNER CONFIGURATION (Editable here or via ⚙️ Gear Icon)
+     * =========================================================================
+     */
+    const DEFAULT_BUSINESS_CONFIG = {
+      brandName: "Givana World",
+      coinsPerBirr: 10,     // 10 Eco-Coins = 1 Ethiopian Birr (ETB)
+      minRedeemBirr: 5,     // Minimum 5 Birr (50 Coins) to generate a Birr voucher
+      mistakePenalty: 5,    // Eco-Coins deducted per mistake (animal captured, hazard hit, etc.)
+      voucherPrefix: "GIVANA-ETB",
+      storeUrl: ""          // Optional URL e.g. "https://yourbusiness.com/checkout"
+    };
+
+    let BUSINESS_CONFIG = {
+      ...DEFAULT_BUSINESS_CONFIG,
+      ...(JSON.parse(localStorage.getItem('ecobloom_v2_biz')) || {})
+    };
+
+    /**
+     * =========================================================================
+     * GIVANA WORLD TASK CENTER & WALLET BRIDGE (postMessage Integration)
+     * Connects seamlessly with web/givana.html & server/src/taskplay.js
+     * =========================================================================
+     */
+    const urlParams = new URLSearchParams(window.location.search);
+    const GIVANA_CONTEXT = {
+      isEmbedded: window.parent && window.parent !== window,
+      taskId: urlParams.get('taskId') || urlParams.get('task_id') || null,
+      sessionId: urlParams.get('sessionId') || urlParams.get('session_id') || null,
+      userId: urlParams.get('userId') || urlParams.get('user_id') || null,
+      token: urlParams.get('token') || null
+    };
+
+    function notifyGivanaParent(eventType, payload = {}) {
+      if (!GIVANA_CONTEXT.isEmbedded) return;
+      const message = {
+        source: 'ecobloom-game',
+        type: eventType,
+        taskId: GIVANA_CONTEXT.taskId,
+        sessionId: GIVANA_CONTEXT.sessionId,
+        userId: GIVANA_CONTEXT.userId,
+        totalCoins: playerProgress.totalCoins,
+        birrValue: Number(getBirrValue(playerProgress.totalCoins)),
+        timestamp: Date.now(),
+        ...payload
+      };
+      try {
+        window.parent.postMessage(message, '*');
+      } catch (e) {}
+    }
+
+    // Listen for Givana Task Center initialization or wallet sync messages
+    window.addEventListener('message', (event) => {
+      const data = event.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'GIVANA_TASK_INIT' || data.type === 'givana:init') {
+        if (data.taskId) GIVANA_CONTEXT.taskId = data.taskId;
+        if (data.sessionId) GIVANA_CONTEXT.sessionId = data.sessionId;
+        if (data.userId) GIVANA_CONTEXT.userId = data.userId;
+        if (data.brandName) {
+          BUSINESS_CONFIG.brandName = data.brandName;
+          applyBranding();
+        }
+        if (typeof data.coinsPerBirr === 'number' && data.coinsPerBirr > 0) {
+          BUSINESS_CONFIG.coinsPerBirr = data.coinsPerBirr;
+          updateWalletHeaderUI();
+        }
+      }
+    });
+
+    /**
+     * =========================================================================
+     * 20 DRAMATIC LEVELS & 4 BIOME CHAPTERS GENERATOR
+     * =========================================================================
+     */
+    const BIOME_CHAPTERS = [
+      {
+        name: "Awakening Valley",
+        skyTop: "#90e0ef",
+        skyBottom: "#e9f5db",
+        hillBack: "#74c69d",
+        hillFront: "#40916c",
+        weather: "sunbeams",
+        animals: ["🦌", "🐇", "🕊️", "🐢"]
+      },
+      {
+        name: "Whispering Mist Forest",
+        skyTop: "#48cae4",
+        skyBottom: "#b7e4c7",
+        hillBack: "#2d6a4f",
+        hillFront: "#1b4332",
+        weather: "fireflies",
+        animals: ["🦊", "🦉", "🐒", "🦌"]
+      },
+      {
+        name: "Golden Savanna Sunset",
+        skyTop: "#f77f00",
+        skyBottom: "#fcbf49",
+        hillBack: "#bc6c25",
+        hillFront: "#606c38",
+        weather: "leaves",
+        animals: ["🦁", "🐘", "🦒", "🦓"]
+      },
+      {
+        name: "Inferno & Midnight Storm",
+        skyTop: "#1d1e2c",
+        skyBottom: "#590d22",
+        hillBack: "#370617",
+        hillFront: "#1b4332",
+        weather: "embers",
+        animals: ["🐆", "🦏", "🦅", "🐘"]
+      }
+    ];
+
+    // Generate all 20 progressive levels with scaling target points & coin payouts
+    const LEVELS = Array.from({ length: 20 }, (_, idx) => {
+      const lvlNum = idx + 1;
+      const chapterIdx = Math.min(3, Math.floor(idx / 5));
+      const chapter = BIOME_CHAPTERS[chapterIdx];
+
+      // Scaling Points: Level 1 = 100 pts, Level 2 = 175 pts, ..., Level 20 = ~2,400 pts
+      const targetPoints = Math.round(100 + idx * 75 + Math.pow(idx, 1.55) * 18);
+
+      // Point multiplier so higher levels award larger point chunks per action
+      const pointMultiplier = Number((1 + idx * 0.22).toFixed(2));
+
+      // Eco-Coin payout scales dramatically up to Level 20
+      const baseCoinReward = 20 + lvlNum * 10 + (lvlNum % 5 === 0 ? 50 : 0);
+
+      return {
+        level: lvlNum,
+        name: `${chapter.name} ${((idx % 5) + 1)}`,
+        chapterName: chapter.name,
+        chapterIdx,
+        biome: chapter,
+        duration: Math.min(55, 32 + Math.floor(idx * 1.1)),
+        targetPoints,
+        pointMultiplier,
+        baseCoinReward,
+        spawnInterval: Math.max(380, 820 - idx * 21),
+        fallSpeedMin: 1.6 + idx * 0.08,
+        fallSpeedMax: 2.7 + idx * 0.11,
+        threatChance: Math.min(0.48, 0.22 + idx * 0.013),
+        poacherSpawnRate: Math.max(4500, 10500 - idx * 300)
+      };
+    });
+
+    /**
+     * =========================================================================
+     * DRAMATIC WEB AUDIO SYNTHESIZER (Chimes, Alerts, Victory Fanfare)
+     * =========================================================================
+     */
+    class SoundEngine {
+      constructor() {
+        this.muted = false;
+        this.ctx = null;
+      }
+
+      init() {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) this.ctx = new AC();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume();
+        }
+      }
+
+      tone(freq, type, dur, vol = 0.14, endFreq = null) {
+        if (this.muted) return;
+        try {
+          this.init();
+          if (!this.ctx) return;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+          if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, this.ctx.currentTime + dur);
+          gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + dur);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start();
+          osc.stop(this.ctx.currentTime + dur);
+        } catch (e) {}
+      }
+
+      catchNature() {
+        this.tone(540, 'sine', 0.14, 0.15, 820);
+      }
+
+      stopPoacher() {
+        this.tone(320, 'triangle', 0.1, 0.2, 640);
+        setTimeout(() => this.tone(760, 'sine', 0.16, 0.18, 1040), 70);
+      }
+
+      animalDanger() {
+        this.tone(440, 'sawtooth', 0.18, 0.14, 310);
+      }
+
+      hazardHit() {
+        this.tone(160, 'sawtooth', 0.28, 0.18, 85);
+      }
+
+      levelComplete() {
+        const chord = [523.25, 659.25, 783.99, 1046.50, 1318.5];
+        chord.forEach((f, i) => setTimeout(() => this.tone(f, 'triangle', 0.3, 0.18), i * 95));
+      }
+
+      gameOver() {
+        this.tone(300, 'sine', 0.25, 0.16, 220);
+        setTimeout(() => this.tone(210, 'sine', 0.4, 0.16, 140), 220);
+      }
+    }
+
+    const sfx = new SoundEngine();
+
+    /**
+     * =========================================================================
+     * PLAYER PERSISTENT PROGRESS (Levels 1-20 & Eco-Coin Wallet)
+     * =========================================================================
+     */
+    let playerProgress = JSON.parse(localStorage.getItem('ecobloom_v2_progress')) || {
+      maxUnlockedLevel: 1,
+      totalCoins: 0,
+      activeVoucher: null
+    };
+
+    function saveProgress() {
+      localStorage.setItem('ecobloom_v2_progress', JSON.stringify(playerProgress));
+      updateWalletHeaderUI();
+    }
+
+    function getBirrValue(coins) {
+      return (coins / BUSINESS_CONFIG.coinsPerBirr).toFixed(1);
+    }
+
+    function updateWalletHeaderUI() {
+      document.getElementById('ui-total-coins').textContent = playerProgress.totalCoins;
+      document.getElementById('ui-total-birr').textContent = getBirrValue(playerProgress.totalCoins);
+      document.getElementById('start-btn-lvl').textContent = playerProgress.maxUnlockedLevel;
+    }
+
+    // Deduct Eco-Coins safely (never dropping below 0) whenever a mistake occurs
+    function deductPenaltyCoins(amount) {
+      const penalty = Math.max(0, Math.round(amount));
+      if (penalty === 0 || playerProgress.totalCoins <= 0) return 0;
+      const actualDeducted = Math.min(playerProgress.totalCoins, penalty);
+      playerProgress.totalCoins -= actualDeducted;
+      saveProgress();
+      notifyGivanaParent('GIVANA_GAME_PENALTY', {
+        coinsDeducted: actualDeducted,
+        level: LEVELS[state.levelIdx].level
+      });
+      return actualDeducted;
+    }
+
+    /**
+     * =========================================================================
+     * CANVAS, GAME STATE & FALLING ENTITY CATALOG
+     * =========================================================================
+     */
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const container = document.getElementById('canvas-container');
+
+    let width = 580;
+    let height = 430;
+
+    function resizeCanvas() {
+      const rect = container.getBoundingClientRect();
+      width = rect.width || 580;
+      height = rect.height || 430;
+      canvas.width = width;
+      canvas.height = height;
+      if (state && !state.running) {
+        state.shieldX = width / 2;
+      }
+      initAmbientParticles();
+    }
+
+    const FALLING_CATALOG = {
+      WATER: { emoji: '💧', label: 'Pure Water', basePts: 15, color: '#38bdf8', isThreat: false },
+      SUN:   { emoji: '☀️', label: 'Sunbeam',    basePts: 15, color: '#facc15', isThreat: false },
+      SEED:  { emoji: '🌱', label: 'Rare Seed',  basePts: 25, color: '#4ade80', isThreat: false },
+      HEART: { emoji: '💚', label: 'Sanctuary Heal', basePts: 20, color: '#22c55e', isThreat: false, healsLife: true },
+      NET:   { emoji: '🕸️', label: 'Poacher Net', basePts: 30, color: '#f87171', isThreat: true },
+      DART:  { emoji: '🏹', label: 'Poacher Dart', basePts: 35, color: '#fb7185', isThreat: true },
+      FIRE:  { emoji: '🔥', label: 'Wildfire',     basePts: 30, color: '#f97316', isThreat: true },
+      TOXIC: { emoji: '🛢️', label: 'Toxic Spill',  basePts: 25, color: '#a855f7', isThreat: true }
+    };
+
+    const state = {
+      running: false,
+      paused: false,
+      levelIdx: 0,
+      points: 0,
+      lives: 3,
+      timeLeft: 35,
+      animalsSaved: 0,
+      poachersStopped: 0,
+      shieldX: 290,
+      shieldWidth: 88,
+      fallingObjects: [],
+      groundAnimals: [],
+      particles: [],
+      ambientParticles: [],
+      floatingPopups: [],
+      lastTime: 0,
+      timerAcc: 0,
+      lastSpawn: 0,
+      lastPoacherSpawn: 0,
+      shakeFrames: 0,
+      flashColor: '#ffffff',
+      flashAlpha: 0
+    };
+
+    function initAmbientParticles() {
+      state.ambientParticles = [];
+      for (let i = 0; i < 24; i++) {
+        state.ambientParticles.push({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          size: 2 + Math.random() * 3.5,
+          vx: (Math.random() - 0.5) * 0.7,
+          vy: -0.3 - Math.random() * 0.6,
+          phase: Math.random() * Math.PI * 2
+        });
+      }
+    }
+
+    // Spawn Endangered Animals Roaming the Sanctuary Floor
+    function initLevelAnimals(lvl) {
+      state.groundAnimals = [];
+      const count = 3 + Math.min(2, Math.floor(lvl.level / 7));
+      for (let i = 0; i < count; i++) {
+        const emoji = lvl.biome.animals[i % lvl.biome.animals.length];
+        state.groundAnimals.push({
+          id: i,
+          emoji,
+          x: (width / (count + 1)) * (i + 1),
+          y: height - 48 - (i % 2) * 10,
+          vx: (Math.random() < 0.5 ? 1 : -1) * (0.45 + Math.random() * 0.4),
+          trapped: false,
+          trapProgress: 0, // 0 to 100 (at 100, animal is captured/lost!)
+          hopPhase: Math.random() * Math.PI * 2
+        });
+      }
+    }
+
+    // Spawn Falling Resources or Poacher Projectiles
+    function spawnFallingObject() {
+      const lvl = LEVELS[state.levelIdx];
+      const isThreat = Math.random() < lvl.threatChance;
+      let key;
+
+      if (isThreat) {
+        const threats = ['NET', 'DART', 'FIRE', 'TOXIC'];
+        key = threats[Math.floor(Math.random() * threats.length)];
+      } else {
+        const r = Math.random();
+        if (r < 0.36) key = 'WATER';
+        else if (r < 0.68) key = 'SUN';
+        else if (r < 0.92) key = 'SEED';
+        else key = 'HEART';
+      }
+
+      const item = FALLING_CATALOG[key];
+      const margin = 32;
+      state.fallingObjects.push({
+        x: margin + Math.random() * (width - margin * 2),
+        y: -28,
+        vy: lvl.fallSpeedMin + Math.random() * (lvl.fallSpeedMax - lvl.fallSpeedMin),
+        vx: (Math.random() - 0.5) * 0.6,
+        radius: 21,
+        key,
+        ...item
+      });
+    }
+
+    // Spawn Ground Snare Trap / Poacher Ambush targeting an Animal!
+    function spawnPoacherTrap() {
+      const freeAnimals = state.groundAnimals.filter(a => !a.trapped);
+      if (freeAnimals.length === 0) return;
+
+      const target = freeAnimals[Math.floor(Math.random() * freeAnimals.length)];
+      target.trapped = true;
+      target.trapProgress = 0;
+      sfx.animalDanger();
+
+      addPopup(target.x, target.y - 36, "⚠️ TRAP! TAP TO FREE!", "#ef4444");
+    }
+
+    function createBurst(x, y, color, count = 14) {
+      for (let i = 0; i < count; i++) {
+        const ang = (Math.PI * 2 * i) / count + Math.random() * 0.4;
+        const spd = 1.8 + Math.random() * 3.8;
+        state.particles.push({
+          x, y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 1.2,
+          life: 1.0,
+          decay: 0.025 + Math.random() * 0.02,
+          size: 3 + Math.random() * 4,
+          color
+        });
+      }
+    }
+
+    function addPopup(x, y, text, color) {
+      state.floatingPopups.push({
+        x: Math.max(55, Math.min(width - 55, x)),
+        y,
+        text,
+        color,
+        life: 1.0
+      });
+    }
+
+    function triggerFlash(color, alpha = 0.28) {
+      state.flashColor = color;
+      state.flashAlpha = alpha;
+    }
+
+    /**
+     * =========================================================================
+     * PLAYER CONTROLS (Move Guardian Shield + Tap/Click Poachers & Traps)
+     * =========================================================================
+     */
+    function moveShieldTo(clientX) {
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      state.shieldX = Math.max(state.shieldWidth / 2 + 8, Math.min(width - state.shieldWidth / 2 - 8, x));
+    }
+
+    function handleCanvasTap(clientX, clientY) {
+      if (!state.running || state.paused) return;
+      const rect = canvas.getBoundingClientRect();
+      const tapX = clientX - rect.left;
+      const tapY = clientY - rect.top;
+
+      moveShieldTo(clientX);
+      const lvl = LEVELS[state.levelIdx];
+
+      // 1. Check if player tapped a TRAPPED ANIMAL to rescue it from Poachers!
+      for (let animal of state.groundAnimals) {
+        if (animal.trapped && Math.hypot(tapX - animal.x, tapY - animal.y) <= 44) {
+          animal.trapped = false;
+          animal.trapProgress = 0;
+          state.animalsSaved++;
+          state.poachersStopped++;
+
+          const rescuePts = Math.round(60 * lvl.pointMultiplier);
+          state.points += rescuePts;
+          sfx.stopPoacher();
+          createBurst(animal.x, animal.y, '#ffd166', 20);
+          triggerFlash('#ffd166', 0.22);
+          addPopup(animal.x, animal.y - 24, `🦁 RESCUED! +${rescuePts} PTS`, '#15803d');
+          updateHUD();
+          checkLevelVictory();
+          return;
+        }
+      }
+
+      // 2. Check if player tapped a falling POACHER THREAT (Net, Dart, Fire) directly!
+      for (let i = state.fallingObjects.length - 1; i >= 0; i--) {
+        const obj = state.fallingObjects[i];
+        if (obj.isThreat && Math.hypot(tapX - obj.x, tapY - obj.y) <= 38) {
+          state.fallingObjects.splice(i, 1);
+          state.poachersStopped++;
+
+          const blockPts = Math.round(obj.basePts * lvl.pointMultiplier);
+          state.points += blockPts;
+          sfx.stopPoacher();
+          createBurst(obj.x, obj.y, '#38bdf8', 16);
+          addPopup(obj.x, obj.y - 12, `🛡️ STOPPED! +${blockPts}`, '#0284c7');
+          updateHUD();
+          checkLevelVictory();
+          return;
+        }
+      }
+    }
+
+    /**
+     * =========================================================================
+     * RENDERING & DRAMATIC VISUALS
+     * =========================================================================
+     */
+    function drawScenery(timestamp) {
+      const lvl = LEVELS[state.levelIdx];
+      const biome = lvl.biome;
+      const progressRatio = Math.min(1, state.points / lvl.targetPoints);
+
+      // 1. Sky Gradient
+      const sky = ctx.createLinearGradient(0, 0, 0, height);
+      sky.addColorStop(0, biome.skyTop);
+      sky.addColorStop(1, biome.skyBottom);
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, width, height);
+
+      // 2. Dramatic Sun / Moon Halo
+      ctx.save();
+      const orbX = width * 0.82;
+      const orbY = 58;
+      const glow = ctx.createRadialGradient(orbX, orbY, 8, orbX, orbY, 68);
+      if (lvl.chapterIdx === 3) {
+        glow.addColorStop(0, 'rgba(255, 214, 10, 0.9)');
+        glow.addColorStop(1, 'rgba(255, 107, 107, 0)');
+      } else {
+        glow.addColorStop(0, 'rgba(255, 255, 224, 0.95)');
+        glow.addColorStop(1, 'rgba(255, 209, 102, 0)');
+      }
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(orbX, orbY, 68, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 3. Ambient Weather Particles (Fireflies, Leaves, Embers, Sunbeams)
+      state.ambientParticles.forEach(p => {
+        p.x += p.vx + Math.sin(timestamp * 0.002 + p.phase) * 0.3;
+        p.y += biome.weather === 'leaves' ? 0.7 : p.vy;
+        if (p.y < -10) p.y = height + 10;
+        if (p.y > height + 10) p.y = -10;
+        if (p.x < 0) p.x = width;
+        if (p.x > width) p.x = 0;
+
+        ctx.save();
+        const pulse = 0.4 + 0.5 * Math.sin(timestamp * 0.005 + p.phase);
+        ctx.globalAlpha = pulse;
+        ctx.fillStyle = biome.weather === 'embers' ? '#ff9e00'
+                      : biome.weather === 'fireflies' ? '#d9ed92'
+                      : biome.weather === 'leaves' ? '#e76f51'
+                      : '#ffffff';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
+
+      // 4. Distant Mountain / Hill Silhouettes
+      ctx.fillStyle = biome.hillBack;
+      ctx.beginPath();
+      ctx.moveTo(0, height - 85);
+      ctx.quadraticCurveTo(width * 0.28, height - 145, width * 0.55, height - 92);
+      ctx.quadraticCurveTo(width * 0.82, height - 135, width, height - 88);
+      ctx.lineTo(width, height);
+      ctx.lineTo(0, height);
+      ctx.fill();
+
+      // 5. Growing Forest Trees (More trees appear as level points climb!)
+      const treeCount = 6;
+      for (let i = 0; i < treeCount; i++) {
+        const threshold = (i / treeCount) * 0.85;
+        if (progressRatio >= threshold) {
+          const tx = (width / (treeCount + 1)) * (i + 1);
+          const scale = Math.min(1, (progressRatio - threshold + 0.2) * 2.5);
+          drawStylizedTree(tx, height - 68, 72 * scale, lvl.chapterIdx);
+        }
+      }
+
+      // 6. Sanctuary Meadow Floor
+      ctx.fillStyle = biome.hillFront;
+      ctx.beginPath();
+      ctx.moveTo(0, height - 72);
+      ctx.quadraticCurveTo(width * 0.5, height - 84, width, height - 72);
+      ctx.lineTo(width, height);
+      ctx.lineTo(0, height);
+      ctx.fill();
+    }
+
+    function drawStylizedTree(x, baseY, h, chapterIdx) {
+      if (h < 10) return;
+      ctx.fillStyle = '#5c4033';
+      ctx.fillRect(x - 4, baseY - h * 0.45, 8, h * 0.45);
+
+      ctx.fillStyle = chapterIdx === 2 ? '#e09f3e' : chapterIdx === 3 ? '#2b9348' : '#52b788';
+      ctx.beginPath();
+      ctx.arc(x, baseY - h * 0.55, h * 0.34, 0, Math.PI * 2);
+      ctx.arc(x - h * 0.2, baseY - h * 0.42, h * 0.24, 0, Math.PI * 2);
+      ctx.arc(x + h * 0.2, baseY - h * 0.42, h * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function drawGroundAnimals(timestamp) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      state.groundAnimals.forEach(a => {
+        ctx.save();
+        let drawY = a.y;
+
+        if (!a.trapped) {
+          a.x += a.vx;
+          if (a.x < 34 || a.x > width - 34) a.vx *= -1;
+          drawY += Math.sin(timestamp * 0.008 + a.hopPhase) * 3;
+        } else {
+          // Dramatic shaking & red warning ring when trapped by poachers!
+          const shake = Math.sin(timestamp * 0.05) * 3;
+          ctx.translate(shake, 0);
+
+          const pulseR = 26 + Math.sin(timestamp * 0.015) * 5;
+          ctx.beginPath();
+          ctx.arc(a.x, drawY, pulseR, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(230, 57, 70, 0.32)';
+          ctx.fill();
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = '#e63946';
+          ctx.stroke();
+        }
+
+        // Draw Animal Emoji
+        ctx.font = '30px sans-serif';
+        ctx.fillText(a.emoji, a.x, drawY);
+
+        // If trapped, draw Snare Cage & Urgent Tap Indicator
+        if (a.trapped) {
+          ctx.font = '22px sans-serif';
+          ctx.fillText('🪤', a.x + 14, drawY + 8);
+
+          // Countdown bar above trapped animal
+          const barW = 38;
+          ctx.fillStyle = 'rgba(0,0,0,0.6)';
+          ctx.fillRect(a.x - barW / 2, drawY - 28, barW, 5);
+          ctx.fillStyle = '#ffbe0b';
+          ctx.fillRect(a.x - barW / 2, drawY - 28, barW * (1 - a.trapProgress / 100), 5);
+        }
+
+        ctx.restore();
+      });
+    }
+
+    function drawGuardianShield() {
+      const y = height - 92;
+      const w = state.shieldWidth;
+      const h = 16;
+
+      ctx.save();
+      // Glowing Eco-Barrier Arc
+      const grad = ctx.createLinearGradient(state.shieldX - w / 2, y, state.shieldX + w / 2, y);
+      grad.addColorStop(0, '#ffd166');
+      grad.addColorStop(0.5, '#06d6a0');
+      grad.addColorStop(1, '#ffd166');
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.roundRect(state.shieldX - w / 2, y - h / 2, w, h, 10);
+      ctx.fill();
+
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+
+      ctx.font = '14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🛡️', state.shieldX, y);
+      ctx.restore();
+    }
+
+    function drawFallingEntities() {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      state.fallingObjects.forEach(obj => {
+        ctx.save();
+        ctx.translate(obj.x, obj.y);
+
+        // Aura circle
+        ctx.beginPath();
+        ctx.arc(0, 0, obj.radius, 0, Math.PI * 2);
+        ctx.fillStyle = obj.isThreat
+          ? 'rgba(230, 57, 70, 0.26)'
+          : 'rgba(255, 255, 255, 0.72)';
+        ctx.fill();
+
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = obj.isThreat ? '#e63946' : '#ffffff';
+        ctx.stroke();
+
+        ctx.font = '25px sans-serif';
+        ctx.fillText(obj.emoji, 0, 1);
+        ctx.restore();
+      });
+    }
+
+    function drawParticlesAndPopups() {
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const p = state.particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.08;
+        p.life -= p.decay;
+        if (p.life <= 0) {
+          state.particles.splice(i, 1);
+          continue;
+        }
+        ctx.save();
+        ctx.globalAlpha = p.life;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.font = '900 14px Nunito, sans-serif';
+      ctx.textAlign = 'center';
+      for (let i = state.floatingPopups.length - 1; i >= 0; i--) {
+        const fp = state.floatingPopups[i];
+        fp.y -= 1.05;
+        fp.life -= 0.022;
+        if (fp.life <= 0) {
+          state.floatingPopups.splice(i, 1);
+          continue;
+        }
+        ctx.save();
+        ctx.globalAlpha = fp.life;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(fp.text, fp.x + 1, fp.y + 1);
+        ctx.fillStyle = fp.color;
+        ctx.fillText(fp.text, fp.x, fp.y);
+        ctx.restore();
+      }
+    }
+
+    /**
+     * =========================================================================
+     * MAIN ANIMATION & GAME LOGIC LOOP
+     * =========================================================================
+     */
+    function gameLoop(timestamp) {
+      if (!state.lastTime) state.lastTime = timestamp;
+      const dt = timestamp - state.lastTime;
+      state.lastTime = timestamp;
+
+      ctx.save();
+
+      if (state.shakeFrames > 0) {
+        ctx.translate((Math.random() - 0.5) * 7, (Math.random() - 0.5) * 7);
+        state.shakeFrames--;
+      }
+
+      drawScenery(timestamp);
+      drawGroundAnimals(timestamp);
+
+      if (state.running && !state.paused) {
+        const lvl = LEVELS[state.levelIdx];
+
+        // 1. Timer Countdown
+        state.timerAcc += dt;
+        if (state.timerAcc >= 1000) {
+          state.timerAcc -= 1000;
+          state.timeLeft--;
+          document.getElementById('ui-timer').textContent = `${state.timeLeft}s`;
+          if (state.timeLeft <= 0) {
+            triggerLevelLose("Time ran out before the ecosystem reached its target points!");
+          }
+        }
+
+        // 2. Spawn Falling Items & Poacher Threats
+        if (timestamp - state.lastSpawn > lvl.spawnInterval) {
+          spawnFallingObject();
+          state.lastSpawn = timestamp;
+        }
+
+        if (timestamp - state.lastPoacherSpawn > lvl.poacherSpawnRate) {
+          spawnPoacherTrap();
+          state.lastPoacherSpawn = timestamp;
+        }
+
+        // 3. Update Trapped Animals Danger Timer
+        for (let a of state.groundAnimals) {
+          if (a.trapped) {
+            a.trapProgress += dt * 0.016; // ~6 seconds to rescue before poacher escapes with animal
+            if (a.trapProgress >= 100) {
+              a.trapped = false;
+              a.trapProgress = 0;
+              state.lives--;
+              state.shakeFrames = 15;
+              sfx.hazardHit();
+              triggerFlash('#e63946', 0.35);
+
+              // Double penalty when an endangered animal is captured by poachers
+              const animalPenalty = (BUSINESS_CONFIG.mistakePenalty || 5) * 2;
+              const lostCoins = deductPenaltyCoins(animalPenalty);
+              const coinTag = lostCoins > 0 ? ` (-${lostCoins} 🪙)` : '';
+              addPopup(a.x, a.y - 25, `💔 ANIMAL CAPTURED!${coinTag}`, "#dc2626");
+
+              updateHUD();
+              if (state.lives <= 0) {
+                triggerLevelLose("Poachers captured too many endangered animals! Tap traps quickly to rescue them.");
+              }
+            }
+          }
+        }
+
+        // 4. Update Falling Items & Shield Collisions
+        const shieldY = height - 92;
+        for (let i = state.fallingObjects.length - 1; i >= 0; i--) {
+          const obj = state.fallingObjects[i];
+          obj.y += obj.vy;
+          obj.x += obj.vx;
+
+          if (obj.x < 24 || obj.x > width - 24) obj.vx *= -1;
+
+          // Check Collision with Guardian Shield
+          const hitShieldX = Math.abs(obj.x - state.shieldX) <= (state.shieldWidth / 2 + obj.radius * 0.75);
+          const hitShieldY = Math.abs(obj.y - shieldY) <= 18;
+
+          if (hitShieldX && hitShieldY) {
+            state.fallingObjects.splice(i, 1);
+            const ptsEarned = Math.round(obj.basePts * lvl.pointMultiplier);
+
+            if (obj.isThreat) {
+              // Shield blocked a Poacher Net / Dart / Fire!
+              state.poachersStopped++;
+              state.points += ptsEarned;
+              sfx.stopPoacher();
+              createBurst(obj.x, obj.y, '#38bdf8', 15);
+              addPopup(obj.x, obj.y - 12, `🛡️ BLOCKED! +${ptsEarned}`, '#0284c7');
+            } else {
+              // Caught Water / Sun / Seed / Heart
+              state.points += ptsEarned;
+              if (obj.healsLife && state.lives < 5) {
+                state.lives++;
+                addPopup(obj.x, obj.y - 28, "🦌 +1 WILDLIFE LIFE!", "#15803d");
+              }
+              sfx.catchNature();
+              createBurst(obj.x, obj.y, obj.color, 14);
+              addPopup(obj.x, obj.y - 10, `+${ptsEarned} PTS`, '#15803d');
+            }
+
+            updateHUD();
+            checkLevelVictory();
+            continue;
+          }
+
+          // Check if Object Reached the Ground / Animals
+          if (obj.y >= height - 56) {
+            state.fallingObjects.splice(i, 1);
+            if (obj.isThreat) {
+              state.lives--;
+              state.shakeFrames = 14;
+              sfx.hazardHit();
+              triggerFlash('#e63946', 0.3);
+              createBurst(obj.x, height - 58, '#e63946', 16);
+
+              // Deduct Eco-Coins for letting a poacher hazard or fire strike the sanctuary
+              const basePenalty = BUSINESS_CONFIG.mistakePenalty || 5;
+              const lostCoins = deductPenaltyCoins(basePenalty);
+              const coinTag = lostCoins > 0 ? ` • -${lostCoins} 🪙` : '';
+              addPopup(obj.x, height - 75, `💥 ${obj.label}! -1 Life${coinTag}`, '#dc2626');
+
+              updateHUD();
+              if (state.lives <= 0) {
+                triggerLevelLose("Poacher nets and wildfires damaged the sanctuary!");
+              }
+            }
+          }
+        }
+      }
+
+      drawFallingEntities();
+      drawGuardianShield();
+      drawParticlesAndPopups();
+
+      // Screen Flash Overlay
+      if (state.flashAlpha > 0) {
+        ctx.fillStyle = state.flashColor;
+        ctx.globalAlpha = state.flashAlpha;
+        ctx.fillRect(0, 0, width, height);
+        state.flashAlpha = Math.max(0, state.flashAlpha - 0.02);
+      }
+
+      ctx.restore();
+      requestAnimationFrame(gameLoop);
+    }
+
+    /**
+     * =========================================================================
+     * LEVEL PROGRESSION, SCALING POINTS & ECO-COIN REWARDS
+     * =========================================================================
+     */
+    function startLevel(idx) {
+      state.levelIdx = idx;
+      const lvl = LEVELS[idx];
+
+      state.points = 0;
+      state.lives = 3;
+      state.timeLeft = lvl.duration;
+      state.animalsSaved = 0;
+      state.poachersStopped = 0;
+      state.fallingObjects = [];
+      state.particles = [];
+      state.floatingPopups = [];
+      state.timerAcc = 0;
+      state.lastSpawn = performance.now();
+      state.lastPoacherSpawn = performance.now() + 2500;
+      state.running = true;
+      state.paused = false;
+
+      initLevelAnimals(lvl);
+      hideAllOverlays();
+      updateHUD();
+    }
+
+    function checkLevelVictory() {
+      const lvl = LEVELS[state.levelIdx];
+      if (state.points >= lvl.targetPoints && state.running) {
+        state.running = false;
+        sfx.levelComplete();
+        triggerFlash('#ffd166', 0.4);
+
+        // Unlock next level up to 20
+        if (lvl.level < 20 && playerProgress.maxUnlockedLevel <= lvl.level) {
+          playerProgress.maxUnlockedLevel = lvl.level + 1;
+        }
+
+        // Calculate Eco-Coins Earned (Base Level Coins + Wildlife Rescue Bonus)
+        const bonusCoins = state.animalsSaved * 8 + state.poachersStopped * 2;
+        const coinsEarned = lvl.baseCoinReward + bonusCoins;
+        playerProgress.totalCoins += coinsEarned;
+        saveProgress();
+
+        // Notify Givana World Task Center & Wallet of Level Completion
+        notifyGivanaParent('GIVANA_TASK_PROGRESS', {
+          completed: true,
+          level: lvl.level,
+          score: state.points,
+          targetPoints: lvl.targetPoints,
+          coinsEarned,
+          animalsSaved: state.animalsSaved,
+          poachersStopped: state.poachersStopped
+        });
+
+        // Populate Victory Modal
+        document.getElementById('win-biome-badge').textContent = `${lvl.chapterName} • ${lvl.pointMultiplier}x Multiplier`;
+        document.getElementById('win-title').textContent =
+          lvl.level === 20 ? "ALL 20 LEVELS CONQUERED! 👑" : `Level ${lvl.level} Protected!`;
+        document.getElementById('win-stats-line').innerHTML =
+          `Animals Rescued: <strong>${state.animalsSaved}</strong> • Poachers Stopped: <strong>${state.poachersStopped}</strong>`;
+        document.getElementById('win-coins-earned').textContent = coinsEarned;
+        document.getElementById('win-birr-total').textContent = getBirrValue(playerProgress.totalCoins);
+
+        const nextBtn = document.getElementById('btn-next-level');
+        if (lvl.level < 20) {
+          nextBtn.innerHTML = `Level ${lvl.level + 1} (${LEVELS[lvl.level].targetPoints} Pts) ➡️`;
+          nextBtn.onclick = () => startLevel(state.levelIdx + 1);
+        } else {
+          nextBtn.innerHTML = `🔄 Replay Champion Mode`;
+          nextBtn.onclick = () => startLevel(0);
+        }
+
+        document.getElementById('screen-level-win').classList.remove('hidden-panel');
+      }
+    }
+
+    function triggerLevelLose(reasonText) {
+      if (!state.running) return;
+      state.running = false;
+      sfx.gameOver();
+
+      // Deduct additional level-failure Eco-Coin penalty (3x base mistake penalty)
+      const failPenalty = (BUSINESS_CONFIG.mistakePenalty || 5) * 3;
+      const lostCoins = deductPenaltyCoins(failPenalty);
+      const badge = document.getElementById('lose-penalty-badge');
+      if (lostCoins > 0) {
+        badge.textContent = `Level Failure Penalty: -${lostCoins} 🪙 (Balance: ${playerProgress.totalCoins} 🪙)`;
+        badge.classList.remove('hidden');
+      } else {
+        badge.textContent = `Wallet Balance: 0 🪙 (Protect wildlife to earn coins!)`;
+        badge.classList.remove('hidden');
+      }
+
+      document.getElementById('lose-reason').textContent = reasonText;
+      document.getElementById('screen-level-lose').classList.remove('hidden-panel');
+    }
+
+    function updateHUD() {
+      const lvl = LEVELS[state.levelIdx];
+      const pct = Math.min(100, (state.points / lvl.targetPoints) * 100);
+      document.getElementById('ui-level-badge').textContent = `LVL ${lvl.level}/20`;
+      document.getElementById('ui-level-name').textContent = lvl.name;
+      document.getElementById('ui-lives').textContent = state.lives;
+      document.getElementById('ui-timer').textContent = `${state.timeLeft}s`;
+      document.getElementById('ui-points-bar').style.width = `${pct}%`;
+      document.getElementById('ui-points-text').textContent = `${state.points} / ${lvl.targetPoints} PTS (${lvl.pointMultiplier}x)`;
+    }
+
+    function hideAllOverlays() {
+      document.querySelectorAll('.overlay-panel').forEach(p => p.classList.add('hidden-panel'));
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast-msg');
+      t.textContent = msg;
+      t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 2400);
+    }
+
+    /**
+     * =========================================================================
+     * 20-LEVEL MAP, BIRR WALLET & BUSINESS SETTINGS HANDLERS
+     * =========================================================================
+     */
+    function openLevelMap() {
+      if (state.running) state.paused = true;
+      const grid = document.getElementById('levels-grid');
+      grid.innerHTML = '';
+
+      LEVELS.forEach((lvl, idx) => {
+        const btn = document.createElement('button');
+        const isUnlocked = lvl.level <= playerProgress.maxUnlockedLevel;
+        const isCurrent = lvl.level === playerProgress.maxUnlockedLevel;
+
+        btn.className = `lvl-pill p-1.5 ${isCurrent ? 'current' : isUnlocked ? 'unlocked' : 'locked'}`;
+        btn.innerHTML = `
+          <span>${isUnlocked ? lvl.level : '🔒'}</span>
+          <span class="text-[9px] opacity-85 font-normal">${lvl.targetPoints}p</span>
+        `;
+
+        if (isUnlocked) {
+          btn.onclick = () => startLevel(idx);
+        } else {
+          btn.onclick = () => showToast(`Complete Level ${lvl.level - 1} to unlock!`);
+        }
+        grid.appendChild(btn);
+      });
+
+      document.getElementById('screen-levels').classList.remove('hidden-panel');
+    }
+
+    function openBirrWallet() {
+      if (state.running) state.paused = true;
+      const coins = playerProgress.totalCoins;
+      const birr = Number(getBirrValue(coins));
+      const minCoins = BUSINESS_CONFIG.minRedeemBirr * BUSINESS_CONFIG.coinsPerBirr;
+
+      document.getElementById('wallet-coins').textContent = coins;
+      document.getElementById('wallet-birr').textContent = birr.toFixed(2);
+      document.getElementById('wallet-rate-info').textContent = `${BUSINESS_CONFIG.coinsPerBirr} Coins = 1 Birr`;
+      document.getElementById('wallet-min-birr').textContent = BUSINESS_CONFIG.minRedeemBirr;
+      document.getElementById('wallet-min-coins').textContent = minCoins;
+      document.getElementById('wallet-brand-name').textContent = BUSINESS_CONFIG.brandName;
+
+      const storeLink = document.getElementById('btn-wallet-store-link');
+      if (BUSINESS_CONFIG.storeUrl && BUSINESS_CONFIG.storeUrl.trim() !== '') {
+        storeLink.href = BUSINESS_CONFIG.storeUrl;
+        storeLink.classList.remove('hidden');
+      } else {
+        storeLink.classList.add('hidden');
+      }
+
+      // Show existing active voucher if already generated
+      if (playerProgress.activeVoucher) {
+        document.getElementById('active-voucher-display').classList.remove('hidden');
+        document.getElementById('voucher-birr-amount').textContent = playerProgress.activeVoucher.birr;
+        document.getElementById('voucher-code-text').textContent = playerProgress.activeVoucher.code;
+      }
+
+      document.getElementById('screen-wallet').classList.remove('hidden-panel');
+    }
+
+    function convertCoinsToBirrVoucher() {
+      const minCoins = BUSINESS_CONFIG.minRedeemBirr * BUSINESS_CONFIG.coinsPerBirr;
+      if (playerProgress.totalCoins < minCoins) {
+        showToast(`Need at least ${minCoins} Coins (${BUSINESS_CONFIG.minRedeemBirr} Birr) to convert!`);
+        return;
+      }
+
+      const convertibleBirr = Math.floor(playerProgress.totalCoins / BUSINESS_CONFIG.coinsPerBirr);
+      const coinsUsed = convertibleBirr * BUSINESS_CONFIG.coinsPerBirr;
+      const randomTag = Math.random().toString(36).substring(2, 6).toUpperCase();
+      const voucherCode = `${BUSINESS_CONFIG.voucherPrefix}-${convertibleBirr}BR-${randomTag}`;
+
+      playerProgress.totalCoins -= coinsUsed;
+      playerProgress.activeVoucher = {
+        birr: convertibleBirr,
+        code: voucherCode
+      };
+      saveProgress();
+
+      // Send Birr Claim Event to Givana Parent Window / Wallet
+      notifyGivanaParent('GIVANA_BIRR_CLAIM', {
+        birrAmount: convertibleBirr,
+        coinsSpent: coinsUsed,
+        voucherCode
+      });
+
+      sfx.levelComplete();
+      openBirrWallet();
+      showToast(
+        GIVANA_CONTEXT.isEmbedded
+          ? `Sent ${convertibleBirr} Birr (${coinsUsed} Coins) to your Givana Wallet!`
+          : `Converted ${coinsUsed} Coins into ${convertibleBirr} Birr Voucher!`
+      );
+    }
+
+    function copyTextSafe(text) {
+      const inp = document.createElement('input');
+      inp.value = text;
+      document.body.appendChild(inp);
+      inp.select();
+      try {
+        document.execCommand('copy');
+        showToast(`Copied: ${text}`);
+      } catch (e) {
+        showToast(`Code: ${text}`);
+      }
+      document.body.removeChild(inp);
+    }
+
+    function applyBranding() {
+      document.getElementById('ui-brand-title').textContent = BUSINESS_CONFIG.brandName;
+      document.getElementById('start-brand-name').textContent = BUSINESS_CONFIG.brandName;
+      document.getElementById('ui-footer-brand').textContent = BUSINESS_CONFIG.brandName;
+      updateWalletHeaderUI();
+    }
+
+    function openConfig() {
+      if (state.running) state.paused = true;
+      document.getElementById('cfg-brand').value = BUSINESS_CONFIG.brandName;
+      document.getElementById('cfg-rate').value = BUSINESS_CONFIG.coinsPerBirr;
+      document.getElementById('cfg-min-birr').value = BUSINESS_CONFIG.minRedeemBirr;
+      document.getElementById('cfg-penalty').value = BUSINESS_CONFIG.mistakePenalty ?? 5;
+      document.getElementById('cfg-prefix').value = BUSINESS_CONFIG.voucherPrefix;
+      document.getElementById('cfg-url').value = BUSINESS_CONFIG.storeUrl || '';
+      document.getElementById('screen-config').classList.remove('hidden-panel');
+    }
+
+    function saveConfig() {
+      BUSINESS_CONFIG.brandName = document.getElementById('cfg-brand').value.trim() || "EcoBloom Store";
+      BUSINESS_CONFIG.coinsPerBirr = Math.max(1, parseInt(document.getElementById('cfg-rate').value, 10) || 10);
+      BUSINESS_CONFIG.minRedeemBirr = Math.max(1, parseInt(document.getElementById('cfg-min-birr').value, 10) || 5);
+      const parsedPenalty = parseInt(document.getElementById('cfg-penalty').value, 10);
+      BUSINESS_CONFIG.mistakePenalty = Number.isNaN(parsedPenalty) ? 5 : Math.max(0, parsedPenalty);
+      BUSINESS_CONFIG.voucherPrefix = document.getElementById('cfg-prefix').value.trim() || "ECO-ETB";
+      BUSINESS_CONFIG.storeUrl = document.getElementById('cfg-url').value.trim();
+
+      localStorage.setItem('ecobloom_v2_biz', JSON.stringify(BUSINESS_CONFIG));
+      applyBranding();
+      document.getElementById('screen-config').classList.add('hidden-panel');
+      if (state.running) state.paused = false;
+      showToast("Business & Birr settings saved!");
+    }
+
+    /**
+     * =========================================================================
+     * EVENT LISTENERS
+     * =========================================================================
+     */
+    window.addEventListener('resize', resizeCanvas);
+
+    canvas.addEventListener('mousemove', (e) => {
+      if (state.running && !state.paused) moveShieldTo(e.clientX);
+    });
+
+    canvas.addEventListener('mousedown', (e) => {
+      handleCanvasTap(e.clientX, e.clientY);
+    });
+
+    canvas.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      if (state.running && !state.paused && e.touches[0]) {
+        moveShieldTo(e.touches[0].clientX);
+      }
+    }, { passive: false });
+
+    canvas.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      if (e.touches[0]) {
+        handleCanvasTap(e.touches[0].clientX, e.touches[0].clientY);
+      }
+    }, { passive: false });
+
+    document.getElementById('btn-start-game').addEventListener('click', () => {
+      sfx.init();
+      startLevel(playerProgress.maxUnlockedLevel - 1);
+    });
+
+    document.getElementById('btn-start-map').addEventListener('click', openLevelMap);
+    document.getElementById('btn-open-levels').addEventListener('click', openLevelMap);
+    document.getElementById('btn-lose-map').addEventListener('click', openLevelMap);
+    document.getElementById('btn-close-levels').addEventListener('click', () => {
+      document.getElementById('screen-levels').classList.add('hidden-panel');
+      if (state.running) state.paused = false;
+    });
+    document.getElementById('btn-levels-back').addEventListener('click', () => {
+      document.getElementById('screen-levels').classList.add('hidden-panel');
+      if (state.running) state.paused = false;
+    });
+
+    document.getElementById('btn-retry-level').addEventListener('click', () => startLevel(state.levelIdx));
+
+    document.getElementById('btn-open-wallet').addEventListener('click', openBirrWallet);
+    document.getElementById('btn-win-redeem').addEventListener('click', openBirrWallet);
+    document.getElementById('btn-close-wallet').addEventListener('click', () => {
+      document.getElementById('screen-wallet').classList.add('hidden-panel');
+      if (state.running) state.paused = false;
+    });
+    document.getElementById('btn-wallet-done').addEventListener('click', () => {
+      document.getElementById('screen-wallet').classList.add('hidden-panel');
+      if (state.running) state.paused = false;
+    });
+
+    document.getElementById('btn-generate-voucher').addEventListener('click', convertCoinsToBirrVoucher);
+    document.getElementById('btn-copy-voucher').addEventListener('click', () => {
+      copyTextSafe(document.getElementById('voucher-code-text').textContent);
+    });
+
+    document.getElementById('btn-sound').addEventListener('click', () => {
+      sfx.muted = !sfx.muted;
+      document.getElementById('sound-icon').textContent = sfx.muted ? '🔇' : '🔊';
+    });
+
+    document.getElementById('btn-config').addEventListener('click', openConfig);
+    document.getElementById('btn-close-config').addEventListener('click', () => {
+      document.getElementById('screen-config').classList.add('hidden-panel');
+      if (state.running) state.paused = false;
+    });
+    document.getElementById('btn-save-config').addEventListener('click', saveConfig);
+
+    window.onload = function () {
+      applyBranding();
+      resizeCanvas();
+      initLevelAnimals(LEVELS[0]);
+      updateHUD();
+      notifyGivanaParent('GIVANA_GAME_READY', { maxLevels: 20 });
+      requestAnimationFrame(gameLoop);
+    };
+  </script>
+</body>
+</html>
