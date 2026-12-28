@@ -587,7 +587,7 @@ Object.assign(DICT.ar,{"auth.login":"تسجيل الدخول","auth.register":"�
 // ---- roles
 const ROLE_LABEL={VISITOR:"Visitor",MEMBER:"Member",SPONSOR:"Sponsor",CHARITY_PARTNER:"Charity Partner",ADMIN:"Admin",SUPER_ADMIN:"Super Admin"};
 const role=()=>S.session&&S.users[S.session]?(S.users[S.session].role||"MEMBER"):"VISITOR";
-const can=p=>role()!=="VISITOR"&&(rbac()[role()]||[]).includes(p);
+const can=p=>(p==="blog:manage"&&(srvRole("ADMIN")||srvRole("SUPER_ADMIN")))||role()!=="VISITOR"&&(rbac()[role()]||[]).includes(p);
 const TAB_PERM={home:null,profile:null,impact:null,wallet:"donation:create",campaigns:"donation:create",network:"donation:create",pay:"donation:create",market:"rewards:browse",tasks:null,help:"impact:request",sponsors:"store:manage",admin:"audit:read"};
 const TAB_ROLE={wallet:["MEMBER"],campaigns:["MEMBER"],network:["MEMBER"],pay:["MEMBER"],sponsors:["SPONSOR"],tasks:["MEMBER"],help:["MEMBER","CHARITY_PARTNER"]};
 const srvStaff=()=>{try{return !!(AC.session&&!AC.session.needsSetup&&["ADMIN","SUPER_ADMIN"].includes(AC.session.role))}catch(e){return false}};
@@ -1626,7 +1626,7 @@ function bTx(fn,action,ref){const snap=JSON.stringify([S.blog,S.media]);try{fn()
  audit(action,ref);save();return true}
 const bDeny=perm=>{if(!can(perm||"blog:manage")){toast(t("blog.a.perm"));return true}return false};
 function bDiscard(){if(!bed)return;bed.added.forEach(id=>{const m=S.media.find(x=>x.id===id);if(m&&m.idb)idb.del(m.idb);S.media=S.media.filter(x=>x.id!==id)});bed=null}
-function blogAdmin(){if(bed&&(bed.owner!==S.session||!can("blog:manage")))bDiscard();if(!can("blog:manage"))return;const d=document.createElement("div");d.className="card";d.id="blogadm";$("app").appendChild(d);bAdminDraw()}
+function blogAdmin(){if(bed&&(bed.owner!==S.session||!can("blog:manage")))bDiscard();if(!can("blog:manage")||(ctLive()&&bsFor!==FIN.token))return;if($("blogadm"))return;const d=document.createElement("div");d.className="card";d.id="blogadm";$("app").appendChild(d);bAdminDraw()}
 function bAdminDraw(){const d=$("blogadm");if(!d)return;if(bed)return bEditorDraw(d);
  const P=[...S.blog.posts].sort((a,b)=>b.updated-a.updated).filter(p=>(!bAdm.st||bEff(p)===bAdm.st)&&(!bAdm.q||(p.title+" "+p.summary).toLowerCase().includes(bAdm.q.toLowerCase())));
  const cnt=s=>S.blog.posts.filter(p=>bEff(p)===s).length,sts=["DRAFT","SCHEDULED","PUBLISHED","ARCHIVED"];
@@ -3386,14 +3386,19 @@ const CTK={blog:"BLOG",health:"HEALTH",edu:"EDU",biz:"BIZ",jobs:"JOBS"},ctLive=(
 async function ctPage(key,title,back){const kind=CTK[key],app=$("app"),am=S.lang==="am";app.innerHTML=`<div class="ct">${back?'<button class="btn" id="ctb">←</button>':""}<h2>${esc(title)}</h2><div id="ctl">…</div></div>`;const box=$("ctl");if(back)$("ctb").onclick=()=>{bn.view="overview";render()};
  try{const r=await bnApi("/content?kind="+kind);box.innerHTML=r.items.map(x=>`<article class="card">${x.image?`<img src="${esc(x.image)}" alt="" style="max-width:100%">`:""}<h3>${esc(x.title)}</h3><p style="white-space:pre-wrap">${esc(x.body)}</p><small>${esc(new Date(Number(x.created_ms)).toLocaleDateString())}</small></article>`).join("")||`<p>${am?"ገና የታተመ ነገር የለም።":"Nothing published yet."}</p>`}catch(e){box.textContent=String(e.message||e)}}
 const ctBlog=blogPage,ctBen=benefitsPage;
-blogPage=function(){return ctLive()?ctPage("blog","Blog"):ctBlog()};
+/* The demo blog and its editor, unchanged in look, with its data kept on the server. */
+let bsLast=null,bsBusy=false,bsFor=null;
+const bsDoc=()=>({posts:S.blog.posts,cats:S.blog.cats,featuredId:S.blog.featuredId,media:S.media.filter(m=>m.ownerType==="BLOG")});
+async function bsLoad(){const who=FIN.token||"visitor";if(bsBusy||bsFor===who)return;bsBusy=true;try{const d=await bnApi("/blog");S.blog.posts=d.posts;if(d.cats.length)S.blog.cats=d.cats;S.blog.featuredId=d.featuredId;S.blog.seeded=true;S.media=S.media.filter(m=>m.ownerType!=="BLOG").concat(d.media);bsFor=who;bsLast=JSON.stringify(bsDoc());if(tab==="blog")render();else if(tab==="admin")blogAdmin()}catch(e){toast(String(e.message||e))}bsBusy=false}
+blogPage=function(){ctBlog();if(ctLive())bsLoad()};
+setInterval(async()=>{if(tab==="admin"&&FIN.token&&(srvRole("ADMIN")||srvRole("SUPER_ADMIN")))bsLoad();if(bsBusy||bsFor!==FIN.token||!FIN.token||!(srvRole("ADMIN")||srvRole("SUPER_ADMIN")))return;const d=bsDoc(),j=JSON.stringify(d);if(j===bsLast)return;bsBusy=true;try{await bnApi("/admin/blog",{method:"POST",body:d});bsLast=j;toast("✓")}catch(e){toast(String(e.message||e))}bsBusy=false},2000);
 benefitsPage=function(){const v=bn.view;return ctLive()&&CTK[v]?ctPage(v,{health:"Health",edu:"Education",biz:"Discounts",jobs:"Jobs"}[v],true):ctBen()};
 async function ctAdmin(){if(tab!=="admin"||!srvStaff()||$("ctadm"))return;const el=document.createElement("div");el.id="ctadm";el.className="card";$("app").appendChild(el);
  const v=i=>$(i).value,post=async(u,b)=>{try{await bnApi(u,{method:"POST",body:b});toast("✓");el.remove()}catch(e){toast(String(e.message||e))}};
  let st=null,items=[];if(srvRole("SUPER_ADMIN"))try{st=await bnApi("/admin/staff")}catch(e){}
  try{for(const k of Object.values(CTK))items.push(...(await bnApi("/content?kind="+k)).items)}catch(e){}
  const opts=(a,s)=>a.map(x=>`<option ${x===s?"selected":""}>${x}</option>`).join("");
- el.innerHTML=(st?`<h3>Roles</h3>${st.items.map(u=>`<p>${esc(u.email)} <select data-ro="${esc(u.email)}">${opts(st.roles,u.role)}</select></p>`).join("")||"<p>No staff yet.</p>"}<input id="stE" type="email" placeholder="Email"><input id="stP" type="password" placeholder="Temporary password" autocomplete="new-password"><select id="stR">${opts(st.roles)}</select><button class="btn pri" id="stGo">Add staff</button>`:"")+`<h3>Blog &amp; benefits</h3><select id="ctK">${opts(Object.values(CTK))}</select><input id="ctT" placeholder="Title"><textarea id="ctX" placeholder="Text"></textarea><input id="ctI" placeholder="Picture link (https://, optional)"><button class="btn pri" id="ctGo">Publish</button>${items.map(x=>`<p>${esc(x.kind)} · ${esc(x.title)} <button class="btn" data-del="${esc(x.id)}">✕</button></p>`).join("")}`;
+ el.innerHTML=(st?`<h3>Roles</h3>${st.items.map(u=>`<p>${esc(u.email)} <select data-ro="${esc(u.email)}">${opts(st.roles,u.role)}</select></p>`).join("")||"<p>No staff yet.</p>"}<input id="stE" type="email" placeholder="Email"><input id="stP" type="password" placeholder="Temporary password" autocomplete="new-password"><select id="stR">${opts(st.roles)}</select><button class="btn pri" id="stGo">Add staff</button>`:"")+`<h3>Blog &amp; benefits</h3><select id="ctK">${opts(Object.values(CTK).slice(1))}</select><input id="ctT" placeholder="Title"><textarea id="ctX" placeholder="Text"></textarea><input id="ctI" placeholder="Picture link (https://, optional)"><button class="btn pri" id="ctGo">Publish</button>${items.map(x=>`<p>${esc(x.kind)} · ${esc(x.title)} <button class="btn" data-del="${esc(x.id)}">✕</button></p>`).join("")}`;
  $("ctGo").onclick=()=>post("/admin/content",{kind:v("ctK"),title:v("ctT"),body:v("ctX"),image:v("ctI")});
  if(st){$("stGo").onclick=()=>post("/admin/staff",{email:v("stE"),password:v("stP"),role:v("stR")});el.querySelectorAll("[data-ro]").forEach(s=>s.onchange=()=>post("/admin/staff/role",{email:s.dataset.ro,role:s.value}))}
  el.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{if(!b.dataset.sure){b.dataset.sure=1;b.textContent="✕?";return}post("/admin/content/remove",{id:b.dataset.del})})}
