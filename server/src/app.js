@@ -4,7 +4,7 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ content: CT, storeInfo: SI, treasury: TY, gate: GT, engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, live: LV, liveGames: LG, giftBox: GB, tasks: TK, taskPlay: TP, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ idCard: IC, perms: PM, content: CT, storeInfo: SI, treasury: TY, gate: GT, engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, live: LV, liveGames: LG, giftBox: GB, tasks: TK, taskPlay: TP, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', ...(env === 'production' ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' } : {}), 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   // Behind a load balancer every request arrives from the proxy's address, so the per-IP limits would hit everyone at once. With GIVANA_TRUST_PROXY=1 the
@@ -20,7 +20,7 @@ function buildServer({ content: CT, storeInfo: SI, treasury: TY, gate: GT, engin
       const url = new URL(req.url, 'http://x'), p = url.pathname, q = url.searchParams;
       const bearer = (req.headers.authorization || '').replace(/^Bearer /, '');
       const legacyOk = env !== 'production' || process.env.GIVANA_ALLOW_LEGACY_TOKENS === '1';   // hand-minted tokens (tools/mint-token.js) are a sandbox aid; production uses real sessions
-      const actor = (legacyOk ? verifyToken(bearer, secret) : null) || (ACC ? await ACC.sessionActor(bearer) : null);
+      let actor = (legacyOk ? verifyToken(bearer, secret) : null) || (ACC ? await ACC.sessionActor(bearer) : null);
       const raw = req.method === 'POST' ? await readRaw(req) : '';
       let body = {}; try { body = raw ? JSON.parse(raw) : {}; } catch { return send(res, 400, { error: 'BAD_JSON' }); }
       if (body === null || typeof body !== 'object' || Array.isArray(body)) return send(res, 400, { error: 'BAD_JSON', message: 'a JSON object is required' });   // null, arrays and bare values would crash handlers that read fields
@@ -28,7 +28,9 @@ function buildServer({ content: CT, storeInfo: SI, treasury: TY, gate: GT, engin
       if (p === '/health') return send(res, 200, { ok: true, env });   // liveness: the process is up
       if (p === '/ready') { try { await engine.get('SELECT 1 AS ok'); return send(res, 200, { ok: true }); } catch { return send(res, 503, { ok: false }); } }   // readiness: the database answers (no detail is ever returned)
       if (CT && p === '/blog' && req.method === 'GET') return send(res, 200, await CT.blog(actor));
+      if (PM && actor) { const g = await PM.gate(actor, req.method, p); if (g.deny) return send(res, 403, { error: 'FORBIDDEN', message: 'your role does not have the permission ' + g.deny }); actor = g.actor; }
       if (CT && p === '/content' && req.method === 'GET') return send(res, 200, await CT.list(q.get('kind')));
+      if (IC && p === '/id-check' && req.method === 'GET') { limit('idc:' + clientIp(req), 60, 60e3); return send(res, 200, await IC.check(q.get('code'))); }
       if (p === '/public/policy' && req.method === 'GET') return send(res, 200, await B.publicPolicy());   // non-sensitive: amounts, thresholds, limits
       if (LV && req.method === 'POST' && p === '/webhooks/livekit') {   // signed by LiveKit; the SDK checks the signature on the RAW body; this route can only end a stream
         let r; try { r = await LV.webhook(raw, req.headers.authorization); } catch (e) { if (e && e.code === 'LIVE_NOT_CONFIGURED') return send(res, 503, { error: 'LIVE_NOT_CONFIGURED' }); return send(res, 401, { error: 'BAD_WEBHOOK_AUTH' }); }
@@ -230,7 +232,14 @@ function buildServer({ content: CT, storeInfo: SI, treasury: TY, gate: GT, engin
       if (UW && p === '/me/wallet' && req.method === 'GET') return send(res, 200, await UW.myWallet(actor, { source: q.get('source'), limit: q.get('limit') }));
       if (W && p === '/me/wallet' && req.method === 'GET') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); return send(res, 200, { balances: await W.balances(actor.id) }); }
       if (MP) {   // ---- manual payments (bank transfer / mobile money until a digital provider exists): member reports, an Admin checks, a different Super Admin approves ----
-        if (CT && p === '/admin/blog' && req.method === 'POST') return send(res, 200, await CT.saveBlog(body, actor));
+        if (IC && p === '/me/id-card' && req.method === 'GET') return send(res, 200, await IC.mine(actor));
+      if (IC && p === '/me/id-card' && req.method === 'POST') return send(res, 200, await IC.save(body, actor));
+      if (IC && p === '/admin/id-card/block' && req.method === 'POST') return send(res, 200, await IC.block(body, actor));
+      if (IC && p === '/admin/id-card/blocked' && req.method === 'GET') return send(res, 200, await IC.blockedList(actor));
+      if (PM && p === '/me/permissions' && req.method === 'GET') return send(res, 200, await PM.mine(actor));
+      if (PM && p === '/admin/permissions' && req.method === 'GET') return send(res, 200, await PM.table(actor));
+      if (PM && p === '/admin/permissions' && req.method === 'POST') return send(res, 200, await PM.save(body, actor));
+      if (CT && p === '/admin/blog' && req.method === 'POST') return send(res, 200, await CT.saveBlog(body, actor));
       if (CT && p === '/admin/content' && req.method === 'POST') return send(res, 200, await CT.add(body, actor));
       if (CT && p === '/admin/content/remove' && req.method === 'POST') return send(res, 200, await CT.remove(body, actor));
       if (p === '/admin/staff' && req.method === 'GET') return send(res, 200, await ACC.listStaff(actor));

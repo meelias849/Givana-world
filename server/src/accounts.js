@@ -52,7 +52,7 @@ CREATE TRIGGER IF NOT EXISTS mn_no_update BEFORE UPDATE ON member_numbers BEGIN 
 CREATE TRIGGER IF NOT EXISTS mn_no_delete BEFORE DELETE ON member_numbers BEGIN SELECT RAISE(ABORT,'member numbers are never deleted'); END;
 `;
 
-const STAFF_ROLES = new Set(['ADMIN', 'FINANCE', 'EDIR_OFFICER', 'HONOR_REVIEWER', 'SPONSOR', 'CHARITY_PARTNER']);   // SUPER_ADMIN is created only by the bootstrap tool
+const STAFF_ROLES = new Set(['ADMIN', 'FINANCE', 'EDIR_OFFICER', 'HONOR_REVIEWER', 'SPONSOR', 'CHARITY_PARTNER', 'MEDIA_MANAGER']);   // SUPER_ADMIN is created only by the bootstrap tool
 const LIMITS = { maxFailed: 5, lockMs: 15 * 60e3, verifyTtlMs: 24 * 3600e3, resetTtlMs: 3600e3, sessionTtlMs: 12 * 3600e3, mfaChallengeMs: 5 * 60e3 };
 const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const newToken = () => crypto.randomBytes(32).toString('base64url');

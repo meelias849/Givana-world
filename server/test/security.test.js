@@ -86,7 +86,7 @@ test('S6. the route list is complete, every route needs a login except the delib
   try {
     assert.ok(routes.length >= 100, 'route extraction found ' + routes.length);
     const open = []; for (const r of routes) { const x = await t.call(r.method, r.path); if (x.status !== 401) open.push(`${r.method} ${r.path} ${x.status}`); }
-    assert.deepEqual(open, ['GET /blog 200', 'GET /content 400', 'GET /public/policy 200', 'GET /live/gifts 200', 'GET /live 200']);       // a new public route must be added here on purpose (published blog posts, the gift list and live streams are public)
+    assert.deepEqual(open, ['GET /blog 200', 'GET /content 400', 'GET /id-check 400', 'GET /public/policy 200', 'GET /live/gifts 200', 'GET /live 200']);       // a new public route must be added here on purpose (published blog posts, the gift list and live streams are public)
     const wrong = [];
     for (const r of routes.filter(r => /^\/(admin|system)\//.test(r.path))) for (const [who, tok] of [['member session', t.member], ['SPONSOR', t.tok('SPONSOR')], ['CHARITY_PARTNER', t.tok('CHARITY_PARTNER')]]) {
       const x = await t.call(r.method, r.path, tok); if (x.status !== 403) wrong.push(`${who} ${r.method} ${r.path} -> ${x.status}`);
