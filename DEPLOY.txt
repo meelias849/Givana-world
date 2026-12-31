@@ -1,0 +1,5 @@
+Givana deploy
+1. Super Admin: Download backup.
+2. server/  -> branch givana-integration (AletCloud deploys it). No NEW migration. If the start log says the table site_content is missing, apply server/db/postgres/019_site_content.sql (or set GIVANA_AUTO_MIGRATE=1 for one deploy).
+3. docs/index.html -> branch main, folder /docs (public site).
+4. Open the site in a private window and check: sign-in, Rewards, About Us, Revival switch.
