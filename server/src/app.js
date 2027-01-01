@@ -31,6 +31,9 @@ function buildServer({ finance: FD, portal: SPN, about: AB, revival: RV, cafe: C
       if (PM && actor) { const g = await PM.gate(actor, req.method, p); if (g.deny) return send(res, 403, { error: 'FORBIDDEN', message: 'your role does not have the permission ' + g.deny }); actor = g.actor; }
       // until the month's reward is decided, a member can change nothing else
       if (RV && actor && actor.role === 'MEMBER' && req.method === 'POST' && p.startsWith('/me/') && !/^\/me\/(revival|giving)/.test(p) && (await RV.status(actor)).required) return send(res, 403, { error: 'REVIVAL_REQUIRED', message: 'decide your Revival reward first' });
+      // a new member opens nothing else until the registration fee and first monthly contribution are approved
+      if (GT && actor && actor.role === 'MEMBER' && (p.startsWith('/me/') || req.method === 'POST') && !/^\/(me\/(manual-payments|gate|profile|permissions|about-info)|auth\/)/.test(p) && (await GT.status(actor)).locked)
+        return send(res, 403, { error: 'PAYMENT_REQUIRED', message: 'pay the registration fee and monthly contribution, then wait for approval' });
       if (CT && p === '/content' && req.method === 'GET') return send(res, 200, await CT.list(q.get('kind')));
       if (IC && p === '/id-check' && req.method === 'GET') { limit('idc:' + clientIp(req), 60, 60e3); return send(res, 200, await IC.check(q.get('code'))); }
       if (MD && p === '/videos' && req.method === 'GET') return send(res, 200, await MD.list(actor));
@@ -302,7 +305,7 @@ function buildServer({ finance: FD, portal: SPN, about: AB, revival: RV, cafe: C
         }
         if (p === '/manual-payments/info' && req.method === 'GET') return send(res, 200, await MP.settings());
         if (p === '/me/manual-payments' && req.method === 'GET') return send(res, 200, await MP.mine(actor.id));
-        if (p === '/me/manual-payments' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); const cc = GT ? await GT.country(actor.id) : ''; if (cc && cc !== 'ET') return send(res, 400, { error: 'BAD_CURRENCY', message: 'ETB payments are only for members registered in Ethiopia' }); limit('manualpay:' + actor.id, 10, 3600e3); return send(res, 200, await MP.submit({ member: actor.id, kind: body.kind, amount: body.amount, bankReference: body.bankReference, paidOn: body.paidOn, caseId: body.caseId, receipt: body.receipt, idemKey: body.idemKey })); }
+        if (p === '/me/manual-payments' && req.method === 'POST') { if (actor.role !== 'MEMBER') return send(res, 403, { error: 'FORBIDDEN' }); if (GT) await GT.order(actor, body && body.kind); const cc = GT ? await GT.country(actor.id) : ''; if (cc && cc !== 'ET') return send(res, 400, { error: 'BAD_CURRENCY', message: 'ETB payments are only for members registered in Ethiopia' }); limit('manualpay:' + actor.id, 10, 3600e3); return send(res, 200, await MP.submit({ member: actor.id, kind: body.kind, amount: body.amount, bankReference: body.bankReference, paidOn: body.paidOn, caseId: body.caseId, receipt: body.receipt, idemKey: body.idemKey })); }
         if ((m = /^\/me\/manual-payments\/(\d+)\/cancel$/.exec(p)) && req.method === 'POST') return send(res, 200, await MP.cancel(m[1], actor.id));
         if (p === '/admin/manual-payments' && req.method === 'GET') return send(res, 200, await MP.adminList(actor, q.get('status')));
         if (p === '/admin/manual-payments/config' && req.method === 'POST') return send(res, 200, await MP.configure(body, actor));

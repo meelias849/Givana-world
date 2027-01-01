@@ -15,13 +15,24 @@ async function attachGate(engine, manualPay) {
     const m = actor.id, p = await row(m), pays = await all("SELECT kind,status FROM manual_payments WHERE member=? AND kind IN ('REGISTRATION','MONTHLY')", m);
     const has = (k, s) => pays.some(x => x.kind === k && s.includes(x.status));
     const registration = has('REGISTRATION', ['APPROVED']), monthly = has('MONTHLY', ['APPROVED']);
-    const pending = ['REGISTRATION', 'MONTHLY'].every(k => has(k, ['APPROVED', 'SUBMITTED', 'VERIFIED']));
+    const waiting = ['REGISTRATION', 'MONTHLY'].every(k => has(k, ['APPROVED', 'SUBMITTED', 'VERIFIED'])) && !(registration && monthly);
     // Only Ethiopian members can be gated today: there is no foreign-currency payment channel yet.
     const open = !!(await manualPay.settings()).enabled;
-    const mustPay = !!(p && Number(p.gated) && p.country === 'ET' && open && !(registration && monthly) && !pending);
+    const mustPay = !!(p && Number(p.gated) && p.country === 'ET' && open && !(registration && monthly));   // open only after both are approved
+    // Has this month's contribution been reported or paid? Used for the reminder; it blocks nothing.
+    const now = new Date(clock()), first = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1), period = now.toISOString().slice(0, 7);
+    const paid = (await get("SELECT COUNT(*) c FROM manual_payments WHERE member=? AND kind='MONTHLY' AND status IN ('SUBMITTED','VERIFIED','APPROVED') AND created_ms>=?", m, first)).c
+      + (await get("SELECT COUNT(*) c FROM payments WHERE member=? AND kind='MONTHLY' AND status='VERIFIED' AND (period=? OR verified_ms>=?)", m, period, first)).c;
+    const monthlyDue = open && !mustPay && (!p || p.country === 'ET' || !p.country) && Number(paid) === 0;
     const skipped = p && p.skipped_ms !== null ? Number(p.skipped_ms) : null;
     return { country: p ? p.country : '', fullName: (p && p.full_name) || '', phone: (p && p.phone) || '', city: (p && p.city) || '', photo: (p && p.photo) || '',
-      registration, monthly, mustPay, canSkip: mustPay && skipped === null, locked: mustPay && skipped !== null && clock() > skipped + DAY, skipEndsMs: skipped === null ? null : skipped + DAY };
+      registration, monthly, waiting, monthlyDue, registrationSent: has('REGISTRATION', ['SUBMITTED', 'VERIFIED', 'APPROVED']), monthlySent: has('MONTHLY', ['SUBMITTED', 'VERIFIED', 'APPROVED']), mustPay, canSkip: false, locked: mustPay, skipEndsMs: skipped === null ? null : skipped + DAY };
+  }
+  // Order of payments for a new member: registration fee first, then the monthly contribution, then everything else after approval.
+  async function order(actor, kind) {
+    const s = await status(actor), p = await row(actor.id);
+    if (!p || !Number(p.gated) || p.country !== 'ET' || kind === 'REGISTRATION' || s.registration || (kind === 'MONTHLY' && s.registrationSent)) return;
+    throw err('REGISTRATION_FIRST', 'pay the registration fee first');
   }
   async function skip(actor) {
     await run('UPDATE member_profile SET skipped_ms=? WHERE member=? AND skipped_ms IS NULL', clock(), actor.id);   // once only
@@ -39,6 +50,6 @@ async function attachGate(engine, manualPay) {
   }
   const country = async m => { const p = await row(m); return p ? p.country : ''; };
   const photo = async m => { const p = await row(m); return (p && p.photo) || ''; };   // the one picture: account and Live use it
-  return { status, skip, save, country, photo };
+  return { status, order, skip, save, country, photo };
 }
 module.exports = { attachGate };

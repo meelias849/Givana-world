@@ -104,19 +104,20 @@ async function attachManualPayments(engine, { purchases, pay } = {}) {
     });
   }
 
+  const checker = actor => { if (!actor || actor.role !== 'FINANCE') authorize(actor, 'ADMIN'); };
   async function adminList(actor, status) {
-    authorize(actor, 'ADMIN'); const st = status && ['SUBMITTED', 'VERIFIED', 'APPROVED', 'REJECTED', 'CANCELLED'].includes(status) ? status : null;
+    checker(actor); const st = status && ['SUBMITTED', 'VERIFIED', 'APPROVED', 'REJECTED', 'CANCELLED'].includes(status) ? status : null;
     const rows = await all(`SELECT p.*, r.sha256, r.size_bytes, (SELECT COUNT(*) FROM manual_payment_receipts r2 WHERE r2.sha256 = r.sha256 AND r2.payment_id <> p.id) AS same_receipt FROM manual_payments p LEFT JOIN manual_payment_receipts r ON r.payment_id = p.id ${st ? 'WHERE p.status = ?' : ''} ORDER BY p.id DESC LIMIT 300`, ...(st ? [st] : []));
     return rows.map(p => view(p, { receiptBytes: p.size_bytes, receiptSeenBefore: p.same_receipt > 0 }));
   }
   async function receipt(id, actor) {
-    authorize(actor, 'ADMIN'); const r = await get('SELECT mime, data FROM manual_payment_receipts WHERE payment_id=?', Number(id)); if (!r) throw err('NOT_FOUND', 'no receipt');
+    checker(actor); const r = await get('SELECT mime, data FROM manual_payment_receipts WHERE payment_id=?', Number(id)); if (!r) throw err('NOT_FOUND', 'no receipt');
     await audit(actor, 'MANUAL_RECEIPT_VIEWED', String(id), {}); return { mime: r.mime, dataBase64: r.data };
   }
 
   // The Admin compares the report with the real bank statement and types the amount that really arrived.
   async function verify(id, { verifiedAmount, note } = {}, actor) {
-    authorize(actor, 'ADMIN');
+    checker(actor);
     const minor = M.toMinor(verifiedAmount); if (!(Number.isInteger(minor) && minor > 0)) throw err('BAD_AMOUNT', 'enter the amount you see on the bank statement');
     return await tx(async () => {
       const p = await get('SELECT * FROM manual_payments WHERE id=?', Number(id)); if (!p) throw err('NOT_FOUND', 'payment not found');
@@ -129,7 +130,7 @@ async function attachManualPayments(engine, { purchases, pay } = {}) {
     });
   }
   async function reject(id, reason, actor) {
-    authorize(actor, 'ADMIN'); const why = String(reason || '').trim(); if (why.length < 5) throw err('REASON_REQUIRED', 'give a reason of at least 5 characters');
+    checker(actor); const why = String(reason || '').trim(); if (why.length < 5) throw err('REASON_REQUIRED', 'give a reason of at least 5 characters');
     return await tx(async () => {
       const p = await get('SELECT * FROM manual_payments WHERE id=?', Number(id)); if (!p) throw err('NOT_FOUND', 'payment not found');
       if (!['SUBMITTED', 'VERIFIED'].includes(p.status)) throw err('BAD_STATUS', 'this payment can no longer be rejected');
@@ -141,11 +142,11 @@ async function attachManualPayments(engine, { purchases, pay } = {}) {
 
   // Second signature. Only now does the money enter the books, through the normal door, so every normal rule applies.
   async function approve(id, actor) {
-    authorize(actor, 'SUPER_ADMIN'); if (typeof pay !== 'function') throw err('NOT_CONFIGURED', 'payment posting is not connected');
+    authorize(actor, 'ADMIN'); if (typeof pay !== 'function') throw err('NOT_CONFIGURED', 'payment posting is not connected');
     const p = await get('SELECT * FROM manual_payments WHERE id=?', Number(id)); if (!p) throw err('NOT_FOUND', 'payment not found');
     if (p.status === 'APPROVED') return view(p, { duplicate: true });
-    if (p.status !== 'VERIFIED') throw err('BAD_STATUS', 'an Admin must check this payment against the bank statement first');
-    if (String(actor.id) === String(p.verified_by)) throw err('SEPARATION_OF_DUTIES', 'a different Super Admin must approve a payment that you checked');
+    if (p.status !== 'VERIFIED') throw err('BAD_STATUS', 'Finance or an Admin must check this payment against the bank statement first');
+    if (String(actor.id) === String(p.verified_by)) throw err('SEPARATION_OF_DUTIES', 'another Admin or the Super Admin must approve a payment that you checked');
     if (String(actor.id) === String(p.member)) throw err('FORBIDDEN', 'you cannot approve your own payment');
     const ev = { provider: 'MANUAL', providerRef: refOf(p.bank_reference), status: 'SUCCEEDED', kind: p.kind, member: p.member, caseId: p.case_id || undefined, amountMinor: p.verified_amount_minor, currency: 'ETB' };
     if (p.kind === 'POINT_PURCHASE') {
