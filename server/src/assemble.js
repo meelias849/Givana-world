@@ -32,6 +32,12 @@ const { attachGate } = require('./gate');
 const { attachTreasury } = require('./treasury');
 const { attachStoreInfo } = require('./storeinfo');
 const { attachIdCard } = require('./idcard');
+const { attachMedia } = require('./media');
+const { attachSponsorHub } = require('./sponsorhub');
+const { attachCafe } = require('./cafe');
+const { attachRevival } = require('./revival');
+const { attachAbout } = require('./aboutstats');
+const { attachSponsorPortal } = require('./sponsorportal');
 const { attachContent } = require('./content');
 const { attachPermissions } = require('./permissions');
 const { attachGiftBox } = require('./giftbox');
@@ -160,8 +166,14 @@ async function assemble(o) {
     const storeInfo = await attachStoreInfo(engine);
     const content = await attachContent(engine);
     const perms = await attachPermissions(engine);
+    const hub = await attachSponsorHub(engine);
+    const cafe = await attachCafe(engine, pointsFlow);
+    const about = await attachAbout(engine);
+    const portal = await attachSponsorPortal(engine, hub);
+    const revival = await attachRevival(engine, pointsFlow, giving);
+    const media = await attachMedia(engine);
     const idCard = await attachIdCard(engine, o.secret);
-    const server = buildServer({ storeInfo, content, perms, idCard, gate, treasury,
+    const server = buildServer({ storeInfo, content, portal, about, revival, cafe, hub, media, perms, idCard, gate, treasury,
         engine,
         benefits,
         giving,

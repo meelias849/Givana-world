@@ -53,9 +53,9 @@ async function attachWithdrawals(engine, opts = {}) {
 
   // ---- fee: always from the versioned rule in force, floor-rounded so a beneficiary is never overcharged by a cent ----
   async function feeFor(requested, ts) {
-    const r = await F.activeRule('WITHDRAWAL_FEE', ts), fee = M.mulDivFloor(requested, r.params.fee_bps, 10000);
+    const r = await F.activeRule('WITHDRAWAL_FEE', ts), off = engine.withdrawalFeeOff ? await engine.withdrawalFeeOff() : false, fee = off ? 0 : M.mulDivFloor(requested, r.params.fee_bps, 10000);
     const net = r.params.basis === 'DEDUCTED_FROM_REQUEST' ? requested - fee : requested;
-    return { ruleId: r.id, feeBps: r.params.fee_bps, basis: r.params.basis, feeMinor: fee, netMinor: net, debitMinor: net + fee };
+    return { ruleId: r.id, feeBps: off ? 0 : r.params.fee_bps, basis: r.params.basis, feeMinor: fee, netMinor: net, debitMinor: net + fee };
   }
   async function quote(recipientId, requestedMinor) {
     need(Number.isSafeInteger(requestedMinor) && requestedMinor > 0, 'BAD_AMOUNT', 'amount must be a positive whole number of cents');

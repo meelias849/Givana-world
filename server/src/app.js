@@ -4,7 +4,7 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ idCard: IC, perms: PM, content: CT, storeInfo: SI, treasury: TY, gate: GT, engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, live: LV, liveGames: LG, giftBox: GB, tasks: TK, taskPlay: TP, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ portal: SPN, about: AB, revival: RV, cafe: CF, hub: HB, media: MD, idCard: IC, perms: PM, content: CT, storeInfo: SI, treasury: TY, gate: GT, engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, live: LV, liveGames: LG, giftBox: GB, tasks: TK, taskPlay: TP, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', ...(env === 'production' ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' } : {}), 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   // Behind a load balancer every request arrives from the proxy's address, so the per-IP limits would hit everyone at once. With GIVANA_TRUST_PROXY=1 the
@@ -29,8 +29,14 @@ function buildServer({ idCard: IC, perms: PM, content: CT, storeInfo: SI, treasu
       if (p === '/ready') { try { await engine.get('SELECT 1 AS ok'); return send(res, 200, { ok: true }); } catch { return send(res, 503, { ok: false }); } }   // readiness: the database answers (no detail is ever returned)
       if (CT && p === '/blog' && req.method === 'GET') return send(res, 200, await CT.blog(actor));
       if (PM && actor) { const g = await PM.gate(actor, req.method, p); if (g.deny) return send(res, 403, { error: 'FORBIDDEN', message: 'your role does not have the permission ' + g.deny }); actor = g.actor; }
+      // until the month's reward is decided, a member can change nothing else
+      if (RV && actor && actor.role === 'MEMBER' && req.method === 'POST' && p.startsWith('/me/') && !/^\/me\/(revival|giving)/.test(p) && (await RV.status(actor)).required) return send(res, 403, { error: 'REVIVAL_REQUIRED', message: 'decide your Revival reward first' });
       if (CT && p === '/content' && req.method === 'GET') return send(res, 200, await CT.list(q.get('kind')));
       if (IC && p === '/id-check' && req.method === 'GET') { limit('idc:' + clientIp(req), 60, 60e3); return send(res, 200, await IC.check(q.get('code'))); }
+      if (MD && p === '/videos' && req.method === 'GET') return send(res, 200, await MD.list(actor));
+      if (HB && p === '/sponsorship' && req.method === 'GET') return send(res, 200, await HB.overview(actor));
+      if (HB && p === '/games' && req.method === 'GET') return send(res, 200, await HB.games(actor));
+      if (AB && p === '/stats/about' && req.method === 'GET') return send(res, 200, await AB.stats());
       if (p === '/public/policy' && req.method === 'GET') return send(res, 200, await B.publicPolicy());   // non-sensitive: amounts, thresholds, limits
       if (LV && req.method === 'POST' && p === '/webhooks/livekit') {   // signed by LiveKit; the SDK checks the signature on the RAW body; this route can only end a stream
         let r; try { r = await LV.webhook(raw, req.headers.authorization); } catch (e) { if (e && e.code === 'LIVE_NOT_CONFIGURED') return send(res, 503, { error: 'LIVE_NOT_CONFIGURED' }); return send(res, 401, { error: 'BAD_WEBHOOK_AUTH' }); }
@@ -236,6 +242,38 @@ function buildServer({ idCard: IC, perms: PM, content: CT, storeInfo: SI, treasu
       if (IC && p === '/me/id-card' && req.method === 'POST') return send(res, 200, await IC.save(body, actor));
       if (IC && p === '/admin/id-card/block' && req.method === 'POST') return send(res, 200, await IC.block(body, actor));
       if (IC && p === '/admin/id-card/blocked' && req.method === 'GET') return send(res, 200, await IC.blockedList(actor));
+      if (MD && p === '/me/videos' && req.method === 'POST') { limit('vid:' + (actor && actor.id), 10, 3600e3); return send(res, 200, await MD.start(body, actor)); }
+      if (MD && p === '/admin/videos/review' && req.method === 'POST') return send(res, 200, await MD.review(body, actor));
+      if (MD && p === '/admin/videos/limits' && req.method === 'POST') return send(res, 200, await MD.setConfig(body, actor));
+      if (MD && p === '/me/address' && req.method === 'GET') return send(res, 200, await MD.address(null, actor));
+      if (MD && p === '/me/address' && req.method === 'POST') return send(res, 200, await MD.address(body || {}, actor));
+      if (HB && p === '/me/sponsorship' && req.method === 'POST') { limit('spa:' + (actor && actor.id), 10, 3600e3); return send(res, 200, await HB.apply(body, actor)); }
+      if (HB && p === '/me/games' && req.method === 'POST') return send(res, 200, await HB.saveGame(body, actor));
+      if (HB && p === '/admin/sponsorships' && req.method === 'GET') return send(res, 200, await HB.list(actor));
+      if (HB && p === '/admin/sponsorships/decide' && req.method === 'POST') return send(res, 200, await HB.decide(body, actor));
+      if (HB && p === '/admin/fx' && req.method === 'POST') return send(res, 200, await HB.setRate(body, actor));
+      if (HB && p === '/admin/help-fee' && req.method === 'POST') return send(res, 200, await HB.setFee(body, actor));
+      if (RV && p === '/me/revival' && req.method === 'GET') return send(res, 200, await RV.status(actor));
+      if (RV && p === '/me/rewards' && req.method === 'GET') return send(res, 200, await RV.shop(actor));
+      if (RV && p === '/me/rewards/redeem' && req.method === 'POST') { limit('rw:' + (actor && actor.id), 20, 3600e3); return send(res, 200, await RV.redeem(body, actor)); }
+      if (RV && p === '/me/revival/choose' && req.method === 'POST') return send(res, 200, await RV.choose(body, actor));
+      if (RV && p === '/admin/revival' && req.method === 'GET') return send(res, 200, await RV.settings(actor));
+      if (RV && p === '/admin/revival' && req.method === 'POST') return send(res, 200, await RV.configure(body || {}, actor));
+      if (AB && p === '/me/about-info' && req.method === 'GET') return send(res, 200, await AB.info(null, actor));
+      if (AB && p === '/me/about-info' && req.method === 'POST') return send(res, 200, await AB.info(body || {}, actor));
+      if (SPN && p === '/me/sponsor' && req.method === 'GET') return send(res, 200, await SPN.portal(actor));
+      if (SPN && p === '/me/sponsor' && req.method === 'POST') { limit('spreg:' + (actor && actor.id), 10, 3600e3); return send(res, 200, await SPN.register(body, actor)); }
+      if (SPN && p === '/admin/sponsorship/overview' && req.method === 'GET') return send(res, 200, await SPN.manage(actor));
+      if (SPN && p === '/admin/sponsorship/plan' && req.method === 'POST') return send(res, 200, await SPN.savePlan(body, actor));
+      if (SPN && p === '/admin/sponsorship/review' && req.method === 'POST') return send(res, 200, await SPN.review(body, actor));
+      if (SPN && p === '/admin/sponsorship/payment' && req.method === 'POST') return send(res, 200, await SPN.verifyPayment(body, actor));
+      if (CF && p === '/me/cafe/find' && req.method === 'GET') return send(res, 200, await CF.find(q.get('id'), actor));
+      if (CF && p === '/me/cafe/pay' && req.method === 'POST') { limit('cafe:' + (actor && actor.id), 20, 3600e3); return send(res, 200, await CF.pay(body, actor)); }
+      if (CF && p === '/me/cafe/item' && req.method === 'POST') { limit('item:' + (actor && actor.id), 120, 3600e3); return send(res, 200, await CF.saveItem(body || {}, actor)); }
+      if (CF && p === '/me/cafe/wallet' && req.method === 'GET') return send(res, 200, await CF.wallet(actor));
+      if (CF && p === '/me/cafe/withdraw' && req.method === 'POST') { limit('cafew:' + (actor && actor.id), 10, 3600e3); return send(res, 200, await CF.request(body, actor)); }
+      if (CF && p === '/admin/cafe/payouts' && req.method === 'GET') return send(res, 200, await CF.payouts(actor));
+      if (CF && p === '/admin/cafe/payouts/decide' && req.method === 'POST') return send(res, 200, await CF.decide(body, actor));
       if (PM && p === '/me/permissions' && req.method === 'GET') return send(res, 200, await PM.mine(actor));
       if (PM && p === '/admin/permissions' && req.method === 'GET') return send(res, 200, await PM.table(actor));
       if (PM && p === '/admin/permissions' && req.method === 'POST') return send(res, 200, await PM.save(body, actor));

@@ -92,7 +92,8 @@ function attachGiving(engine, { hashKey } = {}) {
     chk('Giving: giving = floor(30%) of the monthly reward and giving + retained = reward', (await get('SELECT COUNT(*) c FROM giving_decisions WHERE giving_points <> (reward_points*30)/100 OR giving_points+retained_points<>reward_points')).c === 0);
     chk('Giving: allocated points equal the sum of allocations and never exceed the 30%', (await get('SELECT COUNT(*) c FROM giving_decisions d WHERE allocated_points > giving_points OR allocated_points <> (SELECT COALESCE(SUM(points),0) FROM giving_allocations a WHERE a.decision_id=d.id)')).c === 0);
     chk('Giving: the 70% is released exactly once, only after the full 30% is assigned', (await get(`SELECT COUNT(*) c FROM giving_decisions d WHERE
-      (d.status='CONFIRMED' AND (d.allocated_points<>d.giving_points OR (SELECT COALESCE(SUM(amount),0) FROM points p WHERE p.type='AF_REWARD_RETAINED' AND p.ref=d.reward_ref)<>d.retained_points))
+      (d.status='CONFIRMED' AND NOT EXISTS (SELECT 1 FROM points p WHERE p.type='AF_REWARD' AND p.ref=d.reward_ref) AND (d.allocated_points<>d.giving_points OR (SELECT COALESCE(SUM(amount),0) FROM points p WHERE p.type='AF_REWARD_RETAINED' AND p.ref=d.reward_ref)<>d.retained_points))
+      OR (d.status='CONFIRMED' AND EXISTS (SELECT 1 FROM points p WHERE p.type='AF_REWARD' AND p.ref=d.reward_ref) AND (d.allocated_points<>0 OR (SELECT COALESCE(SUM(amount),0) FROM points p WHERE p.ref=d.reward_ref AND p.type IN ('AF_REWARD','AF_REWARD_RETAINED'))<>d.reward_points))
       OR (d.status<>'CONFIRMED' AND (SELECT COUNT(*) FROM points p WHERE p.type='AF_REWARD_RETAINED' AND p.ref=d.reward_ref)>0)`)).c === 0);
     chk('Giving: no campaign is funded beyond its verified target', (await get(`SELECT COUNT(*) c FROM giving_recipients r WHERE
       (SELECT COALESCE(SUM(etb_minor),0) FROM giving_allocations a WHERE a.recipient_id=r.id AND a.status IN ('OBLIGATED','PAID')) +

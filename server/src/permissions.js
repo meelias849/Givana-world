@@ -11,6 +11,7 @@ const PERMS = {
   'store:manage':        { def: ['ADMIN'], grant: true, as: 'ADMIN', routes: [['POST', /^\/admin\/(product|store\/info|orders\/(fulfil|cancel))$/], ['GET', /^\/admin\/(orders|products)$/]] },
   'blog:manage':         { def: ['ADMIN', 'MEDIA_MANAGER'], grant: true, as: 'ADMIN', routes: [['POST', /^\/admin\/(blog|content)$/]] },
   'blog:delete':         { def: ['ADMIN', 'MEDIA_MANAGER'], grant: true, as: 'ADMIN', routes: [['POST', /^\/admin\/content\/remove$/]] },
+  'sponsorship:manage': { def: ['ADMIN'], grant: true, as: 'ADMIN', routes: [['GET', /^\/admin\/sponsorship(\/overview|s)$/], ['POST', /^\/admin\/sponsorship(\/(plan|review)|s\/decide)$/]] },
   'audit:read':          { def: ['ADMIN'], grant: true, as: 'ADMIN', routes: [['GET', /^\/admin\/(audit|ledger)$/]] },
   'verification:review': { def: ['ADMIN'], grant: true, as: 'ADMIN', routes: [['POST', /^\/admin\/giving\/recipients\/[\w-]+\/(approve|reject|suspend|close)$/]] },
   'honor:review':        { def: ['HONOR_REVIEWER', 'ADMIN'], routes: [['GET', /^\/honor\/queues$/], ['POST', /^\/honor\/(achievements\/\d+\/review|applications\/\d+\/(stage|decide))$/]] },

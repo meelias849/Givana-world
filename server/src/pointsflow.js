@@ -171,6 +171,46 @@ async function attachPointsFlow(engine, wallet, accounts, transfers) {
       return { ...view(await get('SELECT * FROM wallet_actions WHERE ref=?', ref)), redemptionId: rid, duplicate: false };
     });
   }
+  // Paying an approved sponsor (a cafe): the member pays the price plus 10% Givana commission, rounded up; the sponsor is owed the price.
+  async function payShop({ actor, shop, price, password, idemKey, noFee }) {
+    const m = needMember(actor); await needOn(); keyOk(idemKey);
+    if (!Number.isSafeInteger(price) || price < 1 || price > 1e7) throw err('BAD_AMOUNT', 'the price must be a whole number of birr');
+    const commission = noFee ? 0 : Math.ceil(price / 10), total = price + commission, want = { kind: 'SHOP', points: total, target: 'CAFE:' + shop.uid };
+    { const again = await replay(m, idemKey, want); if (again) return { ...again, commission }; }
+    if (shop.member === m) throw err('SELF_TRANSFER', 'you cannot pay your own business');
+    await accounts.confirmPassword(actor, password);
+    return await tx(async () => {
+      { const again = await replay(m, idemKey, want); if (again) return { ...again, commission }; }
+      if ((await usable(m)) < total) throw err('INSUFFICIENT_POINTS', 'not enough points');
+      await F.registerAccount({ code: 'SPW:' + shop.uid, label: 'Owed to sponsor ' + shop.uid, grp: 'RESTRICTED', kind: 'RESTRICTED', mayGoNegative: 0 });
+      await F.registerAccount({ code: 'SPCOM', label: 'Givana commission on sponsor sales', grp: 'RESTRICTED', kind: 'RESTRICTED', mayGoNegative: 0 });
+      const ref = newRef('WC-'); await draw(m, total, ref);
+      await post('wflow-cafe:' + ref, 'SHOP_PURCHASE', [{ account: 'OBLIG_UNIFIED', amount: -total * PV }, { account: 'SPW:' + shop.uid, amount: price * PV }, ...(commission ? [{ account: 'SPCOM', amount: commission * PV }] : [])], { member: m, txnType: 'SHOP_PURCHASE', meta: { ref, shop: shop.uid } });
+      await record(ref, m, 'SHOP', idemKey, total, 0, 'CAFE:' + shop.uid); await audit(actor, 'CAFE_PAY', ref, { shop: shop.uid, price, commission });
+      return { ref, points: total, price, commission, duplicate: false };
+    });
+  }
+  // Revival "Choose Reward": the month's reward is released in full (as before the giving rule) and the chosen item's price is taken from it, in one transaction.
+  async function rewardBuy({ actor, decisionId, item }) {
+    const m = needMember(actor); await needOn();
+    return await tx(async () => {
+      const d = await get('SELECT * FROM giving_decisions WHERE id=? AND member=?', decisionId, m);
+      if (!d || d.status !== 'PENDING_DECISION' || d.allocated_points !== 0) throw err('ALREADY_CONFIRMED', 'this reward has already been decided');
+      if (item.total > (await usable(m)) + d.reward_points) throw err('INSUFFICIENT_POINTS', 'that reward costs more than your total points');
+      await run("UPDATE giving_decisions SET status='CONFIRMED', confirmed_ms=? WHERE id=?", Date.now(), d.id);   // the record stays; a chosen reward has no giving share
+      await run('INSERT INTO points(ts_ms,member,source,amount,type,ref,period,idem_key) VALUES (?,?,?,?,?,?,?,?)', Date.now(), m, 'AF', d.reward_points, 'AF_REWARD', d.reward_ref, d.period, `af:${d.period}:${m}`);
+      const code = 'SPW:' + item.uid, ref = newRef('WC-');
+      await F.registerAccount({ code, label: 'Owed to sponsor ' + item.uid, grp: 'RESTRICTED', kind: 'RESTRICTED', mayGoNegative: 0 });
+      await F.registerAccount({ code: 'SPCOM', label: 'Givana commission on sponsor sales', grp: 'RESTRICTED', kind: 'RESTRICTED', mayGoNegative: 0 });
+      await draw(m, item.total, ref);
+      const lines = [{ account: 'OBLIG_UNIFIED', amount: -item.total * PV }, { account: code, amount: item.price * PV }]; if (item.total > item.price) lines.push({ account: 'SPCOM', amount: (item.total - item.price) * PV });
+      await post('wflow-cafe:' + ref, 'SHOP_PURCHASE', lines, { member: m, txnType: 'SHOP_PURCHASE', meta: { ref, reward: d.reward_ref } });
+      await record(ref, m, 'SHOP', 'revival:' + d.reward_ref, item.total, 0, 'CAFE:' + item.uid);
+      await run("INSERT INTO site_content(id,kind,title,body,image,created_ms) VALUES (?,'RVORDER','-',?,'',?)", 'rvorder:' + ref, JSON.stringify({ member: m, uid: item.uid, title: item.title, points: item.total, ref, period: d.period }), Date.now());
+      await audit(actor, 'REVIVAL_REWARD', ref, { item: item.title, points: item.total, reward: d.reward_points });
+      return { ref, item: item.title, spent: item.total, toWallet: d.reward_points - item.total };
+    });
+  }
   // An order paid from the wallet that an Admin cancels: the payable is reversed and the points come back as one line "refunded" in the wallet. Called by engine.cancelRedemption.
   engine.sinks.walletRefund = async (r, actor) => {
     if (!String(r.idem_key).startsWith('wf:')) return false;
@@ -250,9 +290,11 @@ async function attachPointsFlow(engine, wallet, accounts, transfers) {
     chk('No member has more points backed in the unified account than they hold in the wallet', (await get('SELECT COUNT(*) c FROM (SELECT b.member, b.category, SUM(b.points) bp FROM unified_backing b GROUP BY b.member, b.category) x WHERE x.bp < 0 OR x.bp > (SELECT COALESCE(SUM(w.amount),0) FROM wallet_ledger w WHERE w.member=x.member AND w.category=x.category)')).c === 0);
     const fees = await get("SELECT COALESCE(SUM(fee_points),0) s FROM wallet_actions WHERE kind IN ('SEND','GIFT')"), paid = await get("SELECT COALESCE(SUM(amount_minor),0) s FROM ledger WHERE event LIKE 'wflow-fee:%' AND amount_minor > 0");
     chk('Fees on sends and gifts from the wallet equal what reached the Edir & Badge fee accounts', paid.s === fees.s * PV);
-    const sh = await get("SELECT COALESCE(SUM(points),0) s FROM wallet_actions WHERE kind='SHOP'"), rf = await get("SELECT COALESCE(SUM(amount_minor),0) s FROM ledger WHERE event LIKE 'wflow-shop-refund:%' AND account='OBLIG_UNIFIED'");
+    const sh = await get("SELECT COALESCE(SUM(points),0) s FROM wallet_actions WHERE kind='SHOP' AND target NOT LIKE 'CAFE:%'"), rf = await get("SELECT COALESCE(SUM(amount_minor),0) s FROM ledger WHERE event LIKE 'wflow-shop-refund:%' AND account='OBLIG_UNIFIED'");
     chk('Shop orders paid with points equal the supplier payable (less refunds); nothing is marked paid by this module', (await engine.balance('SUPPLIER_PAYABLE')) === sh.s * PV - rf.s);
+    const cs = await get("SELECT COALESCE(SUM(points),0) s FROM wallet_actions WHERE kind='SHOP' AND target LIKE 'CAFE:%'"), cl = await get("SELECT COALESCE(SUM(amount_minor),0) s FROM ledger WHERE event LIKE 'wflow-cafe:%' AND account<>'OBLIG_UNIFIED'");
+    chk('Cafe payments equal what is owed to sponsors plus the Givana commission', Number(cl.s) === Number(cs.s) * PV);
   };
-  return { enabled, configure, settings, summary, plan, send, donate, redeem, report, bulkSweep, usable, holdings, draw, liveGift, escrowIn, escrowOut };
+  return { enabled, configure, settings, summary, plan, send, donate, redeem, payShop, rewardBuy, usable, report, bulkSweep, holdings, draw, liveGift, escrowIn, escrowOut };
 }
 module.exports = { attachPointsFlow, SCHEMA, LIAB, ORDER };
