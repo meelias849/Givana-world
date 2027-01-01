@@ -4,7 +4,7 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ portal: SPN, about: AB, revival: RV, cafe: CF, hub: HB, media: MD, idCard: IC, perms: PM, content: CT, storeInfo: SI, treasury: TY, gate: GT, engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, live: LV, liveGames: LG, giftBox: GB, tasks: TK, taskPlay: TP, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ finance: FD, portal: SPN, about: AB, revival: RV, cafe: CF, hub: HB, media: MD, idCard: IC, perms: PM, content: CT, storeInfo: SI, treasury: TY, gate: GT, engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, live: LV, liveGames: LG, giftBox: GB, tasks: TK, taskPlay: TP, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', ...(env === 'production' ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' } : {}), 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   // Behind a load balancer every request arrives from the proxy's address, so the per-IP limits would hit everyone at once. With GIVANA_TRUST_PROXY=1 the
@@ -267,6 +267,10 @@ function buildServer({ portal: SPN, about: AB, revival: RV, cafe: CF, hub: HB, m
       if (SPN && p === '/admin/sponsorship/plan' && req.method === 'POST') return send(res, 200, await SPN.savePlan(body, actor));
       if (SPN && p === '/admin/sponsorship/review' && req.method === 'POST') return send(res, 200, await SPN.review(body, actor));
       if (SPN && p === '/admin/sponsorship/payment' && req.method === 'POST') return send(res, 200, await SPN.verifyPayment(body, actor));
+      if (FD && p === '/finance/dashboard' && req.method === 'GET') return send(res, 200, await FD.dashboard(actor));
+      if (FD && p === '/finance/statements' && req.method === 'GET') return send(res, 200, await FD.statements(actor));
+      if (FD && p === '/finance/report' && req.method === 'GET') return send(res, 200, await FD.report(actor));
+      if (FD && p === '/finance/reconcile' && req.method === 'GET') return send(res, 200, await FD.reconcile(actor));
       if (CF && p === '/me/cafe/find' && req.method === 'GET') return send(res, 200, await CF.find(q.get('id'), actor));
       if (CF && p === '/me/cafe/pay' && req.method === 'POST') { limit('cafe:' + (actor && actor.id), 20, 3600e3); return send(res, 200, await CF.pay(body, actor)); }
       if (CF && p === '/me/cafe/item' && req.method === 'POST') { limit('item:' + (actor && actor.id), 120, 3600e3); return send(res, 200, await CF.saveItem(body || {}, actor)); }
