@@ -132,3 +132,21 @@ test('TYA. only a Super Admin changes or deletes a bank account; one with transf
   const id2 = (await t.addAccount({ group: 'SPONSOR', bank: 'CBE', branch: 'A', number: '20001111' }, SUP)).groups.flatMap(g => g.accounts).find(a => a.id !== id).id;
   assert.equal((await t.changeAccount(id2, { remove: true }, SUP)).groups.flatMap(g => g.accounts).length, 1);
 });
+test('PJ1. official projects: drafts are private, only an Admin writes, status steps follow the demo', async () => {
+  const { e } = await make(); await require('../src/content').attachContent(e); const p = require('../src/projects').attachProjects(e);
+  const d = { title: 'Clean water', cat: 'Community', location: 'Adama', short: 'Wells for two villages', story: 'x'.repeat(60), target: '100' };
+  await assert.rejects(p.save(d, { role: 'MEMBER', id: 'm' }), code('FORBIDDEN'));
+  const { id } = await p.save(d, ADM); assert.equal((await p.published()).items.length, 0);
+  await assert.rejects(p.setStatus({ id, status: 'ACTIVE' }, ADM), code('BAD_STATUS'));
+  await p.setStatus({ id, status: 'APPROVED' }, ADM); assert.equal((await p.published()).items[0].title, 'Clean water');
+});
+test('PJ2. pictures, YouTube videos and donations: raised grows only after approval', async () => {
+  const { e, mp, signup, sub } = await make(); await require('../src/content').attachContent(e); require('../src/beneficiaries'); const p = require('../src/projects').attachProjects(e);
+  const d = { title: 'Clean water', cat: 'Community', location: 'Adama', short: 'Wells for two villages', story: 'x'.repeat(60), target: 500, images: ['data:image/png;base64,AAAA', 'data:image/png;base64,BBBB'], videos: ['https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'https://youtu.be/abcdefghijk'] };
+  await assert.rejects(p.save({ ...d, videos: ['https://evil.example/x'] }, ADM), code('BAD_REQUEST'));
+  const { id } = await p.save(d, ADM); await p.setStatus({ id, status: 'APPROVED' }, ADM);
+  const x = (await p.published()).items[0]; assert.deepEqual([x.videos, x.images.length, x.raisedMinor], [['dQw4w9WgXcQ', 'abcdefghijk'], 2, 0]);
+  const m = await signup('a@x.com'), pay = await sub(m, { kind: 'HELP_DONATION', amount: '150', caseId: x.recipient });
+  await mp.verify(pay.id, { verifiedAmount: '150' }, ADM); assert.equal((await p.published()).items[0].raisedMinor, 0);
+  await mp.approve(pay.id, SUP); assert.equal((await p.published()).items[0].raisedMinor, 15000); assert.equal((await e.reconcile(ADM)).ok, true);
+});

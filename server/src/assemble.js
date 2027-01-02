@@ -40,6 +40,7 @@ const { attachAbout } = require('./aboutstats');
 const { attachSponsorPortal } = require('./sponsorportal');
 const { attachFinanceDash } = require('./financedash');
 const { attachContent } = require('./content');
+const { attachProjects } = require('./projects');
 const { attachPermissions } = require('./permissions');
 const { attachGiftBox } = require('./giftbox');
 
@@ -174,7 +175,7 @@ async function assemble(o) {
     const revival = await attachRevival(engine, pointsFlow, giving);
     const media = await attachMedia(engine);
     const idCard = await attachIdCard(engine, o.secret);
-    const server = buildServer({ finance: attachFinanceDash(engine), storeInfo, content, portal, about, revival, cafe, hub, media, perms, idCard, gate, treasury,
+    const server = buildServer({ finance: attachFinanceDash(engine), storeInfo, content, projects: attachProjects(engine), portal, about, revival, cafe, hub, media, perms, idCard, gate, treasury,
         engine,
         benefits,
         giving,

@@ -4,7 +4,7 @@ const { verifyToken, verifyWebhook } = require('./auth');
 const M = require('./money');
 
 // HTTP layer. Authority comes from the SIGNED token only (role + member id); nothing in a request body can raise privileges.
-function buildServer({ finance: FD, portal: SPN, about: AB, revival: RV, cafe: CF, hub: HB, media: MD, idCard: IC, perms: PM, content: CT, storeInfo: SI, treasury: TY, gate: GT, engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, live: LV, liveGames: LG, giftBox: GB, tasks: TK, taskPlay: TP, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
+function buildServer({ finance: FD, portal: SPN, about: AB, revival: RV, cafe: CF, hub: HB, media: MD, idCard: IC, perms: PM, content: CT, projects: PJ, storeInfo: SI, treasury: TY, gate: GT, engine, benefits: B, giving: G, accounts: ACC, referrals: RF, purchases: PU, transfers: TR, pointsFlow: PF, live: LV, liveGames: LG, giftBox: GB, tasks: TK, taskPlay: TP, marketplace: MK, unified: UW, shop: SH, bankRecon: BR, beneficiaries: BN, withdrawals: WD, campaigns: CP, manualPay: MP, wallet: W, backup: BK, secret, env = 'sandbox', origin = '', adapters }) {
   const send = (res, code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', ...(env === 'production' ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' } : {}), 'access-control-allow-origin': origin || 'null', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', ...extra }); res.end(JSON.stringify(obj)); };
   // Simple in-memory sliding-window limiter (per process). Behind several instances, move this to a shared store.
   // Behind a load balancer every request arrives from the proxy's address, so the per-IP limits would hit everyone at once. With GIVANA_TRUST_PROXY=1 the
@@ -27,6 +27,7 @@ function buildServer({ finance: FD, portal: SPN, about: AB, revival: RV, cafe: C
       let m;
       if (p === '/health') return send(res, 200, { ok: true, env });   // liveness: the process is up
       if (p === '/ready') { try { await engine.get('SELECT 1 AS ok'); return send(res, 200, { ok: true }); } catch { return send(res, 503, { ok: false }); } }   // readiness: the database answers (no detail is ever returned)
+      if (PJ && p === '/projects' && req.method === 'GET') return send(res, 200, await PJ.published());
       if (CT && p === '/blog' && req.method === 'GET') return send(res, 200, await CT.blog(actor));
       if (PM && actor) { const g = await PM.gate(actor, req.method, p); if (g.deny) return send(res, 403, { error: 'FORBIDDEN', message: 'your role does not have the permission ' + g.deny }); actor = g.actor; }
       // until the month's reward is decided, a member can change nothing else
@@ -292,6 +293,9 @@ function buildServer({ finance: FD, portal: SPN, about: AB, revival: RV, cafe: C
       if (SI && p === '/store/info' && req.method === 'GET') return send(res, 200, await SI.list(actor));
         if (SI && p === '/admin/store/info' && req.method === 'POST') return send(res, 200, await SI.set(body, actor));
         if (TY && p === '/payment-accounts' && req.method === 'GET') return send(res, 200, await TY.payTo(actor));
+        if (PJ && p === '/admin/projects' && req.method === 'GET') return send(res, 200, await PJ.list(actor));
+        if (PJ && p === '/admin/projects' && req.method === 'POST') return send(res, 200, await PJ.save(body, actor));
+        if (PJ && p === '/admin/projects/status' && req.method === 'POST') return send(res, 200, await PJ.setStatus(body, actor));
         if (TY && p === '/admin/treasury/banks' && req.method === 'POST') return send(res, 200, await TY.addBank(body, actor));
         if (TY && p === '/admin/treasury' && req.method === 'GET') return send(res, 200, await TY.overview(actor));
         if (TY && p === '/admin/treasury/accounts' && req.method === 'POST') return send(res, 200, await TY.addAccount(body, actor));
