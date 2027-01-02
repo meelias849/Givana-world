@@ -54,6 +54,24 @@ async function attachTreasury(engine) {
     await run('INSERT INTO treasury_numbers(account_id,number) VALUES (?,?)', id, digits);
     await audit(actor, 'TREASURY_ACCOUNT_ADDED', id, { group: d.group }); return overview(actor);
   }
+  // Change or delete a registered account. An account with money history cannot be deleted, only corrected.
+  async function changeAccount(id, d, actor) {
+    authorize(actor, 'SUPER_ADMIN'); d = d || {};
+    const a = await get('SELECT * FROM treasury_accounts WHERE id=?', id); if (!a) throw err('NOT_FOUND', 'no such account');
+    if (d.remove === true) {
+      need(!(await get('SELECT 1 x FROM treasury_moves WHERE from_id=? OR to_id=?', id, id)), 'this account has transfers recorded: change it instead of deleting it');
+      const first = await get("SELECT id, created_ms FROM treasury_accounts WHERE grp='STANDARD' ORDER BY created_ms, id LIMIT 1");
+      need(!(first && first.id === id && await get("SELECT 1 x FROM manual_payments WHERE status='APPROVED' AND approved_ms >= ?", first.created_ms)), 'member payments were received in this account: change it instead of deleting it');
+      await run('DELETE FROM treasury_numbers WHERE account_id=?', id); await run('DELETE FROM treasury_accounts WHERE id=?', id);
+      await audit(actor, 'TREASURY_ACCOUNT_DELETED', id, { bank: a.bank, last4: a.last4 }); return overview(actor);
+    }
+    const bank = str(d.bank).slice(0, 60) || a.bank, branch = str(d.branch).slice(0, 60) || a.branch, digits = str(d.number).replace(/\D/g, '');
+    need(!digits || digits.length >= 4, 'the account number is too short');
+    need(await get('SELECT 1 x FROM treasury_banks WHERE name=?', bank), 'that bank is not on the partner bank list');
+    await run('UPDATE treasury_accounts SET bank=?, branch=?, last4=? WHERE id=?', bank, branch, digits ? digits.slice(-4) : a.last4, id);
+    if (digits) await run('INSERT INTO treasury_numbers(account_id,number) VALUES (?,?) ON CONFLICT(account_id) DO UPDATE SET number=excluded.number', id, digits);
+    await audit(actor, 'TREASURY_ACCOUNT_CHANGED', id, { bank, branch, numberChanged: !!digits }); return overview(actor);
+  }
   async function move(d, actor) {
     authorize(actor, 'SUPER_ADMIN');
     d = d || {};
@@ -71,6 +89,6 @@ async function attachTreasury(engine) {
     await run("UPDATE treasury_moves SET status=?, decided_by=? WHERE id=? AND status='PENDING'", approve === true ? 'APPROVED' : 'REJECTED', actor.id, id);
     await audit(actor, 'TREASURY_MOVE_DECIDED', id, { approve: approve === true }); return overview(actor);
   }
-  return { overview, addAccount, addBank, payTo, move, decide };
+  return { overview, addAccount, changeAccount, addBank, payTo, move, decide };
 }
 module.exports = { attachTreasury };

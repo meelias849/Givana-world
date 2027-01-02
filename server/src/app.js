@@ -295,6 +295,7 @@ function buildServer({ finance: FD, portal: SPN, about: AB, revival: RV, cafe: C
         if (TY && p === '/admin/treasury/banks' && req.method === 'POST') return send(res, 200, await TY.addBank(body, actor));
         if (TY && p === '/admin/treasury' && req.method === 'GET') return send(res, 200, await TY.overview(actor));
         if (TY && p === '/admin/treasury/accounts' && req.method === 'POST') return send(res, 200, await TY.addAccount(body, actor));
+        if (TY && (m = /^\/admin\/treasury\/accounts\/([\w-]+)$/.exec(p)) && req.method === 'POST') return send(res, 200, await TY.changeAccount(m[1], body, actor));
         if (TY && p === '/admin/treasury/moves' && req.method === 'POST') return send(res, 200, await TY.move(body, actor));
         if (TY && (m = /^\/admin\/treasury\/moves\/([\w-]+)$/.exec(p)) && req.method === 'POST') return send(res, 200, await TY.decide(m[1], body, actor));
         if (GT && /^\/me\/(gate|profile)(\/skip)?$/.test(p)) {

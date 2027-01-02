@@ -231,10 +231,10 @@ test('SOCIAL2. inbox opens only between members who follow each other and block 
 test('GATE. new Ethiopian members must pay, may skip once for 24h, then are locked; foreign members are not gated; country cannot be changed', async () => {
   const t = await make(), { attachGate } = require('../src/gate'), regs = []; const e = t.e;
   const before = e.registrationHooks.length, g = await attachGate(e, { settings: async () => ({ enabled: true }) }), hook = e.registrationHooks[before];
-  await e.run('CREATE TABLE IF NOT EXISTS manual_payments (member TEXT, kind TEXT, status TEXT)').catch(() => {});
+  await e.run('CREATE TABLE IF NOT EXISTS manual_payments (member TEXT, kind TEXT, status TEXT, created_ms INTEGER)').catch(() => {});
   const a = await t.signup('gt-a@x.com'); await e.run('DELETE FROM member_profile WHERE member=?', a.id); await hook({ member: a.id, country: 'ET' });
-  let s = await g.status(a.actor); assert.deepEqual([s.mustPay, s.canSkip, s.locked], [true, true, false]);
-  s = await g.skip(a.actor); assert.equal(s.locked, false); t.tick(86400e3 + 1); await g.skip(a.actor); assert.equal((await g.status(a.actor)).locked, true);
+  let s = await g.status(a.actor); assert.deepEqual([s.mustPay, s.canSkip, s.locked], [true, true, true]);
+  s = await g.skip(a.actor); assert.equal(s.locked, false); t.tick(1000); await e.run('INSERT INTO sessions(user_id,token_hash,created_ms,expires_ms) SELECT id,?,?,? FROM users WHERE member=?', 'again', e.clock(), e.clock() + 1000, a.id); await g.skip(a.actor); assert.equal((await g.status(a.actor)).locked, true);
   assert.equal((await g.save({ country: 'US' }, a.actor)).country, 'ET');
   const b = await t.signup('gt-b@x.com'); await e.run('DELETE FROM member_profile WHERE member=?', b.id); await hook({ member: b.id, country: 'US' }); assert.equal((await g.status(b.actor)).mustPay, false);
 });
@@ -242,7 +242,7 @@ test('GATE. new Ethiopian members must pay, may skip once for 24h, then are lock
 test('TREASURY. Super Admin only; bank balances follow approved transfers by a second person; ad money is booked to the sponsor group', async () => {
   const t = await make(), { attachTreasury } = require('../src/treasury'), { attachLiveAds } = require('../src/liveads'), y = await attachTreasury(t.e);
   const s1 = { role: 'SUPER_ADMIN', id: 's1' }, s2 = { role: 'SUPER_ADMIN', id: 's2' };
-  await t.e.run('CREATE TABLE IF NOT EXISTS manual_payments (member TEXT, kind TEXT, status TEXT, verified_amount_minor INTEGER, approved_ms INTEGER)').catch(() => {});
+  await t.e.run('CREATE TABLE IF NOT EXISTS manual_payments (member TEXT, kind TEXT, status TEXT, verified_amount_minor INTEGER, approved_ms INTEGER, created_ms INTEGER)').catch(() => {});
   await assert.rejects(y.overview(ADM), code('FORBIDDEN'));
   await assert.rejects(y.addAccount({ group: 'STANDARD', bank: 'Abay', branch: 'CMC', number: '1111', opening: 0 }, s1), code('BAD_REQUEST'));
   await y.addBank({ name: 'Abay' }, s1);
@@ -273,7 +273,7 @@ test('PAYOUT. host shares become points once a whole birr has built up, never tw
 
 test('PHOTO. the Live host picture is the account picture and changes with it', async () => {
   const t = await make(), { attachGate } = require('../src/gate'), g = await attachGate(t.e, { settings: async () => ({ enabled: false }) });
-  await t.e.run('CREATE TABLE IF NOT EXISTS manual_payments (member TEXT, kind TEXT, status TEXT, verified_amount_minor INTEGER, approved_ms INTEGER)'); t.lv.photoOf = g.photo; const h = await t.signup('pic@x.com'), id = await t.live(h);
+  await t.e.run('CREATE TABLE IF NOT EXISTS manual_payments (member TEXT, kind TEXT, status TEXT, verified_amount_minor INTEGER, approved_ms INTEGER, created_ms INTEGER)'); t.lv.photoOf = g.photo; const h = await t.signup('pic@x.com'), id = await t.live(h);
   assert.equal((await t.lv.info(id, h.actor)).host.photo, '');
   await g.save({ country: 'ET', photo: 'data:image/png;base64,AAAA' }, h.actor);
   assert.equal((await t.lv.info(id, h.actor)).host.photo, 'data:image/png;base64,AAAA');

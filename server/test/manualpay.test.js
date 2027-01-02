@@ -42,6 +42,7 @@ test('MP3. separation of duties: the checker cannot approve, nobody checks or ap
   await mp.verify(p.id, { verifiedAmount: '100' }, SUP);                                          // a Super Admin may check too ...
   await assert.rejects(mp.approve(p.id, SUP), code('SEPARATION_OF_DUTIES'));                      // ... but then cannot also approve
   await assert.rejects(mp.approve(p.id, ADM), code('FORBIDDEN'));
+  await assert.rejects(mp.approve(p.id, { role: 'ADMIN', id: 'adm2' }), code('FORBIDDEN'));
   assert.equal((await mp.approve(p.id, SUP2)).status, 'APPROVED');
 });
 test('MP4. the amount rules: registration and monthly are exactly 100 ETB; the Admin enters what the bank really shows', async () => {
@@ -119,4 +120,15 @@ test('MP9. over HTTP: a brand-new member (not yet active) reports the registrati
     assert.equal((await a.engine.balances({ role: 'ADMIN', id: 'x' })).STANDARD, 10000);                                                          // registration: 100% Standard
     assert.equal((await a.engine.reconcile({ role: 'ADMIN', id: 'x' })).ok, true);
   } finally { a.server.close(); }
+});
+test('TYA. only a Super Admin changes or deletes a bank account; one with transfers cannot be deleted', async () => {
+  const { e } = await make(), t = await require('../src/treasury').attachTreasury(e);
+  await t.addBank({ name: 'CBE' }, SUP);
+  const id = (await t.addAccount({ group: 'EDIR_BADGE', bank: 'CBE', branch: 'A', number: '10001234' }, SUP)).groups.flatMap(g => g.accounts)[0].id;
+  await assert.rejects(t.changeAccount(id, { branch: 'B' }, ADM), code('FORBIDDEN'));
+  assert.equal((await t.changeAccount(id, { branch: 'B', number: '99995678' }, SUP)).groups.flatMap(g => g.accounts)[0].last4, '5678');
+  await t.move({ from: id, amount: '5', bankRef: 'R1' }, SUP);
+  await assert.rejects(t.changeAccount(id, { remove: true }, SUP), code('BAD_REQUEST'));
+  const id2 = (await t.addAccount({ group: 'SPONSOR', bank: 'CBE', branch: 'A', number: '20001111' }, SUP)).groups.flatMap(g => g.accounts).find(a => a.id !== id).id;
+  assert.equal((await t.changeAccount(id2, { remove: true }, SUP)).groups.flatMap(g => g.accounts).length, 1);
 });

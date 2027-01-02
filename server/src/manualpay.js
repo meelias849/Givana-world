@@ -142,11 +142,11 @@ async function attachManualPayments(engine, { purchases, pay } = {}) {
 
   // Second signature. Only now does the money enter the books, through the normal door, so every normal rule applies.
   async function approve(id, actor) {
-    authorize(actor, 'ADMIN'); if (typeof pay !== 'function') throw err('NOT_CONFIGURED', 'payment posting is not connected');
+    authorize(actor, 'SUPER_ADMIN'); if (typeof pay !== 'function') throw err('NOT_CONFIGURED', 'payment posting is not connected');
     const p = await get('SELECT * FROM manual_payments WHERE id=?', Number(id)); if (!p) throw err('NOT_FOUND', 'payment not found');
     if (p.status === 'APPROVED') return view(p, { duplicate: true });
     if (p.status !== 'VERIFIED') throw err('BAD_STATUS', 'Finance or an Admin must check this payment against the bank statement first');
-    if (String(actor.id) === String(p.verified_by)) throw err('SEPARATION_OF_DUTIES', 'another Admin or the Super Admin must approve a payment that you checked');
+    if (String(actor.id) === String(p.verified_by)) throw err('SEPARATION_OF_DUTIES', 'a different Super Admin must approve a payment that you checked');
     if (String(actor.id) === String(p.member)) throw err('FORBIDDEN', 'you cannot approve your own payment');
     const ev = { provider: 'MANUAL', providerRef: refOf(p.bank_reference), status: 'SUCCEEDED', kind: p.kind, member: p.member, caseId: p.case_id || undefined, amountMinor: p.verified_amount_minor, currency: 'ETB' };
     if (p.kind === 'POINT_PURCHASE') {
